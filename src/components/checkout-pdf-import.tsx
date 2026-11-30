@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { FileText, LoaderCircle, Trash2, Undo2, Upload, X } from "lucide-react";
 import { prepareCheckoutPdfRoom, finishCheckoutPdfRoom } from "@/app/(dashboard)/admin/checkouts/pdf-actions";
-import type { CheckoutPdfRoomInput } from "@/lib/checkout-pdf-import";
+import { checkoutPdfGeneratedTitle, isCheckoutPdfPlaceholderTitle, type CheckoutPdfRoomInput } from "@/lib/checkout-pdf-import";
 import type { CheckoutPdfBrowserResult, CheckoutPdfPhoto } from "@/lib/checkout-pdf-browser";
 import { MAX_CHECKOUT_PDF_BYTES, MAX_CHECKOUT_PDF_MB } from "@/lib/checkout-pdf-limits";
 import { CHECKOUT_PHOTO_UPLOAD_CONCURRENCY, mapCheckoutPhotos } from "@/lib/checkout-photo-uploads";
@@ -58,6 +58,9 @@ export function CheckoutPdfImport({ blocks }: { blocks: { id: number; code: stri
   const fileInput = useRef<HTMLInputElement>(null);
   const readController = useRef<AbortController | null>(null);
   const readSequence = useRef(0);
+  // Parser titles are generated. Only an explicit meaningful title edit opts out
+  // of following the description; keep that choice when its room is unmounted.
+  const customTitles = useRef<Set<string>>(new Set());
   const [parsed, setParsed] = useState<CheckoutPdfBrowserResult | null>(null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [expandedRooms, setExpandedRooms] = useState<Set<string>>(new Set());
@@ -100,6 +103,7 @@ export function CheckoutPdfImport({ blocks }: { blocks: { id: number; code: stri
     const sequence = ++readSequence.current;
     const controller = new AbortController();
     readController.current = controller;
+    customTitles.current.clear();
     setParsed(null); setSelected(new Set()); setExpandedRooms(new Set()); setCheckedEnglish(new Set()); setExcludedDefects(new Set()); setOutcomes({}); setError(""); setZoom(null);
     if (!/\.pdf$/i.test(file.name) || file.size === 0 || file.size > MAX_CHECKOUT_PDF_BYTES) {
       setError(`Choose a PDF report up to ${MAX_CHECKOUT_PDF_MB} MB.`);
@@ -125,7 +129,16 @@ export function CheckoutPdfImport({ blocks }: { blocks: { id: number; code: stri
   }
 
   function updateEnglish(key: string, sourceId: string, field: "title" | "description", value: string) {
-    setParsed(current => current ? { ...current, rooms: current.rooms.map(room => roomKey(room) === key ? { ...room, defects: room.defects.map(defect => defect.sourceId === sourceId ? { ...defect, [field]: value } : defect) } : room) } : current);
+    const titleKey = `${key}:${sourceId}`;
+    if (field === "title") {
+      if (isCheckoutPdfPlaceholderTitle(value)) customTitles.current.delete(titleKey);
+      else customTitles.current.add(titleKey);
+    }
+    const followDescription = field === "description" && !customTitles.current.has(titleKey);
+    setParsed(current => current ? { ...current, rooms: current.rooms.map(room => roomKey(room) === key ? { ...room, defects: room.defects.map(defect => defect.sourceId === sourceId ? {
+      ...defect, [field]: value,
+      ...(followDescription ? { title: value.trim() ? checkoutPdfGeneratedTitle(value, room.roomNo) : `English translation required ${room.roomNo}` } : {}),
+    } : defect) } : room) } : current);
   }
 
   function toggleDefect(room: Room, sourceId: string) {
