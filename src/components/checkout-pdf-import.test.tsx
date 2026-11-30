@@ -265,6 +265,82 @@ it("rejects a source PDF one byte over 300 MB before reading or saving", async (
   expect(state.read).not.toHaveBeenCalled(); expect(state.prepare).not.toHaveBeenCalled(); expect(state.upload).not.toHaveBeenCalled(); expect(state.finish).not.toHaveBeenCalled();
 });
 
+it("replaces an unknown placeholder title when Kevin enters the description and saves both with the original source", async () => {
+  const source = report();
+  source.rooms[0] = { ...source.rooms[0], blockCode: "B", roomNo: "B510", defects: [{
+    ...defect(), originalItem: "Kebersihan Siling", originalFinding: "bersihkan / semak", description: "",
+    title: "English translation required B510", needsReview: true,
+  }] };
+  state.read.mockResolvedValue(source);
+  render(<CheckoutPdfImport blocks={[{ id: 2, code: "B" }]} />); choose();
+  await screen.findByText("UTMSPACE_First_5_Rooms.pdf");
+  const description = screen.getByRole("textbox", { name: "English defect description DF-2026-0072" });
+  fireEvent.change(description, { target: { value: "Ceiling moldy" } });
+  expect(description).toHaveValue("Ceiling moldy");
+  expect(screen.getByRole("textbox", { name: "Defect title DF-2026-0072" })).toHaveValue("Ceiling moldy B510");
+  fireEvent.click(screen.getByLabelText("Check and confirm the English wording for this item."));
+  fireEvent.click(screen.getByRole("button", { name: "Create Defect Forms (1 room)" }));
+  await waitFor(() => expect(state.finish).toHaveBeenCalledTimes(1));
+  for (const action of [state.prepare, state.finish]) expect(action.mock.calls[0][0].defects[0]).toMatchObject({
+    description: "Ceiling moldy", title: "Ceiling moldy B510", originalItem: "Kebersihan Siling", originalFinding: "bersihkan / semak",
+  });
+});
+
+it("keeps generated titles following later description edits while preserving the exact editable wording", async () => {
+  await preview();
+  const description = screen.getByRole("textbox", { name: "English defect description DF-2026-0072" });
+  fireEvent.change(description, { target: { value: "Wall stain" } });
+  expect(screen.getByRole("textbox", { name: "Defect title DF-2026-0072" })).toHaveValue("Wall stain A103");
+  fireEvent.change(description, { target: { value: "  Ceiling moldy\nwith water mark  " } });
+  expect(description).toHaveValue("  Ceiling moldy\nwith water mark  ");
+  expect(screen.getByRole("textbox", { name: "Defect title DF-2026-0072" })).toHaveValue("Ceiling moldy with water mark A103");
+  fireEvent.change(description, { target: { value: "" } });
+  expect(screen.getByRole("button", { name: "Create Defect Forms (1 room)" })).toBeDisabled();
+  fireEvent.change(description, { target: { value: "Wall stain" } });
+  expect(screen.getByRole("textbox", { name: "Defect title DF-2026-0072" })).toHaveValue("Wall stain A103");
+});
+
+it("preserves a custom title through description edits, collapse and Delete/Undo without affecting the same DF in another room", async () => {
+  const source = report(true);
+  source.rooms[1].defects[0].sourceId = "DF-2026-0072";
+  state.read.mockResolvedValue(source);
+  render(<CheckoutPdfImport blocks={[{ id: 1, code: "A" }]} />); choose();
+  await screen.findByText("UTMSPACE_First_5_Rooms.pdf");
+  // Even a manually chosen title that resembles generated wording is deliberate.
+  fireEvent.change(screen.getByRole("textbox", { name: "Defect title DF-2026-0072" }), { target: { value: "Ceiling moldy A103" } });
+  fireEvent.change(screen.getByRole("textbox", { name: "English defect description DF-2026-0072" }), { target: { value: "Ceiling leaking" } });
+  expect(screen.getByRole("textbox", { name: "Defect title DF-2026-0072" })).toHaveValue("Ceiling moldy A103");
+  fireEvent.click(screen.getByRole("button", { name: "Delete report DF-2026-0072 in A103" }));
+  setRoomExpanded("A103", false); setRoomExpanded("A104", true);
+  fireEvent.change(screen.getByRole("textbox", { name: "English defect description DF-2026-0072" }), { target: { value: "Fan dirty" } });
+  expect(screen.getByRole("textbox", { name: "Defect title DF-2026-0072" })).toHaveValue("Fan dirty A104");
+  setRoomExpanded("A104", false); setRoomExpanded("A103", true);
+  fireEvent.click(screen.getByRole("button", { name: "Undo delete report DF-2026-0072 in A103" }));
+  expect(screen.getByRole("textbox", { name: "Defect title DF-2026-0072" })).toHaveValue("Ceiling moldy A103");
+  expect(screen.getByRole("textbox", { name: "English defect description DF-2026-0072" })).toHaveValue("Ceiling leaking");
+  fireEvent.change(screen.getByRole("textbox", { name: "English defect description DF-2026-0072" }), { target: { value: "Ceiling leaking near fan" } });
+  expect(screen.getByRole("textbox", { name: "Defect title DF-2026-0072" })).toHaveValue("Ceiling moldy A103");
+  fireEvent.click(screen.getByRole("button", { name: "Create Defect Forms (2 rooms)" }));
+  await waitFor(() => expect(state.finish).toHaveBeenCalledTimes(2));
+  expect(state.finish.mock.calls[0][0].defects[0]).toMatchObject({ title: "Ceiling moldy A103", description: "Ceiling leaking near fan" });
+  expect(state.finish.mock.calls[1][0].defects[0]).toMatchObject({ title: "Fan dirty A104", description: "Fan dirty" });
+});
+
+it("lets a placeholder resume automatic titles and resets custom-title choices when another PDF is read", async () => {
+  await preview();
+  const title = () => screen.getByRole("textbox", { name: "Defect title DF-2026-0072" });
+  const description = () => screen.getByRole("textbox", { name: "English defect description DF-2026-0072" });
+  fireEvent.change(title(), { target: { value: "My specific title" } });
+  fireEvent.change(title(), { target: { value: "English translation required A103" } });
+  fireEvent.change(description(), { target: { value: "Wall stain" } });
+  expect(title()).toHaveValue("Wall stain A103");
+  fireEvent.change(title(), { target: { value: "Keep this custom title" } });
+  choose();
+  await waitFor(() => expect(title()).toHaveValue("Wall moldy / paint peeling A103"));
+  fireEvent.change(description(), { target: { value: "Ceiling moldy" } });
+  expect(title()).toHaveValue("Ceiling moldy A103");
+});
+
 it("sends edited English wording with unchanged Malay provenance and maps each uploaded photo to its defect", async () => {
   await preview();
   fireEvent.change(screen.getByRole("textbox", { name: "English defect description DF-2026-0072" }), { target: { value: "Wall moldy and paint peeling" } });

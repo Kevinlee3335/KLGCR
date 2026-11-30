@@ -43,7 +43,16 @@ export const checkoutPdfRoomSchema = z.object({
   if (room.defects.reduce((count, defect) => count + defect.photos.length, 0) > 20) {
     context.addIssue({ code: "custom", path: ["defects"], message: "Import a maximum of 20 photos for one room." });
   }
-});
+}).transform(room => ({
+  ...room,
+  // Also cover submissions from browser tabs opened before the editor fix.
+  defects: room.defects.map(defect => ({
+    ...defect,
+    title: isCheckoutPdfPlaceholderTitle(defect.title)
+      ? checkoutPdfGeneratedTitle(defect.description, canonicalCheckoutPdfRoom(room.roomNo, room.blockCode))
+      : defect.title,
+  })),
+}));
 
 export type CheckoutPdfRoomInput = z.infer<typeof checkoutPdfRoomSchema>;
 export type CheckoutPdfUploadedPhoto = { path: string; sourceId: string; photoIndex: number };
@@ -54,21 +63,46 @@ export function canonicalCheckoutPdfRoom(value: string, blockCode: string) {
   return normalized.startsWith(blockCode) ? normalized : blockCode + normalized;
 }
 
+/** Parser-generated review text is not a defect title, including in older imports. */
+export function isCheckoutPdfPlaceholderTitle(value: unknown) {
+  return typeof value !== "string" || !value.trim()
+    || /^English\s+translation\s+required(?:\s+[AB]\s*-?\s*\d{3,4})?[.!]?$/i.test(value.trim());
+}
+
+/** Build a concise display title without changing the saved description. */
+export function checkoutPdfGeneratedTitle(description: string, roomNo: string) {
+  const room = roomNo.trim().toUpperCase().replace(/[\s-]/g, "");
+  const suffix = room ? ` ${room}` : "";
+  let wording = description.replace(/\s+/g, " ").trim();
+  if (/^[AB]\d{3,4}$/.test(room)) {
+    wording = wording.replace(new RegExp(`(?:^|\\s)${room[0]}\\s*-?\\s*${room.slice(1)}$`, "i"), "").trimEnd();
+  }
+  const title = wording.slice(0, Math.max(0, 240 - suffix.length)).trimEnd();
+  return title ? title + suffix : room;
+}
+
+function savedDescription(value: unknown) {
+  return typeof value === "string" && !isCheckoutPdfPlaceholderTitle(value) ? value : "";
+}
+
 export function checkoutPdfPhotoCaption(photo: { kind: string; utmspace_pdf_source?: unknown }) {
   const source = photo.utmspace_pdf_source;
   if (!source || typeof source !== "object" || Array.isArray(source)) return photo.kind;
   const value = source as Record<string, unknown>;
   const label = value.label === "after" ? "After (UTMSPACE report)"
     : value.label === "recheck" ? "Recheck (UTMSPACE report)" : "Before (UTMSPACE report)";
-  return [typeof value.title === "string" ? value.title : value.sourceId, label,
+  const title = checkoutPdfDefectTitle({ utmspace_pdf_source: source })
+    || (typeof value.sourceId === "string" ? value.sourceId : "");
+  return [title, label,
     Number.isInteger(value.sourcePage) ? `PDF page ${value.sourcePage}` : null].filter(Boolean).join(" · ");
 }
 
 export function checkoutPdfDefectTitle(defect: { description?: unknown; utmspace_pdf_source?: unknown }) {
   const source = defect.utmspace_pdf_source;
   if (source && typeof source === "object" && !Array.isArray(source)) {
-    const title = (source as Record<string, unknown>).title;
-    if (typeof title === "string" && title.trim()) return title;
+    const value = source as Record<string, unknown>;
+    if (typeof value.title === "string" && !isCheckoutPdfPlaceholderTitle(value.title)) return value.title;
+    return savedDescription(defect.description) || savedDescription(value.description);
   }
-  return String(defect.description || "");
+  return savedDescription(defect.description);
 }

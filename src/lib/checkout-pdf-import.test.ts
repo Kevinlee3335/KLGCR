@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { canonicalCheckoutPdfRoom, checkoutPdfPhotoCaption, checkoutPdfRoomSchema } from "./checkout-pdf-import";
+import { canonicalCheckoutPdfRoom, checkoutPdfDefectTitle, checkoutPdfGeneratedTitle, checkoutPdfPhotoCaption, checkoutPdfRoomSchema, isCheckoutPdfPlaceholderTitle } from "./checkout-pdf-import";
 
 const room = () => ({ blockId: 1, blockCode: "A", roomNo: "A103", filename: "report.pdf", fileHash: "a".repeat(64),
   defects: [{ sourceId: "DF-2026-0072", originalItem: "Kebersihan Dinding", originalFinding: "Cat terkopek Dinding kulat",
@@ -11,6 +11,40 @@ describe("PDF intake validation", () => {
     expect(checkoutPdfRoomSchema.parse(room()).defects[0]).toMatchObject({
       reportedDate: "2026-11-04", originalFinding: "Cat terkopek Dinding kulat", photos: [],
     });
+  });
+  it("replaces a stale placeholder on older browser submissions using the saved user description", () => {
+    const original = room();
+    original.roomNo = "B510"; original.blockCode = "B"; original.blockId = 2;
+    original.defects[0].title = "English translation required B510";
+    original.defects[0].description = "wall stain\nnear window";
+    const saved = checkoutPdfRoomSchema.parse(original);
+    expect(saved.defects[0]).toMatchObject({ title: "wall stain near window B510", description: "wall stain\nnear window", originalFinding: "Cat terkopek Dinding kulat" });
+    expect(original.defects[0].title).toBe("English translation required B510");
+  });
+  it("keeps a meaningful custom title and still rejects blank titles or descriptions", () => {
+    const custom = room(); custom.defects[0].title = "Left side wall below window A103";
+    expect(checkoutPdfRoomSchema.parse(custom).defects[0].title).toBe(custom.defects[0].title);
+    expect(checkoutPdfRoomSchema.safeParse({ ...room(), defects: [{ ...room().defects[0], title: " " }] }).success).toBe(false);
+    expect(checkoutPdfRoomSchema.safeParse({ ...room(), defects: [{ ...room().defects[0], title: "English translation required A103", description: " " }] }).success).toBe(false);
+  });
+  it("caps generated titles while preserving the full saved description and canonical room suffix", () => {
+    const original = room(); original.defects[0].title = "English translation required A103";
+    original.defects[0].description = "wall stain ".repeat(100).trim();
+    const saved = checkoutPdfRoomSchema.parse(original);
+    expect(saved.defects[0].title.length).toBeLessThanOrEqual(240);
+    expect(saved.defects[0].title).toMatch(/ A103$/);
+    expect(saved.defects[0].description).toBe(original.defects[0].description);
+    expect(checkoutPdfGeneratedTitle("  Poor\n ventilation  ", "b-510")).toBe("Poor ventilation B510");
+  });
+  it("does not repeat the same room already entered in the description, including its spacing and hyphen aliases", () => {
+    for (const description of ["Wall stain B510", "Wall stain b 510", "Wall stain\nB-510"]) {
+      const original = room(); original.roomNo = "B510"; original.blockCode = "B"; original.blockId = 2;
+      original.defects[0].description = description; original.defects[0].title = "English translation required B510";
+      const saved = checkoutPdfRoomSchema.parse(original);
+      expect(saved.defects[0]).toMatchObject({ title: "Wall stain B510", description });
+      expect(checkoutPdfGeneratedTitle(description, "B510")).toBe("Wall stain B510");
+    }
+    expect(checkoutPdfGeneratedTitle("Wall stain B511", "B510")).toBe("Wall stain B511 B510");
   });
   it("blocks a mismatched block, duplicate reference and unknown photo format", () => {
     expect(checkoutPdfRoomSchema.safeParse({ ...room(), blockCode: "B" }).success).toBe(false);
@@ -33,5 +67,47 @@ describe("PDF intake validation", () => {
     expect(caption).toContain("Wall paint peeling A207");
     expect(caption).not.toMatch(/complet|rectified/i);
     expect(checkoutPdfPhotoCaption({ kind: "completion" })).toBe("completion");
+  });
+});
+
+describe("saved PDF defect titles", () => {
+  it.each(["wall stain", "Poor ventilation"])("shows Kevin's saved %s instead of the old B510 review placeholder", description => {
+    const source = Object.freeze({ title: "English translation required B510", description, originalFinding: "bersihkan", sourceId: "DF-2026-0811" });
+    const defect = Object.freeze({ description, utmspace_pdf_source: source });
+    expect(checkoutPdfDefectTitle(defect)).toBe(description);
+    expect(source.title).toBe("English translation required B510");
+    expect(source.originalFinding).toBe("bersihkan");
+  });
+
+  it.each([undefined, null, "", " \t", "English translation required", " english   TRANSLATION required b-510! "])("recognises only a missing or generated review title (%s)", title => {
+    expect(isCheckoutPdfPlaceholderTitle(title)).toBe(true);
+    expect(checkoutPdfDefectTitle({ description: "  wall stain  ", utmspace_pdf_source: { title, description: "Old source wording" } })).toBe("  wall stain  ");
+  });
+
+  it("preserves meaningful manually edited titles and does not reinterpret the user's wording", () => {
+    const title = "Study table light — left side B510";
+    expect(isCheckoutPdfPlaceholderTitle(title)).toBe(false);
+    expect(checkoutPdfDefectTitle({ description: "light broken", utmspace_pdf_source: { title, description: "Other saved wording" } })).toBe(title);
+    expect(isCheckoutPdfPlaceholderTitle("English translation required for the furniture report")).toBe(false);
+  });
+
+  it("uses only saved descriptions when a meaningful title is absent", () => {
+    expect(checkoutPdfDefectTitle({ utmspace_pdf_source: { title: "English translation required A103", description: "Fan dirty" } })).toBe("Fan dirty");
+    expect(checkoutPdfDefectTitle({ description: "Sink dirty", utmspace_pdf_source: [] })).toBe("Sink dirty");
+    expect(checkoutPdfDefectTitle({ description: "English translation required B510", utmspace_pdf_source: { title: "English translation required B510" } })).toBe("");
+    expect(checkoutPdfDefectTitle({ description: {}, utmspace_pdf_source: { title: 42, description: null } })).toBe("");
+  });
+
+  it.each(["before", "after", "recheck"])("keeps %s photo provenance while suppressing its stale placeholder title", label => {
+    const source = Object.freeze({ title: "English translation required B510", description: "Poor ventilation", sourceId: "DF-2026-0812", label, sourcePage: 117 });
+    const caption = checkoutPdfPhotoCaption({ kind: "inspection", utmspace_pdf_source: source });
+    expect(caption).toBe(`Poor ventilation · ${label === "before" ? "Before" : label === "after" ? "After" : "Recheck"} (UTMSPACE report) · PDF page 117`);
+    expect(caption).not.toMatch(/English translation required|completed|rectified/i);
+    expect(source.title).toBe("English translation required B510");
+  });
+
+  it("falls back to the photo's own source reference when older photo metadata has no description", () => {
+    expect(checkoutPdfPhotoCaption({ kind: "inspection", utmspace_pdf_source: { title: "English translation required B510", sourceId: "DF-2026-0812", label: "before", sourcePage: 117 } })).toBe("DF-2026-0812 · Before (UTMSPACE report) · PDF page 117");
+    expect(checkoutPdfPhotoCaption({ kind: "inspection", utmspace_pdf_source: { title: " ", label: "after" } })).toBe("After (UTMSPACE report)");
   });
 });
