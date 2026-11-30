@@ -1,13 +1,20 @@
 import { Clock3 } from "lucide-react";
+import { FireSafetyCheckingStatuses, type FireSafetyCheckingStatus } from "./fire-safety-checking-status";
 import { createClient } from "@/lib/supabase/server";
 import { ComplianceExpiryRows, type ExpiryFollowUp } from "./compliance-expiry-rows";
 import styles from "./monitoring-follow-up.module.css";
 
 export async function ComplianceExpiryFollowUp() {
   const db = await createClient();
-  const { data, error } = await db.rpc("compliance_expiry_follow_ups");
+  const [reminders, checking] = await Promise.all([
+    db.rpc("compliance_expiry_follow_ups"),
+    db.rpc("compliance_fire_safety_checking_status"),
+  ]);
+  const { data, error } = reminders;
   const records = (data ?? []) as ExpiryFollowUp[];
-  if (error?.code === "PGRST202" || (!error && !records.length)) return null;
+  const checkingRecords = (checking.data ?? []) as FireSafetyCheckingStatus[];
+  const checkingError = checking.error && checking.error.code !== "PGRST202";
+  if ((!error || error.code === "PGRST202") && !records.length && !checkingRecords.length && !checkingError) return null;
 
   const overdue = records.filter(record => record.days_remaining < 0).length;
   const dueToday = records.filter(record => record.days_remaining === 0).length;
@@ -25,8 +32,10 @@ export async function ComplianceExpiryFollowUp() {
         {upcoming > 0 && <span><b>{upcoming}</b> Upcoming</span>}
       </div>}
     </header>
-    {error
+    {checkingError ? <p role="alert" className={styles.empty}>Unable to load linked checking dates. Please refresh.</p>
+      : <FireSafetyCheckingStatuses records={checkingRecords} />}
+    {error && error.code !== "PGRST202"
       ? <p role="alert" className={styles.empty}>Unable to load expiry reminders. Please refresh.</p>
-      : <ComplianceExpiryRows records={records} />}
+      : records.length ? <ComplianceExpiryRows records={records} /> : null}
   </section>;
 }

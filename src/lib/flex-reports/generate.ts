@@ -43,17 +43,34 @@ export async function generateFlexInspectionPdf(
   return render(report);
 }
 
-export async function generateFlexInspectionReportPack(
+async function generateReportPack(
   inspection: FlexInspectionSnapshot,
-  inspectorSignature?: unknown,
+  inspectorSignature: unknown,
+  reports: FlexReportType[],
 ): Promise<Uint8Array> {
   const render = await inspectionPdfRenderer(inspection, inspectorSignature);
   const merged = await PDFDocument.create();
   merged.setTitle(`Flex Fire Safety Inspection - ${inspection.period}`);
-  for (const report of Object.keys(FLEX_REPORT_LABELS) as FlexReportType[]) {
+  for (const report of reports) {
     const document = await PDFDocument.load(await render(report), { updateMetadata: false });
     const pages = await merged.copyPages(document, document.getPageIndices());
     for (const page of pages) merged.addPage(page);
   }
   return merged.save();
+}
+
+// Flex's approved external email retains the original three-page report pack.
+export async function generateFlexInspectionReportPack(
+  inspection: FlexInspectionSnapshot, inspectorSignature?: unknown,
+): Promise<Uint8Array> {
+  return generateReportPack(inspection, inspectorSignature, ["fire-extinguisher", "exit-sign", "emergency-light"]);
+}
+
+// Documents retains the full completed inspection, including the added hose reels.
+export async function generateFlexInspectionArchivePack(
+  inspection: FlexInspectionSnapshot, inspectorSignature?: unknown,
+): Promise<Uint8Array> {
+  const reports = Object.keys(FLEX_REPORT_LABELS) as FlexReportType[];
+  return generateReportPack(inspection, inspectorSignature, (inspection.catalogVersion ?? 1) >= 2
+    ? reports : reports.filter(report => report !== "hose-reel"));
 }

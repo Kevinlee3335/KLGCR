@@ -18,6 +18,21 @@ type ReportLayout = {
 // Coordinates are measured on the upright original scans scaled to a longest
 // side of 1450 px. The source quantity cell is directly left of each status.
 export const REPORT_LAYOUTS: Record<FlexReportType, ReportLayout> = {
+  'hose-reel': {
+    referenceSize: [1025, 1450],
+    pageSize: [595.44, 842.4],
+    statusColumns: { B: [462, 594], E: [726, 859] },
+    statusRows: [
+      [5, [227, 280, 325, 370, 414, 459, 503, 548, 592]],
+      [17, [784, 829, 874, 918, 963, 1008, 1053, 1097, 1142]],
+    ],
+    month: [631, 71, 797, 95],
+    inspector: [410, 1291, 650, 1331],
+    date: [410, 1341, 650, 1376],
+    signature: [410, 1275, 586, 1333],
+    stamp: [590, 1287, 696, 1393],
+    title: 'Hose Reel Inspection Block C & D',
+  },
   'fire-extinguisher': {
     referenceSize: [1025, 1450],
     pageSize: [595.44, 842.4],

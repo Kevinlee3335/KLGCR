@@ -113,7 +113,7 @@ it("keeps all business and supplier folders in order, loading all supplier count
   expect(screen.getAllByRole("link").map(link => [link.querySelector("span")?.textContent, link.querySelector("strong")?.textContent])).toEqual([
     ["Check-out Batch Reports", "—"], ["Utility Reading History", "—"], ["Receipts", "—"], ["Deposit Receipts", "—"],
     ["Payment Vouchers", "—"], ["TM Unifi Payment Receipts", "—"], ["Rental", "3"], ["Utilities", "0"], ["Purchase Orders", "5"],
-    ["Quotations", "2"], ["Sigma", "0"], ["MFE", "1"], ["Lab Testing", "2"],
+    ["Quotations", "2"], ["Sigma", "0"], ["MFE", "1"], ["Lab Testing", "2"], ["Fire Safety Inspections", "—"],
   ]);
   expect(mocks.from).not.toHaveBeenCalledWith("supplier_mail_documents");
   expect(mocks.listSupplierCompanies).not.toHaveBeenCalled();
@@ -146,7 +146,10 @@ it.each(["cleaner", "maintenance_staff"])("skips management folders and editing 
   expect(mocks.listSupplierCompanies).not.toHaveBeenCalled();
   expect(screen.getByText(file.file_name)).toBeInTheDocument();
   expect(screen.getByText("Download")).toBeInTheDocument();
-  expect(screen.queryAllByRole("link")).toHaveLength(0);
+  if (role === "maintenance_staff") {
+    expect(screen.getAllByRole("link")).toHaveLength(1);
+    expect(screen.getByRole("link", { name: /Fire Safety Inspections/ })).toHaveAttribute("href", "/documents/fire-safety-inspections");
+  } else expect(screen.queryAllByRole("link")).toHaveLength(0);
   expect(screen.queryByText("Upload")).toBeNull();
 });
 

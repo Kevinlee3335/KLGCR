@@ -5,6 +5,7 @@ import { useFormStatus } from "react-dom";
 import { assignComplaint, createComplaint, reviewComplaint } from "@/app/(dashboard)/admin/complaints/actions";
 import { appointmentTimeSlots, preferredAppointmentSelection } from "@/lib/appointments";
 import { priorities, sources, titleCase, type ComplaintRow } from "@/lib/phase2";
+import type { InspectionAssignmentDefect } from "@/lib/fire-safety-assignment";
 
 import { ComplaintBlockSelect, type BlockChoices } from "./complaint-block-select";
 
@@ -129,22 +130,31 @@ type AssignmentFormProps = {
   preferredDate?: string | null;
   preferredTime?: string | null;
   externalArea?: string | null;
+  initialInspectionDefect?: InspectionAssignmentDefect;
 };
 
-export function AssignmentForm({ complaintId, eligible, requiresAppointment = false, existingCount = 0, source, roomAccess, preferredDate, preferredTime, externalArea }: AssignmentFormProps) {
+export function AssignmentForm({ complaintId, eligible, requiresAppointment = false, existingCount = 0, source, roomAccess, preferredDate, preferredTime, externalArea, initialInspectionDefect }: AssignmentFormProps) {
   const action = assignComplaint.bind(null, complaintId);
   const matchedExternalArea = externalAreas.find((area) => externalArea === area || externalArea?.startsWith(`${area} · `));
   const defaultArea: DefectArea = matchedExternalArea ? "Common Area" : "Room";
-  const [defects, setDefects] = useState<ConfirmedDefect[]>(() => [newDefect(existingCount + 1, defaultArea, matchedExternalArea)]);
+  const inspectionDefect = existingCount === 0 ? initialInspectionDefect : undefined;
+  const assignmentOptions: Record<DefectArea, Record<string, readonly string[]>> = {
+    ...defectOptions,
+    "Common Area": inspectionDefect ? { ...defectOptions["Common Area"], [inspectionDefect.item]: ["Other"] } : defectOptions["Common Area"],
+  };
+  const [defects, setDefects] = useState<ConfirmedDefect[]>(() => [inspectionDefect ? {
+    ...newDefect(1, "Common Area", inspectionDefect.location),
+    item: inspectionDefect.item, issue: "Other", note: inspectionDefect.note,
+  } : newDefect(existingCount + 1, defaultArea, matchedExternalArea)]);
   const updateDefect = (key: number, change: Partial<ConfirmedDefect>) => setDefects((current) => current.map((defect) => {
     if (defect.key !== key) return defect;
     const next = { ...defect, ...change };
     if (change.area) {
-      next.item = Object.keys(defectOptions[change.area])[0];
-      next.issue = (defectOptions[change.area][next.item as keyof (typeof defectOptions)[typeof change.area]] as readonly string[])[0];
+      next.item = Object.keys(assignmentOptions[change.area])[0];
+      next.issue = assignmentOptions[change.area][next.item][0];
     }
     if (change.item && !change.area) {
-      next.issue = (defectOptions[next.area][change.item as keyof (typeof defectOptions)[typeof next.area]] as readonly string[])[0];
+      next.issue = assignmentOptions[next.area][change.item][0];
     }
     return next;
   }));
@@ -157,18 +167,20 @@ export function AssignmentForm({ complaintId, eligible, requiresAppointment = fa
       </div>
       <div className="field field-wide assignment-action-bar"><button className="button assignment-submit" type="button" onClick={() => setDefects((current) => current.length >= 10 ? current : [...current, newDefect(existingCount + current.length + 1, defaultArea, matchedExternalArea)])} disabled={defects.length >= 10}>+ Add Another Defect</button></div>
       <input type="hidden" name="defects" value={JSON.stringify(defects.map(({ area, item, issue, note, location, block, level, wing }) => {
-        const place = area === "Common Area" ? (detailedLocations.includes(location) ? `Block ${block} · Level ${level}${["Lobby", "Balcony"].includes(location) ? "" : ` · Wing ${wing}`} · ${location}` : location) : "";
+        // The job inherits the source complaint's full location. Do not prefix
+        // it again and truncate a 500-character original inspection remark.
+        const place = area === "Common Area" && location !== inspectionDefect?.location ? (detailedLocations.includes(location) ? `Block ${block} · Level ${level}${["Lobby", "Balcony"].includes(location) ? "" : ` · Wing ${wing}`} · ${location}` : location) : "";
         return { area, item, issue, note: place ? `${place}${note ? ` · ${note}` : ""}` : note };
       }))} />
       {defects.map((defect, index) => {
-        const items = Object.keys(defectOptions[defect.area]);
-        const issues = defectOptions[defect.area][defect.item as keyof (typeof defectOptions)[typeof defect.area]] as readonly string[];
+        const items = Object.keys(assignmentOptions[defect.area]);
+        const issues = assignmentOptions[defect.area][defect.item];
         const needsOtherDetails = defect.item === "Other" || defect.issue === "Other";
         return <div className="field-wide confirmed-defect-card" key={defect.key}>
           <div className="confirmed-defect-heading"><h4>Defect {existingCount + index + 1}</h4>{defects.length > 1 && <button className="button secondary button-compact" type="button" onClick={() => setDefects((current) => current.filter((entry) => entry.key !== defect.key))}>Remove</button>}</div>
           <div className="form-grid">
             <label className="field"><span>Area *</span><select value={defect.area} onChange={(event) => updateDefect(defect.key, { area: event.target.value as DefectArea })}>{Object.keys(defectOptions).map((value) => <option key={value}>{value}</option>)}</select></label>
-            {defect.area === "Common Area" && <label className="field"><span>Common Area Location *</span><select value={defect.location} onChange={(event) => updateDefect(defect.key, { location: event.target.value })} required><option value="">Choose location</option>{commonAreaLocations.map((value) => <option key={value}>{value}</option>)}</select></label>}
+            {defect.area === "Common Area" && <label className="field"><span>Common Area Location *</span><select value={defect.location} onChange={(event) => updateDefect(defect.key, { location: event.target.value })} required><option value="">Choose location</option>{inspectionDefect && !commonAreaLocations.includes(inspectionDefect.location) && <option value={inspectionDefect.location}>{inspectionDefect.location}</option>}{commonAreaLocations.map((value) => <option key={value}>{value}</option>)}</select></label>}
             {defect.area === "Common Area" && detailedLocations.includes(defect.location) && <>
               <label className="field"><span>Location Block *</span><select required value={defect.block} onChange={event => updateDefect(defect.key, { block: event.target.value })}><option value="">Choose block</option>{["A", "B", "C", "D"].map(value => <option key={value} value={value}>Block {value}</option>)}</select></label>
               <label className="field"><span>Location Level *</span><select required value={defect.level} onChange={event => updateDefect(defect.key, { level: event.target.value })}><option value="">Choose level</option>{[1,2,3,4,5,6,7,8].map(value => <option key={value} value={value}>Level {value}</option>)}</select></label>
@@ -176,7 +188,7 @@ export function AssignmentForm({ complaintId, eligible, requiresAppointment = fa
             </>}
             <label className="field"><span>Defect Item *</span><select value={defect.item} onChange={(event) => updateDefect(defect.key, { item: event.target.value })}>{items.map((value) => <option key={value}>{value}</option>)}</select></label>
             <label className="field"><span>Problem *</span><select value={defect.issue} onChange={(event) => updateDefect(defect.key, { issue: event.target.value })}>{issues.map((value) => <option key={value}>{value}</option>)}</select></label>
-            <label className="field field-wide"><span>{needsOtherDetails ? "Describe Other Problem *" : "Location / Note"}</span><input value={defect.note} onChange={(event) => updateDefect(defect.key, { note: event.target.value })} maxLength={500} required={needsOtherDetails} placeholder={needsOtherDetails ? "Write the problem clearly, for example: broken door stopper" : "Example: Near window, beside main door"}/></label>
+            <label className="field field-wide"><span>{needsOtherDetails ? "Describe Other Problem *" : "Location / Note"}</span>{inspectionDefect && defect.item === inspectionDefect.item ? <textarea rows={3} value={defect.note} onChange={(event) => updateDefect(defect.key, { note: event.target.value })} maxLength={500} required={needsOtherDetails}/> : <input value={defect.note} onChange={(event) => updateDefect(defect.key, { note: event.target.value })} maxLength={500} required={needsOtherDetails} placeholder={needsOtherDetails ? "Write the problem clearly, for example: broken door stopper" : "Example: Near window, beside main door"}/>}</label>
           </div>
         </div>;
       })}

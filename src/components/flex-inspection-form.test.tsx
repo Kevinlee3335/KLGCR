@@ -1,12 +1,13 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import type { FlexGroup, FlexInspectionSnapshot } from "@/lib/flex-inspection";
+import type { FlexGroup, FlexInspectionSnapshot, InspectionGroup } from "@/lib/flex-inspection";
 import { emptyFlexReview } from "@/lib/flex-inspection-review";
 import { FlexReviewPanel } from "./flex-review-panel";
 import { FlexInspectionForm } from "./flex-inspection-form";
 
-const { save, verify } = vi.hoisted(() => ({ save: vi.fn(), verify: vi.fn() }));
-vi.mock("@/lib/flex-inspection-actions", () => ({ saveFlexInspection: save }));
+const { save, saveAb, verify, refresh } = vi.hoisted(() => ({ save: vi.fn(), saveAb: vi.fn(), verify: vi.fn(), refresh: vi.fn() }));
+vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh }) }));
+vi.mock("@/lib/flex-inspection-actions", () => ({ saveFlexInspection: save, saveAbFireSafetyInspection: saveAb }));
 vi.mock("@/lib/flex-inspection-review-actions", () => ({ verifyFlexInspection: verify }));
 
 const inspection: FlexInspectionSnapshot = {
@@ -40,7 +41,9 @@ const today = "2026-11-16";
 beforeEach(() => {
   sessionStorage.clear();
   save.mockReset();
+  saveAb.mockReset();
   verify.mockReset();
+  refresh.mockReset();
 });
 afterEach(cleanup);
 
@@ -83,11 +86,12 @@ it("keeps individual faults across level and block filters and requires remarks 
 
   fireEvent.click(screen.getByRole("button", { name: "Complete inspection" }));
   expect(save).toHaveBeenCalledWith({
-    period: inspection.period, revision: 0, inspectionDate: today, complete: true,
+    period: inspection.period, revision: 0, inspectionDate: today, complete: true, catalogVersion: 2,
     exceptions: { "fire-c-A5-2": "Low pressure", "light-d-K33-1": "Does not turn on" },
   });
   const reports = await screen.findAllByRole("link", { name: / PDF$/ });
   expect(reports.map((link) => link.getAttribute("href"))).toEqual([
+    "/api/flex-inspections/2026-11/hose-reel",
     "/api/flex-inspections/2026-11/fire-extinguisher",
     "/api/flex-inspections/2026-11/exit-sign",
     "/api/flex-inspections/2026-11/emergency-light",
@@ -110,7 +114,7 @@ it("saves a draft with a pending remark and preserves changes when a newer revis
   fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
   await screen.findByText("Draft saved.");
   expect(save).toHaveBeenCalledWith({
-    period: inspection.period, revision: 0, inspectionDate: today, complete: false,
+    period: inspection.period, revision: 0, inspectionDate: today, complete: false, catalogVersion: 2,
     exceptions: { "fire-c-A5-2": "" },
   });
 
@@ -151,4 +155,139 @@ it("lets the trial simulate both verifications in either order, including after 
   fireEvent.click(await screen.findByRole("button", { name: "Verify as Kevin" }));
   expect(screen.getByText(/email is simulated/i)).toBeInTheDocument();
   expect(verify).not.toHaveBeenCalled();
+});
+
+it("completes A/B through its own action and links all four PDFs and the Documents archive", async () => {
+  const abGroups: InspectionGroup[] = [
+    {
+      id: "hose-a-b6", report: "hose-reel", block: "A", level: 1, location: "Wing A",
+      quantity: 1, sourceCell: "B6", units: [{ id: "hose-a-b6-1", label: "Unit 1" }],
+    },
+    {
+      id: "light-a-b9", report: "emergency-light", block: "A", level: 4, location: "Lobby",
+      quantity: 0, sourceCell: "B9", units: [], note: "No emergency light",
+    },
+    {
+      id: "fire-other-b50", report: "fire-extinguisher", block: "Other", level: 1, location: "Bungalow XA3",
+      quantity: 1, sourceCell: "B50", units: [{ id: "fire-other-b50-1", label: "DP 1" }],
+    },
+  ];
+  saveAb.mockResolvedValue({
+    ok: true,
+    inspection: {
+      ...inspection, revision: 1, inspectionDate: today, inspectedByName: "Inspector",
+      completedAt: today + "T03:00:00Z", exceptions: { "fire-other-b50-1": "Low pressure" },
+    },
+  });
+  render(<FlexInspectionForm inspection={inspection} groups={abGroups} today={today} scope="ab" />);
+
+  fireEvent.change(screen.getByRole("combobox", { name: "Level" }), { target: { value: "4" } });
+  expect(screen.getByText("No emergency light")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Good" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Other areas" }));
+  markFault(/Bungalow XA3/);
+  fireEvent.change(screen.getByRole("textbox", { name: /Bungalow XA3/ }), { target: { value: "Low pressure" } });
+  fireEvent.click(screen.getByRole("button", { name: "Complete inspection" }));
+
+  const reports = await screen.findAllByRole("link", { name: / PDF$/ });
+  expect(reports.map((link) => link.getAttribute("href"))).toEqual([
+    "/api/flex-inspections/2026-11/hose-reel?scope=ab",
+    "/api/flex-inspections/2026-11/fire-extinguisher?scope=ab",
+    "/api/flex-inspections/2026-11/exit-sign?scope=ab",
+    "/api/flex-inspections/2026-11/emergency-light?scope=ab",
+  ]);
+  expect(saveAb).toHaveBeenCalledWith({
+    period: inspection.period, revision: 0, inspectionDate: today, complete: true,
+    exceptions: { "fire-other-b50-1": "Low pressure" },
+  });
+  expect(save).not.toHaveBeenCalled();
+  expect(screen.queryByRole("region", { name: "Flex verification" })).toBeNull();
+  expect(screen.getByRole("link", { name: "Open Documents archive" }))
+    .toHaveAttribute("href", "/documents/fire-safety-inspections/ab");
+});
+
+const floorGroups: InspectionGroup[] = [1, 2, 7, 8, 9, null].map((level, index) => ({
+  id: `hose-a-c${index + 1}`,
+  report: "hose-reel",
+  block: "A",
+  level,
+  location: level === null ? "Lobby" : "West Wing",
+  quantity: 1,
+  sourceCell: `C${index + 1}`,
+  units: [{ id: `hose-a-c${index + 1}-1`, label: "Unit 1" }],
+}));
+
+function floorNavigation(position: "top" | "bottom") {
+  return within(screen.getByRole("navigation", { name: `Floor navigation (${position})` }));
+}
+
+it("offers the same upward next floor at the top and bottom, then stops at the highest floor", () => {
+  render(<FlexInspectionForm inspection={inspection} groups={floorGroups} today={today} scope="ab" />);
+
+  const level = screen.getByRole("combobox", { name: "Level" });
+  expect(level).toHaveValue("1");
+  expect(floorNavigation("bottom").getByRole("button", { name: "Next: Level 2" })).toBeEnabled();
+  fireEvent.click(floorNavigation("top").getByRole("button", { name: "Next: Level 2" }));
+  expect(level).toHaveValue("2");
+  expect(screen.getByRole("group", { name: /Block A, Level 2$/ })).toBeInTheDocument();
+
+  fireEvent.click(floorNavigation("bottom").getByRole("button", { name: "Next: Level 7" }));
+  fireEvent.click(floorNavigation("top").getByRole("button", { name: "Next: Level 8" }));
+  fireEvent.click(floorNavigation("bottom").getByRole("button", { name: "Next: Level 9" }));
+  expect(level).toHaveValue("9");
+  expect(floorNavigation("top").getByRole("button", { name: "Next" })).toBeDisabled();
+  expect(floorNavigation("bottom").getByRole("button", { name: "Next" })).toBeDisabled();
+
+  fireEvent.change(level, { target: { value: "all" } });
+  expect(screen.queryByRole("navigation", { name: "Floor navigation (top)" })).not.toBeInTheDocument();
+  fireEvent.change(level, { target: { value: "common" } });
+  expect(screen.queryByRole("navigation", { name: "Floor navigation (bottom)" })).not.toBeInTheDocument();
+
+  fireEvent.change(level, { target: { value: "9" } });
+  expect(floorNavigation("top").getByRole("button", { name: "Next: Level 8" })).toBeEnabled();
+});
+
+it("goes down from a manually selected Level 8 and keeps faults and remarks when changing floors", () => {
+  render(<FlexInspectionForm inspection={inspection} groups={floorGroups} today={today} scope="ab" />);
+
+  const level = screen.getByRole("combobox", { name: "Level" });
+  fireEvent.change(level, { target: { value: "8" } });
+  markFault(/Block A, Level 8$/);
+  fireEvent.change(screen.getByRole("textbox", { name: /Level 8/ }), { target: { value: "Damaged nozzle" } });
+
+  expect(floorNavigation("top").getByRole("button", { name: "Next: Level 7" })).toBeEnabled();
+  fireEvent.click(floorNavigation("bottom").getByRole("button", { name: "Next: Level 7" }));
+  expect(level).toHaveValue("7");
+  expect(floorNavigation("top").getByRole("heading", { name: "Block A · Level 7" })).toHaveFocus();
+  expect(screen.getByRole("group", { name: /Block A, Level 7$/ })).toBeInTheDocument();
+  fireEvent.click(floorNavigation("top").getByRole("button", { name: "Next: Level 2" }));
+  fireEvent.click(floorNavigation("bottom").getByRole("button", { name: "Next: Level 1" }));
+  expect(level).toHaveValue("1");
+  expect(floorNavigation("top").getByRole("button", { name: "Next" })).toBeDisabled();
+  expect(floorNavigation("bottom").getByRole("button", { name: "Next" })).toBeDisabled();
+
+  fireEvent.change(level, { target: { value: "8" } });
+  expect(within(screen.getByRole("group", { name: /Block A, Level 8$/ }))
+    .getByRole("button", { name: "Fault" })).toHaveAttribute("aria-pressed", "true");
+  expect(screen.getByRole("textbox", { name: /Level 8/ })).toHaveValue("Damaged nozzle");
+});
+
+it("does not label historical CD completion as including the newly added hose reels", () => {
+  render(<FlexInspectionForm inspection={{ ...inspection, revision: 1, inspectionDate: today,
+    completedAt: today + "T03:00:00Z", catalogVersion: 1 }} groups={groups} today={today} />);
+  expect(screen.queryByRole("link", { name: "Hose Reel PDF" })).toBeNull();
+  expect(screen.getAllByRole("link", { name: / PDF$/ })).toHaveLength(3);
+});
+
+it("keeps a rejected old-tab draft open and asks staff to reload before saving again", async () => {
+  save.mockResolvedValue({ ok: false, code: "conflict",
+    message: "The C/D checklist now includes Hose Reel. Reload the latest inspection before saving." });
+  render(<FlexInspectionForm inspection={inspection} groups={groups} today={today} />);
+  markFault(/DP 2\/2/);
+  fireEvent.change(screen.getByRole("textbox", { name: /DP 2\/2/ }), { target: { value: "Original unsaved fault" } });
+  fireEvent.click(screen.getByRole("button", { name: "Complete inspection" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("now includes Hose Reel");
+  expect(screen.getByRole("textbox", { name: /DP 2\/2/ })).toHaveValue("Original unsaved fault");
+  expect(screen.getByRole("button", { name: "Reload saved inspection" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Complete inspection" })).toBeDisabled();
 });
