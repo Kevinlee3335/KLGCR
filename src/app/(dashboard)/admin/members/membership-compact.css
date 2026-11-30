@@ -5,6 +5,12 @@
 .admin-shell .membership-toolbar .button,.admin-shell .payment-list-compact .button{display:inline-flex;justify-content:center;align-items:center;gap:6px;min-height:32px;height:32px;padding:0 11px;border-radius:7px;font-size:12px;font-weight:600;line-height:1;white-space:nowrap;box-shadow:none}
 .admin-shell .membership-toolbar .button.secondary,.admin-shell .payment-list-compact .button.secondary{background:#fffdf8;border:1px solid #ddd3bb;color:#715a2c}
 .payment-list-compact .section-head{margin-bottom:16px}.payment-list-compact h2{font-size:22px;margin:4px 0 7px}.payment-list-compact .section-head .subtle{font-size:13px;max-width:700px}
+.payment-list-compact>.section-head{flex-wrap:wrap}
+.payment-list-compact>.section-head>div{flex:1 1 420px;min-width:0}
+.payment-list-page-actions{display:flex;flex-wrap:wrap;align-items:center;gap:10px;max-width:100%}
+.admin-shell .payment-list-compact .payment-list-page-actions .button{height:auto;min-height:44px;padding:10px 16px;font-size:14px;line-height:1.35;white-space:normal;text-decoration:none}
+.payment-list-page-actions .button svg{flex-shrink:0}
+@media(max-width:700px){.payment-list-compact>.section-head>div{flex-basis:auto}.payment-list-page-actions{width:100%}.payment-list-page-actions .button{flex:1 1 auto}}
 .admin-shell .payment-list-compact .panel{padding:18px;border-radius:12px}
 .payment-list-controls{display:flex;justify-content:space-between;gap:12px;align-items:center;flex-wrap:wrap}
 .payment-list-month-form{display:flex;gap:6px;align-items:center}.payment-list-month-form label{font-size:12px;color:#746c5c;display:flex;gap:8px;align-items:center}

@@ -2,6 +2,10 @@
 
 This flow records the refundable RM10 cash deposit separately from RM40 membership payments. It is available from Membership → Deposits & refunds and each member's detail page. Documents contains Deposit Receipts and Payment Vouchers folders.
 
+## Confirmed interface decisions
+
+- **30 November 2026 (Malaysia):** The Monthly Payment List's **Deposit receipts & refunds** entry belongs in the page header, beside Membership, before the payment table loads. Use the existing pale-gold secondary button style with 14px text and a minimum 44px height on desktop and mobile. Header actions wrap on narrow screens. This replaces the small link below the full payment table; the compact table and other controls retain their existing layout.
+
 ## Receive cash
 
 1. Open the Non Residence member.
