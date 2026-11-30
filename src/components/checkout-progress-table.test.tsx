@@ -8,6 +8,27 @@ vi.mock('@/app/(dashboard)/admin/checkouts/actions',()=>({bulkAssignCheckouts:mo
 const base={utmspace_defects:'Fan',inspection_notes:null,assigned_to:null,cleaner_id:null,created_at:'2026-11-04T00:00:00Z',ready_at:null,block:{code:'A'},assignee:null,cleaner:null,painting:[]};
 const rows=[{...base,id:'1',reference_no:'R1',room_no:'101',status:'verification' as const,defects:[{description:'Fan',status:'rectified'}]},{...base,id:'2',reference_no:'R2',room_no:'102',status:'verification' as const,defects:[{description:'Fan',status:'rectified'}]},{...base,id:'3',reference_no:'R3',room_no:'103',status:'rectification' as const,defects:[{description:'Fan',status:'open'}]}];
 describe('checkout cleaner bulk assignment',()=>{
+ it('routes only the five approved dirty findings to the existing cleaner assignment controls',async()=>{
+  const dirty=[{...base,id:'dirty',reference_no:'DIRTY',room_no:'809',status:'second_inspection' as const,utmspace_defects:'Toilet dirty\nFan dirty',defects:[{description:'Toilet dirty',status:'open'},{description:'Fan dirty',status:'open'}]},
+   {...base,id:'mixed',reference_no:'MIXED',room_no:'712',status:'second_inspection' as const,utmspace_defects:'Fan dirty\nTable dirty',defects:[{description:'Fan dirty',status:'open'},{description:'Table dirty',status:'open'}]}];
+  mocks.assign.mockResolvedValue({count:1});
+  render(<CheckoutProgressTable rows={dirty} cleaners={[{id:'c1',full_name:'Cleaner'}]} isAdmin canAssignCleaner/>);
+  expect(screen.getByRole('cell',{name:'Cleaning Only · Assign Cleaner'})).toBeInTheDocument();
+  expect(screen.queryByRole('cell',{name:'No Defect · Assign Cleaner'})).not.toBeInTheDocument();
+  expect(screen.getByRole('cell',{name:'Awaiting Maintenance'})).toBeInTheDocument();
+  expect(screen.getByLabelText('Select room 809')).toBeEnabled();
+  expect(screen.getByLabelText('Select room 712')).toBeDisabled();
+  fireEvent.click(screen.getByLabelText('Select room 809'));
+  fireEvent.change(screen.getByLabelText('Cleaner / Housekeeping'),{target:{value:'c1'}});
+  fireEvent.click(screen.getByRole('button',{name:'Assign 1 room(s) to cleaner'}));
+  await waitFor(()=>expect(mocks.assign).toHaveBeenCalledWith(['dirty'],'c1','cleaner'));
+ });
+ it('uses the cleaning-only status returned by the shared room-progress view',()=>{
+  const row:CheckoutProgressRow={id:'dirty',room_no:'B812',reference_no:'DIRTY',status:'second_inspection',assigned_to:null,cleaner_id:null,created_at:base.created_at,block_code:'B',maintenance_name:null,cleaner_name:null,defect_count:0,remaining_count:0,painting_status:null,progress_status:'cleaning_only_cleaner',can_assign_cleaner:true,can_assign_maintenance:false,can_assign_painting:false};
+  render(<CheckoutProgressTable rows={[row]} cleaners={[{id:'c1',full_name:'Cleaner'}]} isAdmin canAssignCleaner/>);
+  expect(screen.getByRole('cell',{name:'Cleaning Only · Assign Cleaner'})).toBeInTheDocument();
+  expect(screen.getByLabelText('Select room B812')).toBeEnabled();
+ });
  it('assigns selected eligible rooms and blocks unfinished rooms',async()=>{
   mocks.assign.mockResolvedValue({count:2});render(<CheckoutProgressTable rows={rows} cleaners={[{id:'c1',full_name:'Cleaner'}]} isAdmin canAssignCleaner/>);
   expect(screen.getByLabelText('Select room 103')).toBeDisabled();

@@ -1,0 +1,4 @@
+.owner{display:flex;align-items:center;flex-wrap:wrap;gap:8px 12px;margin:10px 0 14px;color:#655b49;font-size:.875rem;line-height:1.6;overflow-wrap:anywhere}
+.label{display:inline-flex;align-items:center;padding:5px 11px;max-width:100%;border:1px solid #d9c8a2;border-radius:20px;background:#f4edde;color:#554322;font-size:.875rem;line-height:1.5}
+.owner>span:last-child:not(:nth-child(2)){flex-basis:100%}
+@media(max-width:640px){.owner{align-items:flex-start;gap:7px}.owner>span{flex-basis:100%}}

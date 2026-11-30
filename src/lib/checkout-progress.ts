@@ -5,6 +5,7 @@ export const checkoutProgressStatuses = {
   awaiting_maintenance: { label: "Awaiting Maintenance", tone: "awaiting" },
   rectification: { label: "Rectification in Progress", tone: "repairing" },
   no_defect_cleaner: { label: "No Defect · Assign Cleaner", tone: "noDefect" },
+  cleaning_only_cleaner: { label: "Cleaning Only · Assign Cleaner", tone: "noDefect" },
   repair_complete_cleaner: { label: "Repair Completed · Assign Cleaner", tone: "repairComplete" },
   cleaning: { label: "Cleaning", tone: "painting" },
   verification: { label: "Admin verification", tone: "neutral" },

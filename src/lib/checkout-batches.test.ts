@@ -2,10 +2,19 @@
 import {expect,it} from 'vitest';
 import {PDFDocument} from 'pdf-lib';
 import sharp from 'sharp';
-import {batchMaterialTotals,batchMovements,type BatchSnapshot} from './checkout-batches';
+import {batchMaterialTotals,batchMovements,batchSummary,type BatchSnapshot} from './checkout-batches';
 import {checkoutBatchPdf} from './checkout-batch-pdf';
 import {writeFileSync,mkdirSync,readFileSync,existsSync} from 'node:fs';
 const empty=():BatchSnapshot=>({version:1,batch:{id:'batch',batch_no:'COB-2026-0001',name:'QA',state:'closed',started_at:'2026-10-28T04:00:00Z',closed_at:'2026-11-23T08:00:00Z',closed_by_name:'Test Admin',summary_document_id:'s',details_document_id:'d'},rooms:[],defects:[],history:[],photos:[],painting:[],requests:[],request_items:[],decisions:[],issues:[],stockouts:[],returns:[]});
+it('keeps cleaning-only findings in the archive without counting them as maintenance in the batch summary',()=>{
+ const s=empty();
+ const room={reference_no:'COR',room_no:'101',block:'B',status:'second_inspection',deleted_at:null,created_at:s.batch.started_at,ready_at:null,maintenance_name:null,cleaner_name:null,inspection_checklist:null};
+ s.rooms=[{...room,id:'dirty'},{...room,id:'mixed'},{...room,id:'removed',deleted_at:s.batch.closed_at}];
+ s.defects=[...['Fan dirty','Toilet dirty','Floor dirty','WC dirty','Sink dirty'].map((description,i)=>({id:'dirty-'+i,checkout_room_id:'dirty',description,status:'open'})),{id:'mixed-dirty',checkout_room_id:'mixed',description:'Fan dirty',status:'open'},{id:'real',checkout_room_id:'mixed',description:'Table dirty',status:'open'},{id:'removed',checkout_room_id:'removed',description:'Wall moldy',status:'open'}];
+ const original=JSON.stringify(s);
+ expect(batchSummary(s)).toEqual({total:2,ready:0,repairRooms:1,defects:1,cleaned:0,removed:1});
+ expect(JSON.stringify(s)).toBe(original);
+});
 it('counts actual issues and direct stock-outs once, keeps units separate, and uses exact hundredths for returns',()=>{
  const s=empty();s.issues=[{id:1,inventory_item_id:'i',description:'Cleaner',unit:'L',inventory_group:'cleaner',qty:.3}];s.stockouts=[{id:2,inventory_item_id:'i',description:'Cleaner',unit:'L',inventory_group:'cleaner',qty:.1},{id:3,inventory_item_id:'i',description:'Cleaner',unit:'bottle',inventory_group:'cleaner',qty:1}];s.returns=[{id:'r',issue_id:1,qty:.1}];s.request_items=[{id:'not-issued',requested_qty:99,approved_qty:99}];
  expect(batchMovements(s).map(m=>m.net)).toEqual([.2,.1,1]);const totals=batchMaterialTotals(s);expect(totals.find(t=>t.unit==='L')).toMatchObject({quantity:.4,returned:.1,net:.3});expect(totals).toHaveLength(2);

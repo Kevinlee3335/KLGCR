@@ -10,6 +10,42 @@ The parser reads the detailed `REKOD KEROSAKAN BILIK` / `BUTIRAN & BUKTI PEMBAIK
 
 Malay items and findings use explicit English mappings. Compound findings and inventory quantities are retained. Unknown terms, conflicting details, completed source findings and reused source IDs require review in the preview. Original Malay, original actions/status, source PDF fingerprint, page and references remain in provenance. No source report status or After/Recheck photograph marks a KLGCR repair completed.
 
+**Confirmed 30 November 2026 (Malaysia):** Kevin's manually entered wording in the report-preview screenshots is the default for the same source item and finding in future reports. These recognised combinations no longer need a translation confirmation solely for their wording:
+
+| Original item | Original finding | Approved English |
+| --- | --- | --- |
+| Kebersihan Dinding | bersihkan | Wall stain |
+| Kebersihan Siling | bersihkan | Ceiling moldy |
+| Kipas | KIPAS KOTOR | Fan dirty |
+| Tandas / Toilet | TANDAS KOTOR | Toilet dirty |
+| Explicit WC / toilet bowl item | TANDAS KOTOR | WC dirty |
+
+Matching ignores case and repeated whitespace. `bersihkan` is scoped to the two confirmed source items; it is not a general synonym for staining or mold. The floor screenshot contained no English wording, so `Kebersihan Lantai + bersihkan` has no newly approved translation. Kevin used **WC dirty** for a toilet-pan photograph and **Toilet dirty** for a whole-toilet photograph. The text parser cannot classify that photo context: it uses Toilet for a generic Tandas source item and WC for an explicit WC item; Admin can still edit both fields. Source conflicts, unsupported phrases, inventory inconsistencies and completed source statuses retain their existing review safeguards. `English translation required Bxxx` is an old placeholder, not an approved title; recognised combinations generate their English title and room number together.
+
+## Furniture ownership in the report preview
+
+**Confirmed 30 November 2026 (Malaysia):** Show ownership next to each furniture report before Admin decides whether to keep it for maintenance or use **Delete report**. The reference is the supplied **BLOCK A - UTMSPACE ROOM INVENTORY (AUGUST 2025) Revised (1).pdf** and **BLOCK B - UTMSPACE ROOM INVENTORY (AUGUST 2025) (1).pdf**, already used by the approved A/B inspection checklist. The 424 room entries cover Divan, Mattress, Chair, Wardrobe and Bookshelf separately, with quantities for each owner. The imported reference matches every room and quantity in both source PDFs and `public/checkout-ab-inspection.html`.
+
+| Reference for this room and item | Preview label |
+| --- | --- |
+| KLG quantity only | Under KLG |
+| UTM SPACE quantity only | Under UTM SPACE |
+| Both owners have this item type | KLG & UTM SPACE, with each owner's reference quantity |
+| Missing room/reference or an unlisted furniture type such as Table | Ownership not recorded |
+| Conflicting source entries identify different furniture/item types | Ownership needs review |
+
+Use the original source item, block and room, not an edited English description or a whole-room ownership assumption. For example, B317 Wardrobe is UTM SPACE and B816 Wardrobe is KLG, whereas A103 Bookshelf has one reference item under each owner. Mixed ownership does not identify which physical item is damaged. The UI labels quantities as the 2025 inventory reference; they are not a new physical stock count. Non-furniture defects receive no furniture label. This is advisory: UTM SPACE findings remain included until Admin chooses to exclude them. Existing Delete/Undo, translation edits, source evidence, assignment rules and import validation remain in force. This change adds preview guidance without rewriting saved records or historical ownership.
+
+## Cleaning-only rooms
+
+**Confirmed 30 November 2026 (Malaysia):** A room containing only **Fan dirty, Toilet dirty, Floor dirty, WC dirty or Sink dirty**, with no other defect, goes directly to **Cleaning Only · Assign Cleaner**. This applies to future reports and the 50 currently imported rooms. It supersedes requiring maintenance assignment for those five plain dirty findings. The selected cleaner remains an explicit choice through the existing assignment controls and permissions; this rule does not choose a worker automatically.
+
+Matching is case-insensitive and normalizes whitespace, with an optional final period/exclamation mark. Each complete finding must match the approved list; mold, leaking, clogged, broken, compound text, unknown wording and other items remain repair work. Table/Wall/Ceiling/Door/Bed/Floor trap dirty are not added to this specific whitelist. Original nonempty room notes are checked line by line as well as all individual defect rows, so missing or conflicting work cannot be silently bypassed.
+
+The preview, progress list/filter, individual assignment, bulk assignment, Housekeeping Queue, status Dashboard/report and batch Summary use the same rule. Mixed rooms keep maintenance for their real repair items and can proceed to cleaning only after those repairs and any active painting are complete. Original cleaning findings remain open in the source register; they are not fabricated as rectified repairs or removed. Maintenance is **Not required** for a pure cleaning room and is excluded from maintenance completion counts. Only the actual cleaner completion records cleaning completion and Ready for Occupancy. Cleaner completion, Super Admin completion and End Batch preserve the real-repair, painting and batch safeguards.
+
+The new immutable migration `20261130074555_checkout_cleaning_only_routing.sql` updates the classification and related database guards without rewriting source rows. A read-only check before release found 50 active rooms, 273 source findings and 198 photos. Eight match the exact rule: **B416, B426, B603, B614, B708, B714, B809 and B812**; all were unassigned and awaiting inspection. The new eligibility calculation makes these available for Assign Cleaner while retaining every original finding and photo. Other rooms continue their applicable repair workflow.
+
 **Confirmed 30 November 2026 (Malaysia):** Each individual source report in the PDF preview has **Delete report**, so Admin can exclude cleaning-only work before creating maintenance Defect Forms. **Undo** restores the item, edits, review confirmation and evidence until that room is saved/skipped. This supersedes the prior requirement to import every finding in an included room; source PDF completeness validation still runs before this deliberate selection. Exclusions use Block + Room + DF and affect selected-room/defect/photo totals, English review requirements, validation and the actual metadata/photo uploads together. Rooms with no remaining findings are excluded and cannot create empty forms. Deletion/Undo is locked while saving and for rooms with a completed outcome. Reading a new PDF resets exclusions. The original PDF, saved records, history and existing cleaner workflow are unchanged; excluding an item does not assign a cleaner automatically.
 
 ## Evidence and saving
@@ -33,6 +69,10 @@ Only expanded preview rooms mount their defect editors and photo elements; colla
 Apply the immutable `20261127095849_checkout_pdf_report_import.sql` migration before releasing pages which select the provenance columns. No historical reports are automatically imported during migration or deployment. The user creates the chosen forms explicitly from the preview.
 
 ## Verification
+
+The ownership/confirmed-wording change passed 139 focused tests across translation, the ownership catalog, preview/edit/Delete/Undo behavior, PDF reading, validation and server action boundaries. The 424 catalog entries were independently compared with the two original supplied PDF tables with no differences, and a committed regression test checks all entries against the current inspection template. Ownership remains based on original item/room when Admin edits English, and one room's Delete/Undo cannot affect another room reusing the same DF number. These checks create no production records or emails.
+
+The combined cleaning-only release passed 281 checkout tests across 37 files, including eight new database workflow regressions, plus TypeScript and the final production build. Database checks cover precise classification, source-note conflicts, unchanged view column names/types, assignment permissions, atomic bulk rollback, actual cleaner completion, mixed repair and painting safeguards, Super Admin audit, status reporting and batch closure with intact original findings/photos. The initial broad run encountered an incomplete test fixture during its construction; that fixture was corrected and the final eight-test suite passed independently. Rendered desktop/phone appearance and a signed-in production assignment/completion run remain separate from these automated checks; no real room, task completion or email is created merely for testing.
 
 Focused tests cover parser/translation, room-scoped photo association, upload failure/retry, edited English/original Malay, review confirmation, authorization and atomic database creation. The supplied first-five-room report was additionally exercised through the actual extraction/encoding function: 5 rooms, 21 defects and 17 original-resolution JPEGs. The complete supplied report produced 61 A/B rooms, 196 defects and 164 A/B photos, with T06 explicitly excluded. Private source PDFs and photos are not committed.
 
