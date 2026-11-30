@@ -66,6 +66,86 @@ it("shows a review without creating any room or uploading any evidence", async (
   expect(state.prepare).not.toHaveBeenCalled(); expect(state.finish).not.toHaveBeenCalled(); expect(state.upload).not.toHaveBeenCalled();
 });
 
+it("deletes one report and its evidence without excluding a reused DF number in another room", async () => {
+  const source = report(true);
+  source.rooms[0].defects.push(defect("DF-2026-0099"));
+  source.rooms[0].defects[0].needsReview = true;
+  source.rooms[0].defects[0].description = "";
+  source.rooms[1].defects = [defect("DF-2026-0072", "A104")];
+  state.read.mockResolvedValue(source);
+  render(<CheckoutPdfImport blocks={[{ id: 1, code: "A" }]} />); choose();
+  await screen.findByText("UTMSPACE_First_5_Rooms.pdf");
+  expect(screen.getByRole("button", { name: "Create Defect Forms (2 rooms)" })).toBeDisabled();
+  fireEvent.click(screen.getByRole("button", { name: "Delete report DF-2026-0072 in A103" }));
+  const totals = within(screen.getByLabelText("Selected report totals"));
+  expect(totals.getAllByText("2")).toHaveLength(3);
+  expect(screen.queryByLabelText("Needs review: 1 defect in A103")).toBeNull();
+  expect(URL.revokeObjectURL).toHaveBeenCalledTimes(1);
+  setRoomExpanded("A103", false); setRoomExpanded("A103", true);
+  expect(screen.getByRole("button", { name: "Undo delete report DF-2026-0072 in A103" })).toBeEnabled();
+  fireEvent.click(screen.getByRole("button", { name: "Create Defect Forms (2 rooms)" }));
+  await waitFor(() => expect(state.finish).toHaveBeenCalledTimes(2));
+  expect(state.prepare.mock.calls[0][0].defects.map((item: { sourceId: string }) => item.sourceId)).toEqual(["DF-2026-0099"]);
+  expect(state.prepare.mock.calls[1][0].defects[0].sourceId).toBe("DF-2026-0072");
+  expect(state.upload.mock.calls.map(call => call[0])).toEqual(["import/DF-2026-0099/0.jpg", "import/DF-2026-0072/0.jpg"]);
+  expect(state.finish.mock.calls[0][2]).toEqual([{ path: "import/DF-2026-0099/0.jpg", sourceId: "DF-2026-0099", photoIndex: 0 }]);
+  expect(screen.getByRole("button", { name: "Undo delete report DF-2026-0072 in A103" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Delete report DF-2026-0099 in A103" })).toBeDisabled();
+});
+
+it("skips rooms with every report deleted, including Select all, and never creates an empty form", async () => {
+  await preview(true);
+  fireEvent.click(screen.getByRole("button", { name: "Delete report DF-2026-0072 in A103" }));
+  expect(screen.getByLabelText("Include A103")).toBeDisabled();
+  expect(screen.getByLabelText("Include A103")).not.toBeChecked();
+  expect(screen.getByText(/All reports removed/)).toBeVisible();
+  fireEvent.click(screen.getByLabelText("Select all rooms"));
+  fireEvent.click(screen.getByLabelText("Select all rooms"));
+  expect(screen.getByRole("button", { name: "Create Defect Forms (1 room)" })).toBeEnabled();
+  setRoomExpanded("A104", true);
+  fireEvent.click(screen.getByRole("button", { name: "Delete report DF-2026-0792 in A104" }));
+  expect(screen.getByLabelText("Select all rooms")).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Create Defect Forms (0 rooms)" })).toBeDisabled();
+  fireEvent.click(screen.getByRole("button", { name: "Undo delete report DF-2026-0792 in A104" }));
+  fireEvent.click(screen.getByRole("button", { name: "Create Defect Forms (1 room)" }));
+  await waitFor(() => expect(state.finish).toHaveBeenCalledTimes(1));
+  expect(state.prepare.mock.calls[0][0].roomNo).toBe("A104");
+});
+
+it("Undo restores English edits, confirmation and original evidence, and a new file resets deletions", async () => {
+  const source = report(); source.rooms[0].defects[0].needsReview = true;
+  state.read.mockResolvedValue(source);
+  render(<CheckoutPdfImport blocks={[{ id: 1, code: "A" }]} />); choose();
+  await screen.findByText("UTMSPACE_First_5_Rooms.pdf");
+  fireEvent.change(screen.getByRole("textbox", { name: "Defect title DF-2026-0072" }), { target: { value: "Checked title" } });
+  fireEvent.click(screen.getByLabelText("Check and confirm the English wording for this item."));
+  fireEvent.click(screen.getByRole("button", { name: "Delete report DF-2026-0072 in A103" }));
+  fireEvent.click(screen.getByRole("button", { name: "Undo delete report DF-2026-0072 in A103" }));
+  expect(screen.getByRole("textbox", { name: "Defect title DF-2026-0072" })).toHaveValue("Checked title");
+  expect(screen.getByLabelText("Check and confirm the English wording for this item.")).toBeChecked();
+  expect(screen.getByRole("button", { name: /Open before photo/ })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Create Defect Forms (1 room)" })).toBeEnabled();
+  fireEvent.click(screen.getByRole("button", { name: "Delete report DF-2026-0072 in A103" }));
+  choose();
+  expect(await screen.findByRole("button", { name: "Delete report DF-2026-0072 in A103" })).toBeEnabled();
+  expect(screen.queryByRole("button", { name: /Undo delete report/ })).toBeNull();
+  expect(screen.getByRole("textbox", { name: "Defect title DF-2026-0072" })).toHaveValue(source.rooms[0].defects[0].title);
+  expect(state.prepare).not.toHaveBeenCalled(); expect(state.finish).not.toHaveBeenCalled();
+});
+
+it("cannot bypass PDF completeness checks by deleting an item", async () => {
+  const source = report();
+  source.rooms[0].defects.push(defect("DF-2026-0099"));
+  source.blockingErrors = ["A103 declares 3 defects but only 2 source details were found."];
+  state.read.mockResolvedValue(source);
+  render(<CheckoutPdfImport blocks={[{ id: 1, code: "A" }]} />); choose();
+  await screen.findByRole("alert");
+  fireEvent.click(screen.getByRole("button", { name: "Delete report DF-2026-0072 in A103" }));
+  expect(screen.getByRole("alert")).toHaveTextContent(source.blockingErrors[0]);
+  expect(screen.getByRole("button", { name: "Create Defect Forms (1 room)" })).toBeDisabled();
+  expect(state.prepare).not.toHaveBeenCalled();
+});
+
 it.each([52, 300])("accepts a %i MB source PDF into review without saving", async megabytes => {
   state.read.mockResolvedValue(report());
   render(<CheckoutPdfImport blocks={[{ id: 1, code: "A" }]} />);
@@ -319,6 +399,7 @@ it("shows completed upload counts and waits for the last upload before the save 
   await screen.findByText("UTMSPACE_First_5_Rooms.pdf");
   fireEvent.click(screen.getByRole("button", { name: "Create Defect Forms (1 room)" }));
   await screen.findByText("Uploading A103 photos: 1 of 2 · room 1 of 1 remaining…");
+  expect(screen.getByRole("button", { name: "Delete report DF-2026-0072 in A103" })).toBeDisabled();
   expect(state.finish).not.toHaveBeenCalled();
   await act(async () => finishUpload({ error: null }));
   await screen.findByText("Saving A103 with its defect photos · room 1 of 1 remaining…");
