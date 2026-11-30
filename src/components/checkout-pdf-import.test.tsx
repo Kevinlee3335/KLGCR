@@ -66,6 +66,27 @@ it("shows a review without creating any room or uploading any evidence", async (
   expect(state.prepare).not.toHaveBeenCalled(); expect(state.finish).not.toHaveBeenCalled(); expect(state.upload).not.toHaveBeenCalled();
 });
 
+it.each([52, 300])("accepts a %i MB source PDF into review without saving", async megabytes => {
+  state.read.mockResolvedValue(report());
+  render(<CheckoutPdfImport blocks={[{ id: 1, code: "A" }]} />);
+  expect(screen.getByText(/PDF up to 300 MB/)).toBeVisible();
+  const file = new File(["PDF report"], "large-report.pdf", { type: "application/pdf" });
+  Object.defineProperty(file, "size", { value: megabytes * 1024 * 1024 });
+  fireEvent.change(screen.getByLabelText("UTMSPACE PDF report"), { target: { files: [file] } });
+  await screen.findByText("UTMSPACE_First_5_Rooms.pdf");
+  expect(state.read).toHaveBeenCalledWith(file, expect.any(Function), expect.any(AbortSignal));
+  expect(state.prepare).not.toHaveBeenCalled(); expect(state.upload).not.toHaveBeenCalled(); expect(state.finish).not.toHaveBeenCalled();
+});
+
+it("rejects a source PDF one byte over 300 MB before reading or saving", async () => {
+  render(<CheckoutPdfImport blocks={[{ id: 1, code: "A" }]} />);
+  const file = new File(["PDF report"], "too-large.pdf", { type: "application/pdf" });
+  Object.defineProperty(file, "size", { value: 300 * 1024 * 1024 + 1 });
+  fireEvent.change(screen.getByLabelText("UTMSPACE PDF report"), { target: { files: [file] } });
+  expect(await screen.findByRole("alert")).toHaveTextContent("Choose a PDF report up to 300 MB.");
+  expect(state.read).not.toHaveBeenCalled(); expect(state.prepare).not.toHaveBeenCalled(); expect(state.upload).not.toHaveBeenCalled(); expect(state.finish).not.toHaveBeenCalled();
+});
+
 it("sends edited English wording with unchanged Malay provenance and maps each uploaded photo to its defect", async () => {
   await preview();
   fireEvent.change(screen.getByRole("textbox", { name: "English defect description DF-2026-0072" }), { target: { value: "Wall moldy and paint peeling" } });

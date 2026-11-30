@@ -6,13 +6,13 @@ import { FileText, LoaderCircle, Upload, X } from "lucide-react";
 import { prepareCheckoutPdfRoom, finishCheckoutPdfRoom } from "@/app/(dashboard)/admin/checkouts/pdf-actions";
 import type { CheckoutPdfRoomInput } from "@/lib/checkout-pdf-import";
 import type { CheckoutPdfBrowserResult, CheckoutPdfPhoto } from "@/lib/checkout-pdf-browser";
+import { MAX_CHECKOUT_PDF_BYTES, MAX_CHECKOUT_PDF_MB } from "@/lib/checkout-pdf-limits";
 import { CHECKOUT_PHOTO_UPLOAD_CONCURRENCY, mapCheckoutPhotos } from "@/lib/checkout-photo-uploads";
 import { createClient } from "@/lib/supabase/client";
 import styles from "./checkout-pdf-import.module.css";
 
 type Room = CheckoutPdfBrowserResult["rooms"][number];
 type Outcome = { created: boolean; roomId?: string; reason?: string };
-const MAX_PDF_BYTES = 50 * 1024 * 1024;
 const roomKey = (room: Pick<Room, "blockCode" | "roomNo">) => `${room.blockCode}:${room.roomNo}`;
 const defectKey = (room: Room, sourceId: string) => `${roomKey(room)}:${sourceId}`;
 const sourcePhotoLabel = (photo: CheckoutPdfPhoto) => ({ before: "Source Before photo", after: "Source After photo", recheck: "Source recheck photo" })[photo.label];
@@ -96,8 +96,8 @@ export function CheckoutPdfImport({ blocks }: { blocks: { id: number; code: stri
     const controller = new AbortController();
     readController.current = controller;
     setParsed(null); setSelected(new Set()); setExpandedRooms(new Set()); setCheckedEnglish(new Set()); setOutcomes({}); setError(""); setZoom(null);
-    if (!/\.pdf$/i.test(file.name) || file.size === 0 || file.size > MAX_PDF_BYTES) {
-      setError("Choose a PDF report up to 50 MB.");
+    if (!/\.pdf$/i.test(file.name) || file.size === 0 || file.size > MAX_CHECKOUT_PDF_BYTES) {
+      setError(`Choose a PDF report up to ${MAX_CHECKOUT_PDF_MB} MB.`);
       return;
     }
     setReading(true); setProgress("Reading the PDF report…");
@@ -221,7 +221,7 @@ export function CheckoutPdfImport({ blocks }: { blocks: { id: number; code: stri
       <button type="button" className="button" disabled={busy} onClick={() => { if (fileInput.current) fileInput.current.value = ""; fileInput.current?.click(); }}><Upload size={18}/>Upload PDF</button>
     </div>
     <input ref={fileInput} className={styles.fileInput} type="file" accept=".pdf,application/pdf" aria-label="UTMSPACE PDF report" disabled={busy} onChange={event => void selectFile(event.target.files?.[0])}/>
-    {!parsed && !reading && <p className={styles.hint}><FileText size={18}/>Original UTMSPACE reports · Block A &amp; B · PDF up to 50 MB</p>}
+    {!parsed && !reading && <p className={styles.hint}><FileText size={18}/>Original UTMSPACE reports · Block A &amp; B · PDF up to {MAX_CHECKOUT_PDF_MB} MB</p>}
     {reading && <div className={styles.progress} role="status"><LoaderCircle size={20} className={styles.spin}/><span>{progress}</span><button className="button secondary" type="button" onClick={cancelRead}>Cancel reading</button></div>}
     {parsed && <>
       <div className={styles.reportName}><FileText size={18}/><strong>{parsed.sourceFileName}</strong><span>{blockingErrors.length ? "Check required" : "Preview"}</span></div>

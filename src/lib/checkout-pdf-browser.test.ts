@@ -1,9 +1,29 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { checkoutPdfImageBoxes, checkoutPdfMissingPhotoCaptions, checkoutPdfPhotoTarget, encodeCheckoutPdfPhoto, groupCheckoutPdfLines, yieldCheckoutPdfToBrowser } from "./checkout-pdf-browser";
+import { checkoutPdfImageBoxes, checkoutPdfMissingPhotoCaptions, checkoutPdfPhotoTarget, encodeCheckoutPdfPhoto, groupCheckoutPdfLines, readCheckoutPdf, yieldCheckoutPdfToBrowser } from "./checkout-pdf-browser";
 
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers(); });
 
 const OPS = { save: 1, restore: 2, transform: 3, paintImageXObject: 4, paintInlineImageXObject: 5, paintImageXObjectRepeat: 6 };
+
+describe("source PDF byte limits", () => {
+  it.each([52, 300])("starts reading a %i MB source PDF", async megabytes => {
+    const stopped = new Error("Reading started after size validation");
+    const arrayBuffer = vi.fn().mockRejectedValue(stopped);
+    const file = { name: "large-report.pdf", size: megabytes * 1024 * 1024, arrayBuffer } as unknown as File;
+    await expect(readCheckoutPdf(file)).rejects.toBe(stopped);
+    expect(arrayBuffer).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    { name: "too-large.pdf", size: 300 * 1024 * 1024 + 1 },
+    { name: "empty.pdf", size: 0 },
+    { name: "report.xlsx", size: 52 * 1024 * 1024 },
+  ])("rejects $name before allocating file bytes", async metadata => {
+    const arrayBuffer = vi.fn();
+    await expect(readCheckoutPdf({ ...metadata, arrayBuffer } as unknown as File)).rejects.toThrow("Choose a PDF report up to 300 MB.");
+    expect(arrayBuffer).not.toHaveBeenCalled();
+  });
+});
 
 describe("UTMSPACE evidence association", () => {
   it("joins split detail headings and keeps PDF-coordinate reading order", () => {
