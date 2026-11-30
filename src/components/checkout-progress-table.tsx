@@ -7,7 +7,7 @@ import { useRouter } from "next/navigation";
 import { ClipboardList, Search, X } from "lucide-react";
 import { bulkAssignCheckouts } from "@/app/(dashboard)/admin/checkouts/actions";
 import { assignPainting } from "@/app/(dashboard)/admin/checkouts/painting/actions";
-import { checkoutProgress, checkoutStatusLabel, isRepairDefect } from "@/lib/checkouts";
+import { checkoutProgress, checkoutStatusLabel, hasOnlyHousekeepingNotes, isHousekeepingDefect, isRepairDefect } from "@/lib/checkouts";
 import { checkoutProgressHref, checkoutProgressStatuses, type CheckoutProgressFilters, type CheckoutProgressPagination, type CheckoutProgressRow, type LegacyCheckoutProgressRow } from "@/lib/checkout-progress";
 import { isPaintingDefect } from "@/lib/painting-eligibility";
 import styles from "./checkout-progress-controls.module.css";
@@ -64,7 +64,7 @@ function prepareRoom(row: Row) {
     ((row.status === "verification" && progress.remaining === 0) ||
       (row.status === "second_inspection" &&
         progress.total === 0 &&
-        !isRepairDefect({ description: row.utmspace_defects })));
+        hasOnlyHousekeepingNotes(row.utmspace_defects)));
   const canAssignMaintenance = row.status === "second_inspection" && !row.assigned_to && progress.total > 0;
   const openDefects = canAssignMaintenance
     ? row.defects.filter((defect) => defect.status !== "rectified" && isRepairDefect(defect))
@@ -108,6 +108,7 @@ function paintingBadge(status: CheckoutProgressRow["painting_status"]) {
 function displayStatus(row: LegacyCheckoutProgressRow, canAssignCleaner: boolean, defectCount: number, paintingOnly: boolean) {
   if (row.status === "ready_for_occupancy") return { label: "Ready for Occupancy", tone: "ready" };
   if (row.status === "cleaning") return { label: "Cleaning", tone: "painting" };
+  if (canAssignCleaner && defectCount === 0 && row.defects.some(isHousekeepingDefect)) return checkoutProgressStatuses.cleaning_only_cleaner;
   if (canAssignCleaner && defectCount === 0) return { label: "No Defect · Assign Cleaner", tone: "noDefect" };
   if (canAssignCleaner) return { label: "Repair Completed · Assign Cleaner", tone: "repairComplete" };
   if (row.status === "rectification") return { label: "Rectification in Progress", tone: "repairing" };

@@ -66,6 +66,104 @@ it("shows a review without creating any room or uploading any evidence", async (
   expect(state.prepare).not.toHaveBeenCalled(); expect(state.finish).not.toHaveBeenCalled(); expect(state.upload).not.toHaveBeenCalled();
 });
 
+it("shows room-specific furniture ownership from the source item and keeps the import decision with Admin", async () => {
+  const source = report();
+  source.rooms = [
+    { blockCode: "B", roomNo: "B317", defects: [{ ...defect(), originalItem: "Almari", originalFinding: "Rosak" }] },
+    { blockCode: "B", roomNo: "B816", defects: [{ ...defect(), originalItem: "Almari", originalFinding: "Rosak" }] },
+    { blockCode: "A", roomNo: "A103", defects: [{ ...defect(), originalItem: "Inventori: Rak Buku", originalFinding: "Pecah" }] },
+    { blockCode: "A", roomNo: "A999", defects: [{ ...defect(), originalItem: "Kerusi", originalFinding: "Patah" }] },
+  ];
+  state.read.mockResolvedValue(source);
+  render(<CheckoutPdfImport blocks={[{ id: 1, code: "A" }, { id: 2, code: "B" }]} />); choose();
+  await screen.findByText("UTMSPACE_First_5_Rooms.pdf");
+  for (const room of source.rooms.slice(1)) {
+    const details = screen.getByText(`Block ${room.blockCode} · ${room.roomNo}`).closest("details")!;
+    act(() => { details.open = true; fireEvent(details, new Event("toggle")); });
+  }
+  expect(screen.getByLabelText("Furniture ownership for Wardrobe in B317")).toHaveTextContent("Under UTM SPACE");
+  expect(screen.getByLabelText("Furniture ownership for Wardrobe in B816")).toHaveTextContent("Under KLG");
+  const mixed = screen.getByLabelText("Furniture ownership for Bookshelf in A103");
+  expect(mixed).toHaveTextContent("KLG & UTM SPACE");
+  expect(mixed).toHaveTextContent("KLG 1 · UTM SPACE 1");
+  expect(screen.getByLabelText("Furniture ownership for Chair in A999")).toHaveTextContent("Ownership not recorded");
+  for (const room of source.rooms) expect(screen.getByLabelText(`Include ${room.roomNo}`)).toBeChecked();
+  expect(screen.getByRole("button", { name: "Create Defect Forms (4 rooms)" })).toBeEnabled();
+  const utmArticle = screen.getByLabelText("Furniture ownership for Wardrobe in B317").closest("article")!;
+  fireEvent.change(within(utmArticle).getByRole("textbox", { name: "English defect description DF-2026-0072" }), { target: { value: "Chair broken" } });
+  expect(within(utmArticle).getByLabelText("Furniture ownership for Wardrobe in B317")).toHaveTextContent("Under UTM SPACE");
+  fireEvent.click(screen.getByRole("button", { name: "Delete report DF-2026-0072 in B317" }));
+  expect(screen.queryByLabelText("Furniture ownership for Wardrobe in B317")).toBeNull();
+  expect(screen.getByLabelText("Furniture ownership for Wardrobe in B816")).toHaveTextContent("Under KLG");
+  fireEvent.click(screen.getByRole("button", { name: "Undo delete report DF-2026-0072 in B317" }));
+  expect(screen.getByLabelText("Furniture ownership for Wardrobe in B317")).toHaveTextContent("Under UTM SPACE");
+  expect(state.prepare).not.toHaveBeenCalled(); expect(state.finish).not.toHaveBeenCalled(); expect(state.upload).not.toHaveBeenCalled();
+});
+
+it("shows missing ownership for an unlisted table without assigning furniture ownership to wall defects", async () => {
+  const source = report();
+  source.rooms[0].defects.push({ ...defect("DF-2026-0099"), originalItem: "Meja", originalFinding: "Rosak" });
+  state.read.mockResolvedValue(source);
+  render(<CheckoutPdfImport blocks={[{ id: 1, code: "A" }]} />); choose();
+  await screen.findByText("UTMSPACE_First_5_Rooms.pdf");
+  expect(screen.getByLabelText("Furniture ownership for Table in A103")).toHaveTextContent("Ownership not recorded");
+  expect(screen.queryByLabelText("Furniture ownership for Wall in A103")).toBeNull();
+  expect(screen.getAllByLabelText(/Furniture ownership for/)).toHaveLength(1);
+});
+
+it("keeps cleaning-only findings and their evidence for direct cleaner assignment", async () => {
+  const source = report();
+  source.rooms[0].defects = [
+    { ...defect(), originalItem: "Kipas", originalFinding: "KOTOR", description: "Fan dirty", title: "Fan dirty A103" },
+    { ...defect("DF-2026-0099"), originalItem: "Tandas", originalFinding: "KOTOR", description: "WC DIRTY", title: "WC DIRTY A103" },
+  ];
+  state.read.mockResolvedValue(source);
+  render(<CheckoutPdfImport blocks={[{ id: 1, code: "A" }]} />); choose();
+  await screen.findByText("UTMSPACE_First_5_Rooms.pdf");
+  expect(screen.getByText("Cleaning Only · Assign Cleaner")).toBeVisible();
+  expect(state.prepare).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Create Defect Forms (1 room)" }));
+  await waitFor(() => expect(state.finish).toHaveBeenCalledOnce());
+  expect(state.prepare.mock.calls[0][0].defects.map((item: { description: string }) => item.description)).toEqual(["Fan dirty", "WC DIRTY"]);
+  expect(state.upload).toHaveBeenCalledTimes(2);
+  expect(screen.getByText("Defect Form created. Ready to assign a cleaner.")).toBeVisible();
+});
+
+it("offers cleaning only after every other defect is deliberately excluded, and Undo restores maintenance", async () => {
+  const source = report();
+  source.rooms[0].defects = [
+    { ...defect(), description: "Floor dirty", title: "Floor dirty A103" },
+    { ...defect("DF-2026-0099"), description: "Sink leaking", title: "Sink leaking A103" },
+  ];
+  state.read.mockResolvedValue(source);
+  render(<CheckoutPdfImport blocks={[{ id: 1, code: "A" }]} />); choose();
+  await screen.findByText("UTMSPACE_First_5_Rooms.pdf");
+  expect(screen.queryByText("Cleaning Only · Assign Cleaner")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Delete report DF-2026-0099 in A103" }));
+  expect(screen.getByText("Cleaning Only · Assign Cleaner")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Undo delete report DF-2026-0099 in A103" }));
+  expect(screen.queryByText("Cleaning Only · Assign Cleaner")).toBeNull();
+  expect(state.finish).not.toHaveBeenCalled();
+});
+
+it.each([
+  ["Almari", "Rak buku"],
+  ["Kebersihan Dinding", "Almari"],
+  ["Almari", "Kebersihan Dinding"],
+])("does not infer one owner when conflicting source items disagree: %s / %s", async (originalItem, conflictingItem) => {
+  const source = report();
+  source.rooms[0].defects = [{ ...defect(), originalItem, conflictingDetails: [{
+    originalItem: conflictingItem, originalFinding: "Rosak", sourceStatus: "Baru", pageNumber: 3, y: 10,
+  }] }];
+  state.read.mockResolvedValue(source);
+  render(<CheckoutPdfImport blocks={[{ id: 1, code: "A" }]} />); choose();
+  await screen.findByText("UTMSPACE_First_5_Rooms.pdf");
+  expect(screen.getByLabelText("Furniture ownership needs review in A103")).toHaveTextContent("Ownership needs review");
+  expect(screen.queryByText("Under UTM SPACE")).toBeNull();
+  expect(screen.queryByLabelText(/Furniture ownership for/)).toBeNull();
+  expect(state.prepare).not.toHaveBeenCalled(); expect(state.finish).not.toHaveBeenCalled();
+});
+
 it("deletes one report and its evidence without excluding a reused DF number in another room", async () => {
   const source = report(true);
   source.rooms[0].defects.push(defect("DF-2026-0099"));

@@ -271,6 +271,49 @@ describe("independent room-report completeness reconciliation", () => {
 });
 
 describe("conservative Malay finding translation", () => {
+  it.each([
+    ["Kebersihan Dinding", "bersihkan", "Wall stain"],
+    ["  KEBERSIHAN\u00a0 DINDING ", " BERSIHKAN. ", "Wall stain"],
+    ["Kebersihan Siling", "bersihkan", "Ceiling moldy"],
+    ["Kipas", "KIPAS   KOTOR", "Fan dirty"],
+    ["Tandas", "TANDAS KOTOR", "Toilet dirty"],
+    ["Toilet", "tandas kotor", "Toilet dirty"],
+    ["WC", "TANDAS KOTOR", "WC dirty"],
+    ["Mangkuk Tandas", "Kotor", "WC dirty"],
+  ])("reuses Kevin's confirmed wording for %s / %s without another wording check", (item, finding, description) => {
+    expect(translateCheckoutPdfFinding(item, finding, "B317")).toEqual({
+      description, title: `${description} B317`, needsReview: false,
+    });
+  });
+
+  it("keeps the source text and unrelated source-status review when using an approved translation", () => {
+    const lines = [
+      ...detail("DF-2026-0001", "B317", "Kebersihan Dinding", "bersihkan"),
+      ...detail("DF-2026-0002", "B317", "Kebersihan Siling", "bersihkan").map(line => line === "Status: Baru" ? "Status: Selesai" : line),
+    ];
+    const defects = parseCheckoutPdfPages([page(1, lines)]).rooms[0].defects;
+    expect(defects[0]).toMatchObject({
+      originalItem: "Kebersihan Dinding", originalFinding: "bersihkan", description: "Wall stain", needsReview: false,
+    });
+    expect(defects[1]).toMatchObject({
+      originalItem: "Kebersihan Siling", originalFinding: "bersihkan", description: "Ceiling moldy", needsReview: true,
+    });
+    expect(defects[1].reviewReason).toContain("already reports this defect completed");
+  });
+
+  it.each([
+    ["Kebersihan Lantai", "bersihkan"],
+    ["Kipas", "bersihkan"],
+    ["Kebersihan Siling", "bersihkan dan bocor"],
+    ["Tandas", "KIPAS KOTOR"],
+    ["Kipas", "TANDAS KOTOR"],
+    ["Kipas", "KIPAS KOTOR tetapi bunyi pelik"],
+  ])("does not extend the confirmed wording to an unapproved or conflicting %s / %s", (item, finding) => {
+    expect(translateCheckoutPdfFinding(item, finding, "B328")).toMatchObject({
+      description: "", title: "English translation required B328", needsReview: true,
+    });
+  });
+
   it("retains compound findings and does not replace the generic source item with a different fixture", () => {
     expect(translateCheckoutPdfFinding("Tandas", "Kotor Dan Kulat", "A210").description).toBe("Toilet dirty and moldy");
     expect(translateCheckoutPdfFinding("Shower", "Bocor", "A103").description).toBe("Shower leaking");

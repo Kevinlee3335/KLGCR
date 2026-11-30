@@ -1,5 +1,5 @@
 import type { PostgrestError, SupabaseClient } from "@supabase/supabase-js";
-import { checkoutProgress, isRepairDefect } from "./checkouts";
+import { checkoutProgress, hasOnlyHousekeepingNotes } from "./checkouts";
 import type { CheckoutProgressFilters, CheckoutProgressRow, LegacyCheckoutProgressRow } from "./checkout-progress";
 
 const PAGE_SIZE = 50;
@@ -67,7 +67,7 @@ async function loadLegacyCheckoutOverviewRooms(db: SupabaseClient) {
         defect_count: total,
         can_assign_maintenance: room.status === "second_inspection" && !room.assigned_to && total > 0,
         can_assign_cleaner: !room.cleaner_id && ((room.status === "verification" && remaining === 0)
-          || (room.status === "second_inspection" && total === 0 && !isRepairDefect({ description: room.utmspace_defects }))),
+          || (room.status === "second_inspection" && total === 0 && hasOnlyHousekeepingNotes(room.utmspace_defects))),
       };
     }),
     error,

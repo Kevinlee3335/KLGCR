@@ -9,12 +9,15 @@ import type { CheckoutPdfBrowserResult, CheckoutPdfPhoto } from "@/lib/checkout-
 import { MAX_CHECKOUT_PDF_BYTES, MAX_CHECKOUT_PDF_MB } from "@/lib/checkout-pdf-limits";
 import { CHECKOUT_PHOTO_UPLOAD_CONCURRENCY, mapCheckoutPhotos } from "@/lib/checkout-photo-uploads";
 import { createClient } from "@/lib/supabase/client";
+import { isHousekeepingDefect, isRepairDefect } from "@/lib/checkouts";
+import { CheckoutFurnitureOwner } from "./checkout-furniture-owner";
 import styles from "./checkout-pdf-import.module.css";
 
 type Room = CheckoutPdfBrowserResult["rooms"][number];
 type Outcome = { created: boolean; roomId?: string; reason?: string };
 const roomKey = (room: Pick<Room, "blockCode" | "roomNo">) => `${room.blockCode}:${room.roomNo}`;
 const defectKey = (room: Room, sourceId: string) => `${roomKey(room)}:${sourceId}`;
+const onlyCleaning = (defects: Room["defects"]) => defects.some(isHousekeepingDefect) && defects.every(defect => !isRepairDefect(defect));
 const sourcePhotoLabel = (photo: CheckoutPdfPhoto) => ({ before: "Source Before photo", after: "Source After photo", recheck: "Source recheck photo" })[photo.label];
 function photoType(type: string): "image/jpeg" | "image/png" | "image/webp" {
   if (type === "image/jpeg" || type === "image/png" || type === "image/webp") return type;
@@ -219,7 +222,7 @@ export function CheckoutPdfImport({ blocks }: { blocks: { id: number; code: stri
         if (result.created) totalCreated++;
         setOutcomes(current => ({ ...current, [roomKey(room)]: result }));
       }
-      setProgress(totalCreated ? "Selected rooms have been checked. Created forms are ready for maintenance assignment below." : "All selected rooms already have saved records. No new Defect Forms were created.");
+      setProgress(totalCreated ? "Selected rooms have been checked. Created forms are ready for assignment below." : "All selected rooms already have saved records. No new Defect Forms were created.");
     } catch (cause) {
       setProgress("");
       setError(cause instanceof Error ? cause.message : "Unable to finish the import. Retry the remaining rooms.");
@@ -231,7 +234,7 @@ export function CheckoutPdfImport({ blocks }: { blocks: { id: number; code: stri
 
   return <section className={`panel checkout-create ${styles.panel}`} aria-labelledby="checkout-pdf-title">
     <div className={styles.head}>
-      <div><p className={styles.eyebrow}>UTMSPACE report</p><h3 id="checkout-pdf-title">Upload PDF · Create Defect Forms</h3><p>Room numbers, English defect descriptions and the corresponding photos. Review, create, then assign maintenance staff.</p></div>
+      <div><p className={styles.eyebrow}>UTMSPACE report</p><h3 id="checkout-pdf-title">Upload PDF · Create Defect Forms</h3><p>Review room numbers, English descriptions and photos, then create the selected rooms. Rooms with only Fan, Toilet, Floor, WC or Sink dirty go directly to Assign Cleaner; other defects follow maintenance.</p></div>
       <button type="button" className="button" disabled={busy} onClick={() => { if (fileInput.current) fileInput.current.value = ""; fileInput.current?.click(); }}><Upload size={18}/>Upload PDF</button>
     </div>
     <input ref={fileInput} className={styles.fileInput} type="file" accept=".pdf,application/pdf" aria-label="UTMSPACE PDF report" disabled={busy} onChange={event => void selectFile(event.target.files?.[0])}/>
@@ -241,24 +244,26 @@ export function CheckoutPdfImport({ blocks }: { blocks: { id: number; code: stri
       <div className={styles.reportName}><FileText size={18}/><strong>{parsed.sourceFileName}</strong><span>{blockingErrors.length ? "Check required" : "Preview"}</span></div>
       {blockingErrors.length > 0 && <div className={styles.error} role="alert"><strong>This PDF cannot be imported.</strong><ul>{blockingErrors.map((message, index) => <li key={index}>{message}</li>)}</ul><p>Upload the complete original report after these source details have been checked.</p></div>}
       <div className={styles.metrics} aria-label="Selected report totals"><div><strong>{chosen.length}</strong><span>rooms selected</span></div><div><strong>{defectCount}</strong><span>defect items</span></div><div><strong>{photoCount}</strong><span>source photos</span></div></div>
-      <p className={styles.hint}>Delete individual reports that only need cleaning before creating Defect Forms. Deleted items and their photos are excluded from this import; Undo restores them. The original PDF stays unchanged. An After photo does not mark a defect completed.</p>
+      <p className={styles.hint}>Review furniture ownership beside each report, then decide which work to keep. Delete report excludes that item and its photos; Undo restores them. The original PDF stays unchanged. An After photo does not mark a defect completed.</p>
       {parsed.warnings.length > 0 && <div className={styles.notice}><strong>Report notes</strong><ul>{parsed.warnings.map((warning, index) => <li key={index}>{warning}</li>)}</ul></div>}
       <div className={styles.selectionTools}><label><input type="checkbox" checked={importableRooms.length > 0 && importableRooms.every(room => selected.has(roomKey(room)))} disabled={saving || !importableRooms.length} onChange={event => setSelected(new Set(event.target.checked ? importableRooms.map(roomKey) : []))}/>Select all rooms</label><span>Review the English wording before creating forms.</span></div>
       <div className={styles.roomList}>{parsed.rooms.map(room => {
         const key = roomKey(room), outcome = outcomes[key];
         const includedDefects = room.defects.filter(defect => !excludedDefects.has(defectKey(room, defect.sourceId)));
+        const cleaningOnly = onlyCleaning(includedDefects);
         const needsReviewCount = outcome ? 0 : includedDefects.filter(defect => defect.needsReview && !checkedEnglish.has(defectKey(room, defect.sourceId))).length;
         return <details key={key} className={styles.room} open={expandedRooms.has(key)} onToggle={event => { if (event.target === event.currentTarget) toggleRoom(room, event.currentTarget.open); }}>
-          <summary><span className={styles.roomName}>Block {room.blockCode} · {room.roomNo}</span><span>{includedDefects.length} defect{includedDefects.length === 1 ? "" : "s"}</span>{needsReviewCount > 0 && <span className={styles.outcome} aria-label={`Needs review: ${needsReviewCount} defect${needsReviewCount === 1 ? "" : "s"} in ${room.roomNo}`}>Needs review · {needsReviewCount}</span>}{outcome && <span className={styles.outcome}>{outcome.created ? "Created" : "Skipped"}</span>}</summary>
+          <summary><span className={styles.roomName}>Block {room.blockCode} · {room.roomNo}</span><span>{includedDefects.length} defect{includedDefects.length === 1 ? "" : "s"}</span>{cleaningOnly && <span className={styles.outcome}>Cleaning Only · Assign Cleaner</span>}{needsReviewCount > 0 && <span className={styles.outcome} aria-label={`Needs review: ${needsReviewCount} defect${needsReviewCount === 1 ? "" : "s"} in ${room.roomNo}`}>Needs review · {needsReviewCount}</span>}{outcome && <span className={styles.outcome}>{outcome.created ? "Created" : "Skipped"}</span>}</summary>
           {expandedRooms.has(key) && <div className={styles.roomBody}>
             <label className={styles.roomCheck}><input type="checkbox" checked={includedDefects.length > 0 && selected.has(key)} disabled={saving || Boolean(outcome) || !includedDefects.length} onChange={event => setSelected(current => { const next = new Set(current); if (event.target.checked) next.add(key); else next.delete(key); return next; })}/>Include {room.roomNo}</label>
             {!includedDefects.length && <p className={styles.saved}>All reports removed. This room will not create a Defect Form. Undo an item to include it again.</p>}
-            {outcome && <p className={styles.saved}>{outcome.created ? "Defect Form created. Ready to assign maintenance staff." : outcome.reason || "This room already exists and was skipped."}{outcome.roomId && <> <a href={`/admin/checkouts/${outcome.roomId}`}>Open room</a></>}</p>}
+            {outcome && <p className={styles.saved}>{outcome.created ? cleaningOnly ? "Defect Form created. Ready to assign a cleaner." : "Defect Form created. Ready to assign maintenance staff." : outcome.reason || "This room already exists and was skipped."}{outcome.roomId && <> <a href={`/admin/checkouts/${outcome.roomId}`}>Open room</a></>}</p>}
             {room.defects.map(defect => excludedDefects.has(defectKey(room, defect.sourceId)) ? <article key={defect.sourceId} className={styles.removed}>
               <div><strong>{defect.sourceId}</strong><p>Removed from import · {defect.title}</p></div>
               <button type="button" className="button secondary" disabled={saving || Boolean(outcome)} aria-label={`Undo delete report ${defect.sourceId} in ${room.roomNo}`} onClick={() => toggleDefect(room, defect.sourceId)}><Undo2 size={16}/>Undo</button>
             </article> : <article key={defect.sourceId} className={styles.defect}>
               <div className={styles.defectHead}><strong>{defect.sourceId}</strong><span>PDF page {defect.pageNumber}</span><button type="button" className="button secondary" disabled={saving || Boolean(outcome)} aria-label={`Delete report ${defect.sourceId} in ${room.roomNo}`} onClick={() => toggleDefect(room, defect.sourceId)}><Trash2 size={16}/>Delete report</button></div>
+              <CheckoutFurnitureOwner blockCode={room.blockCode} roomNo={room.roomNo} originalItem={defect.originalItem} conflictingItems={defect.conflictingDetails?.map(detail => detail.originalItem)}/>
               <label className={styles.englishField}>Defect title<input aria-label={`Defect title ${defect.sourceId}`} value={defect.title} maxLength={240} disabled={saving || Boolean(outcome)} onChange={event => updateEnglish(key, defect.sourceId, "title", event.target.value)}/></label>
               <label className={styles.englishField}>English defect description<textarea aria-label={`English defect description ${defect.sourceId}`} value={defect.description} maxLength={2000} rows={2} disabled={saving || Boolean(outcome)} onChange={event => updateEnglish(key, defect.sourceId, "description", event.target.value)}/></label>
               {defect.needsReview && <>{defect.reviewReason && <p className={styles.reviewReason}>{defect.reviewReason}</p>}<label className={styles.reviewCheck}><input type="checkbox" checked={checkedEnglish.has(defectKey(room, defect.sourceId))} disabled={saving || Boolean(outcome)} onChange={event => setCheckedEnglish(current => { const next = new Set(current), reviewKey = defectKey(room, defect.sourceId); if (event.target.checked) next.add(reviewKey); else next.delete(reviewKey); return next; })}/><span>Check and confirm the English wording for this item.</span></label></>}
@@ -269,7 +274,7 @@ export function CheckoutPdfImport({ blocks }: { blocks: { id: number; code: stri
         </details>;
       })}</div>
       <div className={styles.footer}>
-        {(created > 0 || skipped > 0) && <p role="status">{created} room{created === 1 ? "" : "s"} created{skipped ? ` · ${skipped} existing room${skipped === 1 ? "" : "s"} skipped` : ""}. {pending.length ? "Retry saves only the remaining rooms." : created ? "Created forms are ready for maintenance assignment." : "Existing records and their progress were retained."}</p>}
+        {(created > 0 || skipped > 0) && <p role="status">{created} room{created === 1 ? "" : "s"} created{skipped ? ` · ${skipped} existing room${skipped === 1 ? "" : "s"} skipped` : ""}. {pending.length ? "Retry saves only the remaining rooms." : created ? "Created forms are ready for assignment." : "Existing records and their progress were retained."}</p>}
         {reviewNeeded && <p className={styles.hint}>Confirm the flagged English descriptions before creating forms.</p>}
         {invalidEnglish && <p className={styles.hint}>Every selected defect needs an English title and description.</p>}
         {oversizedRooms.length > 0 && <p className={styles.hint}>Select a smaller report for {oversizedRooms.map(room => room.roomNo).join(", ")}. Each room supports up to 50 defects and 20 photos.</p>}

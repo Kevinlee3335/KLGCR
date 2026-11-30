@@ -60,6 +60,7 @@ const items: Record<string, string> = {
   "kebersihan dinding": "Wall", dinding: "Wall", wall: "Wall",
   "kebersihan siling": "Ceiling", siling: "Ceiling", ceiling: "Ceiling",
   "bau pengudaraan": "Room", tandas: "Toilet", toilet: "Toilet", shower: "Shower",
+  wc: "WC", "toilet bowl": "WC", "mangkuk tandas": "WC",
   almari: "Wardrobe", "almari pakaian": "Wardrobe", wardrobe: "Wardrobe",
   sinki: "Sink", sink: "Sink", kipas: "Fan", fan: "Fan", pintu: "Door", door: "Door",
   "paip air": "Water tap", meja: "Table", table: "Table", "rak buku": "Bookshelf",
@@ -118,7 +119,13 @@ export function translateCheckoutPdfFinding(originalItem: string, originalFindin
   }
 
   let description = "";
-  if (item === "Room" && ["bilik berbau", "berbau"].includes(finding)) description = "Room bad smell";
+  // Kevin's project wording, confirmed 30 November 2026. "bersihkan" is
+  // intentionally scoped to these source items, not a general defect condition.
+  if (key(itemText) === "kebersihan dinding" && finding === "bersihkan") description = "Wall stain";
+  else if (key(itemText) === "kebersihan siling" && finding === "bersihkan") description = "Ceiling moldy";
+  else if (item === "Fan" && finding === "kipas kotor") description = "Fan dirty";
+  else if (["Toilet", "WC"].includes(item) && finding === "tandas kotor") description = `${item} dirty`;
+  else if (item === "Room" && ["bilik berbau", "berbau"].includes(finding)) description = "Room bad smell";
   else if (item === "Room" && finding === "hapak") description = "Room musty smell";
   else if (item === "Door" && finding === "missing door closer") description = "Door closer missing";
   else if (item === "Water tap" && finding === "hose tidak dalam keadaan sepatutnya") description = "Water hose not in proper condition";

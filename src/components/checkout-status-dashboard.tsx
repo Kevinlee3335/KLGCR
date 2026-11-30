@@ -28,7 +28,7 @@ export function getCheckoutDashboardCounts(report:CheckoutStatusReport, sources:
   row.total++; row.completed+=Number(room.cleaner_status==='Completed'); row.today+=Number(room.cleaner_today===true); row.active+=Number(room.cleaner_status!=='Completed'); cleaners.set(key,row);
  }
  const maintenance=new Map<string,StaffCounts>();
- const maintenanceRooms=report.rooms.filter(room=>(sourceById.get(room.id)?.defect_count ?? 0)>0);
+ const maintenanceRooms=report.rooms.filter(room=>room.maintenance_status!=='Not required'&&(sourceById.get(room.id)?.defect_count ?? 0)>0);
  for(const room of maintenanceRooms) {
   const key=checkoutMaintenanceKey(room);
   const row=maintenance.get(key)||{name:room.maintenance,total:0,completed:0,today:0,active:0,pending:0};
@@ -82,14 +82,15 @@ export function CheckoutStatusDashboard({report,details=false,sources}:{report:C
             </thead>
             <tbody>
               {report.rooms.map((room) => {
-                const repairStatus = room.repair_percent === 100
+                const noMaintenance = room.maintenance_status === 'Not required';
+                const repairStatus = noMaintenance ? 'Not required' : room.repair_percent === 100
                   ? 'Completed'
                   : !room.assigned_to
                     ? 'Awaiting assign'
                     : room.maintenance_status === 'Awaiting inspection' ? 'In Progress' : room.maintenance_status;
                 const awaitingCleaner = counts.awaitingCleaningIds.has(room.id) || room.cleaner_status === 'Awaiting assignment';
                 const completedToday = [
-                  room.maintenance_today && 'Maintenance',
+                  !noMaintenance && room.maintenance_today && 'Maintenance',
                   room.cleaner_today && 'Cleaner',
                 ].filter(Boolean).join(', ');
 
@@ -101,7 +102,7 @@ export function CheckoutStatusDashboard({report,details=false,sources}:{report:C
                       </Link>
                     </th>
                     <td>{room.maintenance}</td>
-                    <td>{repairStatus} · {room.repair_percent}%</td>
+                    <td>{noMaintenance ? repairStatus : `${repairStatus} · ${room.repair_percent}%`}</td>
                     <td>{room.cleaner}</td>
                     <td>{awaitingCleaner ? 'Awaiting assign' : room.cleaner_status}</td>
                     <td>{completedToday || '—'}</td>

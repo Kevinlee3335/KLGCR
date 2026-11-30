@@ -1,3 +1,5 @@
+import { isRepairDefect } from "./checkouts";
+
 export type BatchRecord = {id:string;batch_no:string;name:string;state:'active'|'closing'|'closed';started_at:string;closed_at:string|null;closed_by_name?:string|null;closing_note?:string|null;summary_document_id:string;details_document_id:string};
 export type SnapshotRow = {id:string|number;[key:string]:unknown};
 export type BatchRoom = SnapshotRow & {id:string;room_no:string;block:string;reference_no:string;status:string;deleted_at:string|null;created_at:string;ready_at:string|null;maintenance_name:string|null;cleaner_name:string|null;inspection_checklist:Record<string,unknown>|null};
@@ -25,4 +27,4 @@ export function batchMaterialTotals(snapshot:BatchSnapshot){
  }
  return [...map.values()].map(r=>({...r,quantity:r.quantity/100,returned:r.returned/100,net:r.net/100})).sort((a,b)=>a.team.localeCompare(b.team)||a.name.localeCompare(b.name));
 }
-export function batchSummary(snapshot:BatchSnapshot){const rooms=snapshot.rooms.filter(r=>!r.deleted_at);const ids=new Set(rooms.map(r=>r.id));const defects=snapshot.defects.filter(d=>ids.has(String(d.checkout_room_id))&&!/^no defects?[.!]?$/i.test(String(d.description).trim()));return {total:rooms.length,ready:rooms.filter(r=>r.status==='ready_for_occupancy').length,repairRooms:new Set(defects.map(d=>d.checkout_room_id)).size,defects:defects.length,cleaned:rooms.filter(r=>r.status==='ready_for_occupancy').length,removed:snapshot.rooms.length-rooms.length};}
+export function batchSummary(snapshot:BatchSnapshot){const rooms=snapshot.rooms.filter(r=>!r.deleted_at);const ids=new Set(rooms.map(r=>r.id));const defects=snapshot.defects.filter(d=>ids.has(String(d.checkout_room_id))&&isRepairDefect({description:String(d.description)}));return {total:rooms.length,ready:rooms.filter(r=>r.status==='ready_for_occupancy').length,repairRooms:new Set(defects.map(d=>d.checkout_room_id)).size,defects:defects.length,cleaned:rooms.filter(r=>r.status==='ready_for_occupancy').length,removed:snapshot.rooms.length-rooms.length};}

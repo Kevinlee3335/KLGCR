@@ -26,6 +26,29 @@ describe("check-out server action flow (isolated database)",()=>{
  state.actor={id:"cleaner",role:"cleaner"};await expect(completeCleaning("room",form({},true))).rejects.toThrow("/staff/checkouts/room");expect(room().status).toBe("ready_for_occupancy");expect(state.tables.checkout_history).toHaveLength(4);
  });
  it("directly assigns a No Defect room and preserves its original marker",async()=>{room().status="second_inspection";room().utmspace_defects="No Defect";state.tables.checkout_defects=[{id:"none",checkout_room_id:"room",description:"No Defect",status:"open"}];await expect(handToCleaning("room",form({cleaner:"cleaner"}))).rejects.toThrow("/admin/checkouts/room");expect(room().status).toBe("cleaning");expect(state.tables.checkout_defects[0].description).toBe("No Defect");expect(state.tables.checkout_history[0].from_status).toBe("second_inspection")});
+ it("assigns a cleaning-only room directly while keeping its findings and evidence unchanged",async()=>{
+  Object.assign(room(),{status:"second_inspection",assigned_to:null,utmspace_defects:"Fan dirty\nSink dirty\nWC dirty"});
+  state.tables.checkout_defects=["Fan dirty","Sink dirty","WC dirty"].map((description,i)=>({id:String(i),checkout_room_id:"room",description,status:"open"}));
+  state.tables.checkout_photos=[{checkout_room_id:"room",defect_id:"0",storage_path:"original-before.jpg"}];
+  const originalDefects=structuredClone(state.tables.checkout_defects),originalPhotos=structuredClone(state.tables.checkout_photos);
+  await expect(handToCleaning("room",form({cleaner:"cleaner"}))).rejects.toThrow("/admin/checkouts/room");
+  expect(room()).toMatchObject({status:"cleaning",cleaner_id:"cleaner",assigned_to:null,utmspace_defects:"Fan dirty\nSink dirty\nWC dirty"});
+  expect(state.tables.checkout_defects).toEqual(originalDefects);expect(state.tables.checkout_photos).toEqual(originalPhotos);
+  expect(state.tables.checkout_history).toHaveLength(1);
+  expect(state.notifications).toHaveBeenCalledWith(expect.objectContaining({recipientIds:["cleaner"]}));
+ });
+ it.each(["Table dirty","Wall moldy","Sink leaking"])("keeps a room with %s out of direct cleaning assignment",async description=>{
+  Object.assign(room(),{status:"second_inspection",assigned_to:null,utmspace_defects:`Fan dirty\n${description}`});
+  state.tables.checkout_defects=[{id:"dirty",checkout_room_id:"room",description:"Fan dirty",status:"open"},{id:"repair",checkout_room_id:"room",description,status:"open"}];
+  await expect(handToCleaning("room",form({cleaner:"cleaner"}))).rejects.toThrow("not%20ready");
+  expect(room().status).toBe("second_inspection");expect(state.tables.checkout_history).toHaveLength(0);expect(state.notifications).not.toHaveBeenCalled();
+ });
+ it("does not hide conflicting source notes behind a cleaning-only defect row",async()=>{
+  Object.assign(room(),{status:"second_inspection",utmspace_defects:"Fan dirty\nSink leaking"});
+  state.tables.checkout_defects=[{id:"dirty",checkout_room_id:"room",description:"Fan dirty",status:"open"}];
+  await expect(handToCleaning("room",form({cleaner:"cleaner"}))).rejects.toThrow("not%20ready");
+  expect(state.tables.checkout_history).toHaveLength(0);
+ });
  it("blocks housekeeping with outstanding defects and rejects duplicate handovers",async()=>{room().status="verification";await expect(handToCleaning("room",form({cleaner:"cleaner"}))).rejects.toThrow("not%20ready");expect(state.tables.checkout_history).toHaveLength(0);room().status="cleaning";await expect(handToCleaning("room",form({cleaner:"cleaner"}))).rejects.toThrow("not%20ready");expect(state.notifications).not.toHaveBeenCalled()});
 
  it("blocks final readiness with unresolved repairs",async()=>{room().status="verification";room().cleaner_id="cleaner";await expect(markReady("room",form({pax:"2"}))).rejects.toThrow("Complete%20all%20repair");expect(room().status).toBe("verification");expect(state.tables.checkout_history).toHaveLength(0)});
