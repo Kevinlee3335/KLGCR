@@ -1,0 +1,118 @@
+// @vitest-environment node
+// @ts-expect-error jsdom is a runtime test dependency without bundled declarations.
+import { JSDOM } from "jsdom";
+import { readFileSync } from "node:fs";
+import { expect, it } from "vitest";
+
+const helper = readFileSync("public/checkout-imported-reports.js", "utf8");
+function setup(blocks = "AB", staff = false) {
+  let html = readFileSync(`public/checkout-${blocks.toLowerCase()}-inspection.html`, "utf8")
+    .replace(/<script(?: defer)? src="\/checkout-imported-reports.js"><\/script>/, () => `<script>${helper}</script>`);
+  if (blocks === "CD") html = html.replace('<script defer src="/checkout-cd-inspection.js"></script>', () => `<script>${readFileSync("public/checkout-cd-inspection.js", "utf8")}</script>`);
+  const dom = new JSDOM(html, { url: `https://example.org/checkout-${blocks.toLowerCase()}-inspection.html${staff ? "?lang=ms" : ""}`, runScripts: "dangerously", beforeParse(w: Window & typeof globalThis) { w.structuredClone = structuredClone; } });
+  return { dom, w: dom.window };
+}
+function source(roomNo = "B101", n = 1, index = 1) {
+  return { checkoutId: `00000000-0000-4000-8000-${String(index).padStart(12,"0")}`, roomNo, block: roomNo[0],
+    createdAt: "2026-11-30T03:00:00Z", reportedDate: "2026-11-27", filename: "Original report.pdf",
+    defects: Array.from({ length: n }, (_, i) => ({ id: `defect-${i}`, description: i === 0 ? "Fan dirty" : `Floor stain ${i}`,
+      sourceId: `DF-2026-${String(i + 1).padStart(4,"0")}`, originalItem: i === 0 ? "Kipas" : "Kebersihan Lantai", status: "pending" })) };
+}
+function render(w: ReturnType<typeof setup>["w"], blocks: string, rows: unknown[], imported: unknown[], query = "") {
+  w.eval(`mergeSubmitted(${JSON.stringify(rows)},${JSON.stringify(imported)});${blocks === "AB" ? `block='B';tab='sum';query=${JSON.stringify(query)};` : `S.blk='C';S.tab='sum';S.query=${JSON.stringify(query)};`}render();`);
+}
+it("shows 50 imported rooms and all 273 reports without fabricating checked or owner-confirmed items", () => {
+  const { dom, w } = setup();
+  try {
+    expect(w.document.querySelector('link[href="/checkout-imported-reports.css"]')).not.toBeNull();
+    const rooms = w.eval("Object.keys(ROOMS).filter(r=>r.startsWith('B')).slice(0,50)") as string[];
+    const imported = rooms.map((room, i) => source(room, i < 23 ? 6 : 5, i + 1));
+    render(w, "AB", [], imported);
+    expect(w.document.querySelectorAll('.st b')[1].textContent).toBe("50");
+    expect(w.document.querySelector('[aria-label="PDF import counts"]').textContent).toContain("50 rooms · 273 reports");
+    expect(w.document.querySelectorAll('.imported-report-source li')).toHaveLength(273);
+    expect(w.document.querySelectorAll('.st b')[2].textContent).toBe("0");
+    expect(w.document.querySelectorAll('.st b')[3].textContent).toBe("0%");
+    const row = w.document.querySelector('[onclick*="B101"]')!.closest('tr')!;
+    expect(row.querySelector('[title="Fan"]').textContent).toBe("❌");
+    expect(row.querySelector('[title="Room Light"]').textContent).toBe("—");
+    expect(w.localStorage.length).toBe(0);
+    expect(w.eval("currentInspections.length")).toBe(0);
+    expect(w.eval("totals()")).not.toContain('Owner Confirmed: 50');
+    render(w, "AB", [], imported, "B101");
+    expect(w.document.querySelectorAll('.imported-report-source li')).toHaveLength(6);
+    expect(w.document.querySelectorAll('.st b')[1].textContent).toBe("1");
+    render(w, "AB", [], []);
+    expect(w.document.querySelector('.imported-reports')).toBeNull();
+    expect(w.document.querySelectorAll('.st b')[1].textContent).toBe("0");
+  } finally { dom.window.close(); }
+});
+
+it("uses only exact known fields and live rectification, keeps every unsupported finding and escapes source content", () => {
+  const { dom, w } = setup();
+  try {
+    const imported = source();
+    imported.defects.push({ ...imported.defects[0], id: "second", description: "Fan noisy", status: "rectified" });
+    imported.defects.push({ ...imported.defects[0], id: "toilet", description: "Toilet dirty", originalItem: "Tandas" });
+    imported.defects.push({ ...imported.defects[0], id: "floor", description: '<img src=x onerror="alert(1)"> Floor dirty', originalItem: "Kebersihan Lantai" });
+    render(w, "AB", [], [imported]);
+    const row = () => w.document.querySelector('[onclick*="B101"]')!.closest('tr')!;
+    expect(row().querySelector('[title="Fan"]').textContent).toBe("❌");
+    expect(row().querySelector('[title="WC"]').textContent).toBe("—");
+    expect(w.document.querySelectorAll('.imported-reports img')).toHaveLength(0);
+    expect(w.document.querySelector('.imported-reports').textContent).toContain('<img src=x');
+    expect(w.document.querySelector('.imported-reports').textContent).toContain("Toilet dirty");
+    expect(w.document.querySelector('.imported-reports').textContent).not.toContain("awaiting repair");
+    const link = w.document.querySelector('.imported-defect-link')!;
+    expect(link.getAttribute('href')).toBe('/admin/checkouts/' + imported.checkoutId);
+    expect(link.getAttribute('target')).toBe('_top');
+    imported.defects.filter(d => d.originalItem === "Kipas").forEach(d => d.status = "rectified");
+    render(w, "AB", [], [imported]);
+    expect(row().querySelector('[title="Fan"]').textContent).toBe("✅");
+    expect(row().textContent).toContain('0%');
+    w.document.querySelector('[data-imported-room="B101"]')!.click();
+    expect(w.document.querySelector('#pdf-import-B101')!.open).toBe(true);
+  } finally { dom.window.close(); }
+});
+
+it("does not combine older manual Good checks with a newer partial report, counts the room once and preserves manual history", () => {
+  const { dom, w } = setup();
+  try {
+    w.eval("start('B106');cur.by='Inspector';");
+    const manual = w.eval("structuredClone(cur)");
+    const imported = source("B106");
+    render(w, "AB", [{ checklist: manual, created_at: "2026-11-28T03:00:00Z" }], [imported]);
+    const row = () => w.document.querySelector('[onclick*="B106"]')!.closest('tr')!;
+    expect(w.document.querySelectorAll('.st b')[1].textContent).toBe("1");
+    expect(row().querySelector('[title="Room Light"]').textContent).toBe("—");
+    expect(row().querySelector('[title="Fan"]').textContent).toBe("❌");
+    expect(row().textContent).toContain("0%");
+    expect(row().querySelector('[onclick^="view"]')).not.toBeNull();
+    expect(w.eval("latest('B106',true).fac.Fan.status")).toBe("good");
+    render(w, "AB", [{ checklist: manual, created_at: "2026-12-01T03:00:00Z" }], [imported]);
+    expect(row().querySelector('[title="Room Light"]').textContent).toBe("✅");
+    expect(row().querySelector('[title="Fan"]').textContent).toBe("✅");
+    expect(w.document.querySelectorAll('.imported-report-source li')).toHaveLength(1);
+  } finally { dom.window.close(); }
+});
+
+it("shows the same independent PDF data in CD desktop/mobile views and uses staff-authorized links", () => {
+  const { dom, w } = setup("CD", true);
+  try {
+    expect(w.document.querySelector('link[href="/checkout-imported-reports.css"]')).not.toBeNull();
+    const imported = source("C101");
+    imported.defects.push({ ...imported.defects[0], id: "door", description: "Door faulty", originalItem: "Pintu" });
+    render(w, "CD", [], [imported]);
+    expect(w.document.querySelectorAll('.st b')[1].textContent).toBe("1");
+    expect(w.document.querySelectorAll('.imported-report-source li')).toHaveLength(2);
+    const row = w.document.querySelector('[data-a="go"][data-v="C101"]')!.closest('tr')!;
+    expect(row.querySelector('[title^="Wall Fans"]').textContent).toBe("❌");
+    expect(row.querySelector('[title^="Lightings"]').textContent).toBe("—");
+    expect(row.textContent).not.toContain('100%');
+    expect(w.document.querySelector('.summary-rooms').textContent).toContain('Imported PDF report');
+    expect(w.document.querySelector('.imported-defect-link').getAttribute('href')).toBe('/staff/checkouts/' + imported.checkoutId);
+    expect(w.eval("S.recs.length")).toBe(0);
+    render(w, "CD", [], []);
+    expect(w.document.querySelector('.imported-reports')).toBeNull();
+  } finally { dom.window.close(); }
+});

@@ -80,6 +80,16 @@ Apply the immutable `20261127095849_checkout_pdf_report_import.sql` migration be
 
 ## Verification
 
+### Inspection Summary — 30 November 2026
+
+PDF imports must appear in the current Room Inspection Summary alongside genuine manual checklists. The earlier Summary filtered on `inspection_checklist.b`; imported rooms have PDF provenance and defect rows but no manual checklist, so the 50 imported Block B rooms and their 273 reports were omitted.
+
+The Summary reads the actual room block and keeps PDF reports as a separate display projection. It shows their room/report counts, original saved findings and links to the existing Defect Form and photographs. Only clearly identified source items map to matrix cells. Other findings stay listed in full; unreported checks remain unknown. Importing a defect-only report does not create a full inspection, confirm furniture ownership, infer Good checks or fabricate inspection/repair completion. Source reported dates are labelled as such rather than replaced by import dates.
+
+The same projection/bridge behavior applies to AB and CD, with role-appropriate links. Current-batch filtering, refresh/End Batch clearing, original manual checklists, drafts, source reports, assignments and evidence remain independent. No database backfill or re-upload is required.
+
+Validation: 321 checkout tests across 41 files, TypeScript and the production build passed. A read-only copy of the real active batch was exercised through the actual projection and AB Summary renderer: all 50 rooms and 273 findings rendered, the room-record counter was 50, and full-check completion remained zero. The input fixture was unchanged. An initial broad run alongside the build hit a DOM-test timeout; the isolated test and the complete suite with two test workers passed. These are controlled renderer checks, not a signed-in production browser or physical-phone run.
+
 The ownership/confirmed-wording change passed 139 focused tests across translation, the ownership catalog, preview/edit/Delete/Undo behavior, PDF reading, validation and server action boundaries. The 424 catalog entries were independently compared with the two original supplied PDF tables with no differences, and a committed regression test checks all entries against the current inspection template. Ownership remains based on original item/room when Admin edits English, and one room's Delete/Undo cannot affect another room reusing the same DF number. These checks create no production records or emails.
 
 The combined cleaning-only release passed 281 checkout tests across 37 files, including eight new database workflow regressions, plus TypeScript and the final production build. Database checks cover precise classification, source-note conflicts, unchanged view column names/types, assignment permissions, atomic bulk rollback, actual cleaner completion, mixed repair and painting safeguards, Super Admin audit, status reporting and batch closure with intact original findings/photos. The initial broad run encountered an incomplete test fixture during its construction; that fixture was corrected and the final eight-test suite passed independently. Rendered desktop/phone appearance and a signed-in production assignment/completion run remain separate from these automated checks; no real room, task completion or email is created merely for testing.

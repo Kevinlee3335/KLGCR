@@ -95,7 +95,7 @@ it("sends refreshed repair status into an existing inspection iframe",()=>{
  const post=vi.spyOn(frame.contentWindow!,"postMessage");
  const refreshed=[{...original,rectifiedItems:["a-Fan"]}];
  rerender(<CheckoutABInspector initialInspections={refreshed}/>);
- expect(post).toHaveBeenCalledWith({type:"klg-inspection-records",records:refreshed},window.location.origin);
+ expect(post).toHaveBeenCalledWith({type:"klg-inspection-records",records:refreshed,importedReports:[]},window.location.origin);
 });
 
 it.each(["AB","CD"] as const)("sends an empty snapshot and refreshes on focus for %s after End Batch",blocks=>{
@@ -104,9 +104,27 @@ it.each(["AB","CD"] as const)("sends an empty snapshot and refreshes on focus fo
  const frame=screen.getByTitle(blocks==="AB"?"Block A and B room inspection":"Block C and D room inspection") as HTMLIFrameElement;
  const post=vi.spyOn(frame.contentWindow!,"postMessage");
  rerender(<CheckoutABInspector blocks={blocks} initialInspections={[]}/>);
- expect(post).toHaveBeenCalledWith({type:"klg-inspection-records",records:[]},window.location.origin);
+ expect(post).toHaveBeenCalledWith({type:"klg-inspection-records",records:[],importedReports:[]},window.location.origin);
  act(()=>window.dispatchEvent(new Event("focus")));
  expect(state.refresh).toHaveBeenCalledTimes(1);
+});
+
+it.each(["AB","CD"] as const)("keeps PDF reports separate on %s initial load, refresh and current-batch reset",blocks=>{
+ const reports=[{checkoutId:'00000000-0000-4000-8000-000000000099',roomNo:`${blocks[0]}201`,block:blocks[0] as 'A'|'C',
+  createdAt:'2026-11-30T03:00:00Z',reportedDate:null,filename:'report.pdf',
+  defects:[{id:'original-defect',description:'Fan dirty',sourceId:'DF-2026-0001',originalItem:'Kipas',status:'open'}]}];
+ const checks=[{checklist:record(),created_at:'2026-11-20T03:00:00Z'}];
+ const {rerender}=render(<CheckoutABInspector blocks={blocks} initialInspections={checks} importedReports={reports}/>);
+ const frame=screen.getByTitle(blocks==='AB'?'Block A and B room inspection':'Block C and D room inspection') as HTMLIFrameElement;
+ const post=vi.spyOn(frame.contentWindow!,"postMessage");
+ fireEvent.load(frame);
+ expect(post).toHaveBeenCalledWith({type:'klg-inspection-records',records:checks,importedReports:reports},window.location.origin);
+ const updated=[{...reports[0],defects:[{...reports[0].defects[0],status:'rectified'}]}];
+ rerender(<CheckoutABInspector blocks={blocks} initialInspections={checks} importedReports={updated}/>);
+ expect(post).toHaveBeenLastCalledWith({type:'klg-inspection-records',records:checks,importedReports:updated},window.location.origin);
+ rerender(<CheckoutABInspector blocks={blocks} initialInspections={[]} importedReports={[]}/>);
+ expect(post).toHaveBeenLastCalledWith({type:'klg-inspection-records',records:[],importedReports:[]},window.location.origin);
+ expect(state.submit).not.toHaveBeenCalled();expect(state.prepare).not.toHaveBeenCalled();
 });
 
 it("submits the C/D checklist and all category photos, and preserves a failed form for retry",async()=>{
