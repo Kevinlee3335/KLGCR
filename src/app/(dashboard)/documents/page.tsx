@@ -5,6 +5,7 @@ import { FolderOpen } from "lucide-react";
 import { AppShell } from "@/components/app-shell";
 import { DocumentsPanel, type DocumentLibrary } from "@/components/documents-panel";
 import { requireRole } from "@/lib/auth";
+import { FIRE_SAFETY_ARCHIVE_PATH, FIRE_SAFETY_ARCHIVE_ROLES, FIRE_SAFETY_ARCHIVE_TITLE } from "@/lib/fire-safety-inspection-folders";
 import { listSupplierCompanies } from "@/lib/supplier-mail/queries";
 import { createClient } from "@/lib/supabase/server";
 
@@ -75,6 +76,10 @@ export default async function DocumentsPage() {
   const canManage = ["admin", "management_viewer"].includes(profile.role);
   return <AppShell profile={profile} title="Documents">
     <DocumentsPanel documents={loadDocuments(db)} canManage={canManage}
-      companyFolders={canManage ? <ManagementFolders db={db}/> : null} />
+      companyFolders={<>
+        {canManage ? <ManagementFolders db={db}/> : null}
+        {FIRE_SAFETY_ARCHIVE_ROLES.includes(profile.role)
+          ? <Folder name={FIRE_SAFETY_ARCHIVE_TITLE} href={FIRE_SAFETY_ARCHIVE_PATH}/> : null}
+      </>} />
   </AppShell>;
 }

@@ -25,6 +25,7 @@ function fixtureTemplate(landscape: boolean) {
 
 describe('Flex PDF reports', () => {
   it.each([
+    ['hose-reel', 'B5', false],
     ['fire-extinguisher', 'F6', false],
     ['exit-sign', 'E6', true],
     ['emergency-light', "'EMERGENCY LIGHT'!G12", true],
@@ -32,7 +33,7 @@ describe('Flex PDF reports', () => {
     const template = await fixtureTemplate(landscape);
     const bytes = await renderFlexInspectionPdf(report, inspection, { groups: [group(report, cell)], template });
     const pdf = await PDFDocument.load(bytes);
-    expect(pdf.getPageCount()).toBe(1);
+    expect(pdf.getPageCount()).toBe(report === 'hose-reel' ? 2 : 1);
     expect(pdf.getTitle()).toMatch(/SEPTEMBER 2026$/);
     expect(pdf.getPage(0).getSize()).toEqual(landscape
       ? { width: 842.4, height: 595.44 }

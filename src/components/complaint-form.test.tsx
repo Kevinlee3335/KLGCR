@@ -48,4 +48,21 @@ describe("AssignmentForm", () => {
     expect(location).toHaveTextContent("Lift");
     expect(location).toHaveTextContent("Bungalow XA3/X3");
   });
+
+  it("prefills actual inspection equipment and preserves the complete source finding for assignment", () => {
+    const note = "Hose leaking.\n" + "A".repeat(486);
+    const location = "Level 2 · Wing A · Unit 1";
+    const { container } = render(<AssignmentForm complaintId="fire-id" eligible={staff} source="flex"
+      initialInspectionDefect={{ item: "Hose Reel", note, location }}/>);
+    expect(screen.getByLabelText("Area *")).toHaveValue("Common Area");
+    expect(screen.getByLabelText("Defect Item *")).toHaveValue("Hose Reel");
+    expect(screen.getByLabelText("Common Area Location *")).toHaveValue(location);
+    expect(screen.getByLabelText("Describe Other Problem *")).toHaveValue(note);
+    const payload = () => JSON.parse((container.querySelector('input[name="defects"]') as HTMLInputElement).value);
+    expect(payload()).toEqual([{ area: "Common Area", item: "Hose Reel", issue: "Other", note }]);
+    fireEvent.change(screen.getByLabelText("Describe Other Problem *"), { target: { value: "Hose requires replacement" } });
+    expect(payload()[0].note).toBe("Hose requires replacement");
+    fireEvent.change(screen.getByLabelText("Defect Item *"), { target: { value: "Lighting" } });
+    expect(screen.getByLabelText("Problem *")).toHaveValue("Not Working");
+  });
 });

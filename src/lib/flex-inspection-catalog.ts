@@ -3,7 +3,7 @@ import { z } from "zod";
 import { createAdminClient } from "@/lib/supabase/admin";
 import type { FlexGroup, FlexReportType } from "@/lib/flex-inspection";
 
-const reportTypeSchema = z.enum(["fire-extinguisher", "exit-sign", "emergency-light"]);
+const reportTypeSchema = z.enum(["hose-reel", "fire-extinguisher", "exit-sign", "emergency-light"]);
 
 const groupSchema = z.object({
   id: z.string().regex(/^[a-z][a-z0-9-]*$/),

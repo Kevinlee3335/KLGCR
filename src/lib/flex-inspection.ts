@@ -1,11 +1,13 @@
 import type { AppRole } from "@/lib/types";
 
-export const FLEX_INSPECTION_TITLE = "Flex Fire Safety Inspection";
+export const FLEX_INSPECTION_TITLE = "Fire Safety Inspections";
 export const FLEX_INSPECTION_PATH = "/flex-inspections";
 export const FLEX_INSPECTION_ROLES: AppRole[] = ["admin", "maintenance_staff"];
 export const FLEX_REMARK_MAX_LENGTH = 500;
+export const CD_INSPECTION_CATALOG_VERSION = 2;
 
 export const FLEX_REPORT_LABELS = {
+  "hose-reel": "Hose Reel",
   "fire-extinguisher": "Fire Extinguisher",
   "exit-sign": "Exit Sign",
   "emergency-light": "Emergency Light",
@@ -13,16 +15,23 @@ export const FLEX_REPORT_LABELS = {
 
 export type FlexReportType = keyof typeof FLEX_REPORT_LABELS;
 
-export type FlexGroup = {
+export const AB_REPORT_LABELS = FLEX_REPORT_LABELS;
+
+export type AbReportType = keyof typeof AB_REPORT_LABELS;
+
+export type InspectionGroup = {
   id: string;
-  report: FlexReportType;
-  block: "C" | "D";
+  report: AbReportType;
+  block: "A" | "B" | "C" | "D" | "Other";
   level: number | null;
   location: string;
   quantity: number;
   sourceCell: string;
   units: { id: string; label: string }[];
+  note?: string;
 };
+
+export type FlexGroup = InspectionGroup & { report: FlexReportType; block: "C" | "D" };
 
 export type FlexInspectionSnapshot = {
   period: string;
@@ -31,6 +40,7 @@ export type FlexInspectionSnapshot = {
   inspectionDate: string | null;
   inspectedByName: string | null;
   completedAt: string | null;
+  catalogVersion?: number;
 };
 
 export type FlexSaveInput = {
@@ -39,6 +49,7 @@ export type FlexSaveInput = {
   exceptions: Record<string, string>;
   inspectionDate: string;
   complete: boolean;
+  catalogVersion?: number;
 };
 
 export type FlexSaveResult =
@@ -51,4 +62,8 @@ export function isFlexPeriod(period: string): boolean {
 
 export function isFlexReportType(report: string): report is FlexReportType {
   return Object.hasOwn(FLEX_REPORT_LABELS, report);
+}
+
+export function isAbReportType(report: string): report is AbReportType {
+  return Object.hasOwn(AB_REPORT_LABELS, report);
 }

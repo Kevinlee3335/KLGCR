@@ -1,6 +1,10 @@
 import { Suspense } from "react";
+import { ClipboardList, FolderOpen } from "lucide-react";
+import { loadAbInspectionGroups } from "@/lib/ab-inspection-catalog";
 import { AppShell } from "@/components/app-shell";
 import { FlexInspectionForm } from "@/components/flex-inspection-form";
+import { FireSafetyCompletionDetails } from "@/components/fire-safety-completion-details";
+import styles from "@/components/flex-inspection-form.module.css";
 import { requireRole } from "@/lib/auth";
 import { malaysiaDate } from "@/lib/checkout-occupancy-report";
 import {
@@ -20,25 +24,41 @@ import { loadFlexInspection } from "@/lib/flex-inspection-store";
 export default async function FlexInspectionsPage({
   searchParams,
 }: {
-  searchParams: Promise<{ period?: string }>;
+  searchParams: Promise<{ period?: string; scope?: string }>;
 }) {
   const profile = await requireRole(FLEX_INSPECTION_ROLES);
-  const { period: requestedPeriod } = await searchParams;
+  const { period: requestedPeriod, scope: requestedScope } = await searchParams;
+  const scope = requestedScope === "ab" ? "ab" : "cd";
+  const isAb = scope === "ab";
   const today = malaysiaDate();
   const currentPeriod = today.slice(0, 7);
   const period = typeof requestedPeriod === "string" && isFlexPeriod(requestedPeriod) && requestedPeriod <= currentPeriod
     ? requestedPeriod
     : currentPeriod;
   const preview = isFlexPreview();
-  const reviewer = flexReviewer(profile);
+  const reviewer = isAb ? null : flexReviewer(profile);
   return (
     <AppShell profile={profile} title={FLEX_INSPECTION_TITLE}>
+      <div className={styles.inspectionNav}>
+        <nav aria-label="Fire safety inspection blocks" className={styles.scopeTabs}>
+          <a href={`${FLEX_INSPECTION_PATH}?scope=ab&period=${period}`} aria-current={isAb ? "page" : undefined}>
+            <ClipboardList size={17} aria-hidden="true" /> Block A &amp; B
+          </a>
+          <a href={`${FLEX_INSPECTION_PATH}?period=${period}`} aria-current={isAb ? undefined : "page"}>
+            <ClipboardList size={17} aria-hidden="true" /> Block C &amp; D
+          </a>
+        </nav>
+        <a className={styles.archiveLink} href={`/documents/fire-safety-inspections/${scope}`}>
+          <FolderOpen size={17} aria-hidden="true" /> Monthly PDF archive
+        </a>
+      </div>
       <div className="section-head">
         <div>
-          <p className="eyebrow">Block C &amp; D</p>
+          <p className="eyebrow">{isAb ? "Block A & B" : "Block C & D · Flex"}</p>
           <h2>Monthly fire safety checklist</h2>
         </div>
         <form action={FLEX_INSPECTION_PATH} method="get" className="actions">
+          {isAb ? <input type="hidden" name="scope" value={scope} /> : null}
           <label className="field">
             <span>Inspection month</span>
             <input type="month" name="period" required defaultValue={period} max={currentPeriod} />
@@ -46,30 +66,33 @@ export default async function FlexInspectionsPage({
           <button type="submit" className="button secondary">Open month</button>
         </form>
       </div>
-      <Suspense key={period} fallback={<p className="subtle" role="status">Loading inspection checklist…</p>}>
-        <Checklist period={period} today={today} preview={preview} reviewer={reviewer} />
+      <Suspense key={`${scope}-${period}`} fallback={<p className="subtle" role="status">Loading inspection checklist…</p>}>
+        <Checklist scope={scope} period={period} today={today} preview={preview} reviewer={reviewer} />
       </Suspense>
     </AppShell>
   );
 }
 
 
-type InspectionContext = { period: string; today: string; preview: boolean; reviewer: FlexReviewer | null };
+type InspectionContext = { scope: "ab" | "cd"; period: string; today: string; preview: boolean; reviewer: FlexReviewer | null };
 
-async function Checklist({ period, today, preview, reviewer }: InspectionContext) {
+async function Checklist({ scope, period, today, preview, reviewer }: InspectionContext) {
   const [groups, inspection] = await Promise.all([
-    loadFlexGroups().catch(() => null),
+    scope === "ab" ? loadAbInspectionGroups() : loadFlexGroups().catch(() => null),
     preview ? Promise.resolve({
       period, revision: 0, exceptions: {}, inspectionDate: null, inspectedByName: null, completedAt: null,
-    }) : loadFlexInspection(period).catch(() => null),
+    }) : loadFlexInspection(period, scope).catch(() => null),
   ]);
   if (!groups || !inspection) {
     return <section className="panel" role="alert">Unable to load the inspection. Reload this page to try again.</section>;
   }
-  return <FlexInspectionForm key={period} groups={groups} inspection={inspection} today={today} preview={preview}
-    verification={<Suspense fallback={<p className="subtle" role="status">Loading verification…</p>}>
-      <Verification period={period} completed={Boolean(inspection.completedAt)} today={today} preview={preview} reviewer={reviewer} />
-    </Suspense>} />;
+  return <FlexInspectionForm key={`${scope}-${period}`} scope={scope} groups={groups} inspection={inspection} today={today} preview={preview}
+    completionDetails={!preview && inspection.completedAt ? <Suspense fallback={<p role="status">Loading linked Defect Forms…</p>}>
+      <FireSafetyCompletionDetails scope={scope} period={period} />
+    </Suspense> : undefined}
+    verification={scope === "cd" ? <Suspense fallback={<p className="subtle" role="status">Loading verification…</p>}>
+      <Verification scope={scope} period={period} completed={Boolean(inspection.completedAt)} today={today} preview={preview} reviewer={reviewer} />
+    </Suspense> : undefined} />;
 }
 
 async function Verification({ period, completed, today, preview, reviewer }: InspectionContext & { completed: boolean }) {

@@ -1,0 +1,7 @@
+.checking{padding:20px 26px;border-bottom:1px solid #eae3d5;background:#faf8f2}
+.checking h3{margin:0 0 14px;font-size:15px;color:#39352c}.checking ul{margin:0;padding:0;list-style:none;display:grid;gap:12px}
+.checking li{display:flex;align-items:center;flex-wrap:wrap;gap:12px 20px;border:1px solid #e4dccb;border-radius:12px;background:#fffefa;padding:14px 16px}
+.record{display:grid;gap:5px;flex:1 1 230px}.record strong{font-size:14px}.record span{font-size:12px;color:#625d51}
+.scopes{display:flex;flex-wrap:wrap;gap:8px}.scopes a{display:grid;gap:4px;min-height:44px;padding:9px 12px;text-decoration:none;color:#625d51;background:#f5edda;border:1px solid #ddcfa9;border-radius:8px;font-size:12px}.scopes b{color:#866629;font-size:12px}
+.history{color:#866629;font-size:12px;font-weight:650;min-height:44px;display:inline-flex;align-items:center}.checking a:focus-visible{outline:2px solid #ad8739;outline-offset:3px}.checking p{margin:12px 0 0;font-size:12px;line-height:1.5;color:#625d51}
+@media(max-width:600px){.checking{padding:16px}.checking li{padding:12px}.scopes{width:100%}.scopes a{flex:1 1 120px}.history{width:100%}}

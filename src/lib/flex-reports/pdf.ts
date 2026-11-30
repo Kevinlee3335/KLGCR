@@ -153,5 +153,56 @@ export async function renderFlexInspectionPdf(
     }
   }
 
+  if (report === 'hose-reel') {
+    const faults = groups.flatMap(group => group.units.filter(unit => Object.hasOwn(inspection.exceptions, unit.id))
+      .map(unit => ({ group, unit, remark: inspection.exceptions[unit.id] })));
+    text(faults.length ? `${faults.length} faults - see appended remarks.` : 'No faults recorded.',
+      [410, 1221, 845, 1246], 15, INK);
+    if (faults.length) appendHoseReelRemarks(pdf, inspection, faults, font, bold);
+  }
   return pdf.save();
+}
+
+function appendHoseReelRemarks(
+  pdf: PDFDocument, inspection: FlexInspectionSnapshot,
+  faults: { group: FlexGroup; unit: { label: string }; remark: string }[], font: PDFFont, bold: PDFFont,
+) {
+  const margin = 30, width = 535, lineHeight = 13;
+  let page = pdf.addPage([595.44, 842.4]);
+  let top = 0;
+  function nextPage(first = false) {
+    if (!first) page = pdf.addPage([595.44, 842.4]);
+    page.drawText('Hose Reel fault remarks - Block C & D', { x: margin, y: 798, size: 14, font: bold, color: INK });
+    page.drawText(monthLabel(inspection.period), { x: margin, y: 778, size: 10, font, color: INK });
+    top = 750;
+  }
+  nextPage(true);
+  for (const { group, unit, remark } of faults) {
+    const heading = `Block ${group.block} / Level ${group.level} / ${group.location} / ${unit.label}`;
+    const words = plainText(remark, font).split(' ');
+    const lines: string[] = [];
+    let line = '';
+    for (const word of words) {
+      const combined = line ? `${line} ${word}` : word;
+      if (font.widthOfTextAtSize(combined, 10) <= width - 14) { line = combined; continue; }
+      if (line) lines.push(line);
+      line = '';
+      for (const char of word) {
+        if (font.widthOfTextAtSize(line + char, 10) > width - 14) { lines.push(line); line = ''; }
+        line += char;
+      }
+    }
+    if (line) lines.push(line);
+    for (let start = 0; start < lines.length;) {
+      if (top - margin < 38) nextPage();
+      const capacity = Math.max(1, Math.floor((top - margin - 24) / lineHeight));
+      const visible = lines.slice(start, start + capacity);
+      page.drawText(heading + (start ? ' (continued)' : ''), { x: margin, y: top, size: 10, font: bold, color: INK });
+      visible.forEach((value, index) => page.drawText(value, {
+        x: margin + 7, y: top - 18 - index * lineHeight, size: 10, font, color: INK,
+      }));
+      top -= 30 + visible.length * lineHeight;
+      start += visible.length;
+    }
+  }
 }
