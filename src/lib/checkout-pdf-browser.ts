@@ -5,8 +5,9 @@ import {
   type CheckoutPdfParseResult,
 } from "@/lib/checkout-pdf-parser";
 import type { PDFPageProxy } from "pdfjs-dist/types/src/display/api";
+import { MAX_CHECKOUT_PDF_BYTES, MAX_CHECKOUT_PDF_MB } from "./checkout-pdf-limits";
 
-export const MAX_CHECKOUT_PDF_BYTES = 50 * 1024 * 1024;
+export { MAX_CHECKOUT_PDF_BYTES } from "./checkout-pdf-limits";
 export const MAX_CHECKOUT_PDF_PAGES = 250;
 const MAX_PHOTO_PIXELS = 24_000_000;
 const MAX_EXTRACTED_PHOTO_BYTES = 120 * 1024 * 1024;
@@ -295,7 +296,7 @@ export async function readCheckoutPdf(
 ): Promise<CheckoutPdfBrowserResult> {
   ensureNotAborted(signal);
   if (!/\.pdf$/i.test(file.name) || !file.size || file.size > MAX_CHECKOUT_PDF_BYTES) {
-    throw new Error("Choose a PDF report up to 50 MB.");
+    throw new Error(`Choose a PDF report up to ${MAX_CHECKOUT_PDF_MB} MB.`);
   }
   onProgress?.({ page: 0, totalPages: 0, message: "Opening PDF report…", phase: "opening", photos: 0, photoBytes: 0 });
   await yieldCheckoutPdfToBrowser(signal);
