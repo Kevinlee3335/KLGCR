@@ -180,3 +180,35 @@ it('embeds multiple quotation PDFs independently, supports read-only viewers and
  expect(html).toContain('loading="lazy"');expect(html).toContain('Awaiting download');
  expect(html).not.toContain('>Verify</button>');expect(html).not.toContain('>Approve</button>');
 });
+
+it('shows a queued quotation failure reason and permits James to check/retry without approving again',async()=>{
+ archiveDocument.folder='Quotation';
+ mocks.role.mockResolvedValue({id:'eeab5f04-30c3-42bd-a095-58e56c814358',role:'admin'});
+ quotationReview={id:'review',supplier_document_id:archiveDocument.id,source_message_id:id,kind:'quotation',source:'supplier_email',review_stage:'approved',cycle:null,
+ kevin_verified_at:'2026-12-01T05:00:00Z',fikri_verified_at:null,james_approved_at:'2026-12-01T05:01:00Z',
+ compliance_document_delivery:{status:'pending',recipient:null,error:'The company Gmail gateway needs the current supplier PDF support.'}};
+ const html=await stream(CompanyArchive({params:Promise.resolve({company}),searchParams:Promise.resolve({folder:'Quotation'})}),()=>{});
+ expect(html).toContain('Approved by James');expect(html).toContain('Supplier email queued');
+ expect(html).toContain('The company Gmail gateway needs the current supplier PDF support.');
+ expect(html).toContain('>Retry email</button>');expect(html).not.toContain('>Approve</button>');
+});
+it.each([
+ {id:'7a40e00f-2e95-4c27-83d9-0f7dba788b77',role:'admin'},
+ {id:'a21286a7-56fd-48e4-9571-ffeacf825692',role:'admin'},
+ {id:'eeab5f04-30c3-42bd-a095-58e56c814358',role:'management_viewer'},
+])('keeps the queued failure visible without granting another role delivery retry access',async profile=>{
+ archiveDocument.folder='Quotation';mocks.role.mockResolvedValue(profile);
+ quotationReview={id:'review',supplier_document_id:archiveDocument.id,source_message_id:id,kind:'quotation',source:'supplier_email',review_stage:'approved',cycle:null,
+ kevin_verified_at:'2026-12-01T05:00:00Z',fikri_verified_at:null,james_approved_at:'2026-12-01T05:01:00Z',
+ compliance_document_delivery:{status:'pending',recipient:null,error:'Gateway unavailable; delivery is queued.'}};
+ const html=await stream(CompanyArchive({params:Promise.resolve({company}),searchParams:Promise.resolve({folder:'Quotation'})}),()=>{});
+ expect(html).toContain('Gateway unavailable; delivery is queued.');expect(html).not.toContain('>Retry email</button>');
+});
+it('keeps an in-flight quotation protected from a second retry action while showing its connection error',async()=>{
+ archiveDocument.folder='Quotation';mocks.role.mockResolvedValue({id:'eeab5f04-30c3-42bd-a095-58e56c814358',role:'admin'});
+ quotationReview={id:'review',supplier_document_id:archiveDocument.id,source_message_id:id,kind:'quotation',source:'supplier_email',review_stage:'approved',cycle:null,
+ kevin_verified_at:'2026-12-01T05:00:00Z',fikri_verified_at:null,james_approved_at:'2026-12-01T05:01:00Z',
+ compliance_document_delivery:{status:'sending',recipient:null,error:'Connection check in progress.'}};
+ const html=await stream(CompanyArchive({params:Promise.resolve({company}),searchParams:Promise.resolve({folder:'Quotation'})}),()=>{});
+ expect(html).toContain('Connection check in progress.');expect(html).not.toContain('>Retry email</button>');
+});

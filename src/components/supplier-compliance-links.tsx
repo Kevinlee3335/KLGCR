@@ -83,10 +83,13 @@ async function QuotationReview({id,sourceMessageId,userId,isAdmin,links}:{id:str
  {stamp&&<small>Verified by {stamp[0]} · {date(stamp[1])}</small>}
  {review?.james_approved_at&&<small>Approved · {date(review.james_approved_at)}</small>}
  {stage==='verification'&&<small>Verify only when you agree with the quotation and price. Revised quotations remain separate.</small>}
- {stage==='approved'&&<small>{delivery?.status==='sent'?`Email sent to ${delivery.recipient}`:delivery?.status==='pending'||delivery?.status==='sending'?'Supplier email queued':delivery?.error??'Supplier email status unavailable — refresh to check.'}</small>}
+ {stage==='approved'&&<>
+ <small>{delivery?.status==='sent'?`Email sent to ${delivery.recipient}`:delivery?.status==='pending'||delivery?.status==='sending'?'Supplier email queued':delivery?.error??'Supplier email status unavailable — refresh to check.'}</small>
+ {delivery?.error&&['pending','sending'].includes(delivery.status)&&<small role="status">{delivery.error}</small>}
+ </>}
  {isAdmin&&reviewer&&source&&((stage==='verification'&&reviewer!=='james')||(stage==='james'&&reviewer==='james'))&&
  <SupplierQuotationAction documentId={id} sourceMessageId={source} action={reviewer==='james'?'approve':'verify'}/>}
  {!source&&stage==='verification'&&<small>Open a source email below to review this quotation.</small>}
- {isAdmin&&reviewer==='james'&&stage==='approved'&&review&&delivery&&['blocked','failed','uncertain'].includes(delivery.status)&&<SupplierQuotationAction documentId={review.id} sourceMessageId={review.source_message_id} action="retry"/>}
+ {isAdmin&&reviewer==='james'&&stage==='approved'&&review&&delivery&&['pending','blocked','failed','uncertain'].includes(delivery.status)&&<SupplierQuotationAction documentId={review.id} sourceMessageId={review.source_message_id} action="retry"/>}
  </div>;
 }
