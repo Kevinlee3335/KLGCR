@@ -18,7 +18,6 @@ begin
     r.utmspace_defects old_notes
   from public.checkout_defects d join public.checkout_rooms r on r.id=d.checkout_room_id
   where r.deleted_at is null and r.batch_archived_at is null
-    and r.utmspace_pdf_source->>'importId'='54c85318-2f44-456f-9864-a8e5ffde3809'
     and r.utmspace_pdf_source->>'fileHash'='f1f8dd0d68691c76f95b9709184dd657c8aefa8477839be756d4b1982eb969af'
     and lower(btrim(d.description)) in ('ceiling dirty','wall dirty');
   select count(*) into planned from checkout_wording_plan;
