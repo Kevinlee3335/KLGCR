@@ -35,15 +35,15 @@ export default async function SupplierEmail({params}:{params:Promise<{company:st
       <section className="supplier-records supplier-message">
         <h2>PDF attachments</h2>
         <Suspense fallback={<p role="status">Loading attachments…</p>}>
-          <Attachments db={db} id={id} isAdmin={profile.role==='admin'}/>
+          <Attachments db={db} id={id} isAdmin={profile.role==='admin'} userId={profile.id}/>
         </Suspense>
       </section>
     </div>
   </AppShell>;
 }
 
-async function Attachments({ db, id, isAdmin }: { db: Awaited<ReturnType<typeof createClient>>; id: string; isAdmin: boolean }) {
-  const attachments=await db.from('supplier_mail_attachments').select('file_name,document_id,issue').eq('message_id',id);
+async function Attachments({ db, id, isAdmin, userId }: { db: Awaited<ReturnType<typeof createClient>>; id: string; isAdmin: boolean; userId: string }) {
+  const attachments=await db.from('supplier_mail_attachments').select('file_name,document_id,issue,supplier_mail_documents(folder)').eq('message_id',id);
   const links=supplierComplianceLinks(db,[...new Set((attachments.data??[]).flatMap(file=>file.document_id?[file.document_id]:[]))]);
   return attachments.error?<p role="alert">Unable to load attachments.</p>:<>
           {!attachments.data?.length&&<p>No archived PDF attachments yet. Synchronization may still be processing this email.</p>}
@@ -51,7 +51,7 @@ async function Attachments({ db, id, isAdmin }: { db: Awaited<ReturnType<typeof 
             <strong>{file.file_name}</strong>
             {file.document_id?<div className="supplier-file-actions">
               <SupplierDocumentButton id={file.document_id}/>
-              <SupplierComplianceLinks id={file.document_id} sourceMessageId={id} isAdmin={isAdmin} links={links}/>
+              <SupplierComplianceLinks id={file.document_id} sourceMessageId={id} isAdmin={isAdmin} userId={userId} isQuotation={(Array.isArray(file.supplier_mail_documents)?file.supplier_mail_documents[0]:file.supplier_mail_documents)?.folder==='Quotation'} links={links}/>
             </div>:<span>{file.issue || 'Awaiting download'}</span>}
           </article>)}
         </>;

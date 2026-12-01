@@ -7,7 +7,7 @@ import { documentReviewers } from './document-review-status';
 const mocks = vi.hoisted(() => ({ db: vi.fn(), gateway: vi.fn() }));
 vi.mock('./supabase/admin', () => ({ createAdminClient: mocks.db }));
 vi.mock('./billing-mail', () => ({ gmailGateway: mocks.gateway }));
-import { dispatchComplianceApprovalEmail, retryQueuedComplianceMail } from './compliance-approval-delivery';
+import { dispatchComplianceApprovalEmail, retryQueuedComplianceMail, retryQueuedSupplierQuotations } from './compliance-approval-delivery';
 
 const documentId = '11111111-1111-4111-8111-111111111111';
 const otherDocumentId = '22222222-2222-4222-8222-222222222222';
@@ -182,4 +182,29 @@ it('retains the same gateway key across an interrupted request and a second cycl
   database({ approval: { ...approval, id: otherDocumentId, cycle_id: 'second-cycle' } });
   expect(await dispatchComplianceApprovalEmail(otherDocumentId)).toMatchObject({ status: 'sent' });
   expect(mocks.gateway.mock.calls[3][0].key).toBe(firstKey);
+});
+
+
+it('sends a standalone supplier quotation to its bound original sender without a service cycle or invoice CC',async()=>{
+ const {queries}=database({approval:{...approval,kind:'quotation',cycle_id:null}});
+ expect(await dispatchComplianceApprovalEmail(documentId)).toEqual({status:'sent'});
+ expect(queries.some(q=>q.table==='compliance_cycles'||q.table==='compliance_records')).toBe(false);
+ expect(mocks.gateway.mock.calls[1][0]).toMatchObject({kind:'quotation',to:recipient,cc:[],sha256:hash});
+});
+it('blocks standalone uploads instead of selecting an unrelated supplier recipient',async()=>{
+ database({approval:{...approval,kind:'quotation',cycle_id:null,source:'upload',supplier_document_id:null}});
+ expect(await dispatchComplianceApprovalEmail(documentId)).toMatchObject({status:'blocked'});
+ expect(mocks.gateway).not.toHaveBeenCalled();
+});
+
+
+it('limits automatic quotation retries to approved supplier email quotations',async()=>{
+ const {queries}=database({approval:{...approval,kind:'quotation',cycle_id:null},queued:[documentId]});
+ await retryQueuedSupplierQuotations();
+ const queue=queries.find(q=>q.filters.some(f=>f[0]==='or'))!;
+ expect(queue.filters).toEqual(expect.arrayContaining([
+ ['eq','compliance_cycle_documents.kind','quotation'],['eq','compliance_cycle_documents.source','supplier_email'],
+ ['eq','compliance_cycle_documents.review_stage','approved'],['limit',2],
+ ]));
+ expect(mocks.gateway.mock.calls[1][0]).toMatchObject({kind:'quotation',cc:[]});
 });

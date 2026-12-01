@@ -108,6 +108,8 @@ beforeAll(async () => {
     select public.advance_unifi_invoice_review('90000000-0000-4000-8000-000000000003','fikri','${fikri}');
   `);
   await db.exec(readFileSync('supabase/migrations/20261113071407_parallel_document_verification.sql', 'utf8'));
+  await db.exec(readFileSync('supabase/migrations/20261112092302_compliance_approval_delivery.sql', 'utf8'));
+  await db.exec(readFileSync('supabase/migrations/20261201053000_supplier_quotation_single_verification.sql', 'utf8'));
   await db.exec(`
     insert into public.supplier_mail_documents(id,company,content_hash,file_name,folder,storage_path,size_bytes)
       values('${invoice}','sigma',repeat('b',64),'Invoice.pdf','Invoice','sigma/invoice.pdf',100);
@@ -375,4 +377,54 @@ describe('compliance cycle schedules', () => {
       .toEqual({scheduled_on:null,schedule_history:[]});
     await expect(schedule('2026-11-27')).rejects.toThrow('closed');
   });
+});
+
+
+describe('supplier quotation email review',()=>{
+ let sequence=0;
+ async function quote(){
+  sequence++;
+  const id=`80000000-0000-4000-8000-${String(sequence).padStart(12,'0')}`;
+  const email=`1234567890abc${String(sequence).padStart(3,'0')}`;
+  await db.exec('reset role');
+  await db.query("insert into supplier_mail_documents(id,company,content_hash,file_name,folder,storage_path,size_bytes) values($1,'mfe',$2,'Quotation.pdf','Quotation',$3,100)",[id,String(sequence).padStart(64,'0'),`mfe/${id}.pdf`]);
+  await db.query("insert into supplier_emails(id,company,sender,subject,received_at) values($1,'mfe','mfetsb@gmail.com','Quotation',now())",[email]);
+  await db.query("insert into supplier_mail_attachments(message_id,part_id,file_name,document_id) values($1,'1','Quotation.pdf',$2)",[email,id]);
+  await db.exec('set role service_role');return {id,email};
+ }
+ async function review(actor:string,q:{id:string;email:string},action='verify'){
+  return (await db.query<{id:string}>('select review_supplier_quotation($1,$2,$3,$4) id',[actor,q.id,q.email,action])).rows[0].id;
+ }
+ it.each([fikri,kevin])('accepts one verifier, queues only James, and sends nothing until James approves (%s)',async actor=>{
+  const q=await quote();
+  expect((await db.query('select id from compliance_cycle_documents where supplier_document_id=$1',[q.id])).rows).toHaveLength(0);
+  await expect(review(james,q,'approve')).rejects.toThrow('Verification is required');
+  await expect(review(worker,q)).rejects.toThrow('Admin account');
+  const id=await review(actor,q);
+  const row=(await db.query<{cycle_id:string|null;review_stage:string;fikri_verified_at:string|null;kevin_verified_at:string|null}>('select * from compliance_cycle_documents where id=$1',[id])).rows[0];
+  expect(row.cycle_id).toBeNull();expect(row.review_stage).toBe('james');
+  expect(Boolean(row.fikri_verified_at)).toBe(actor===fikri);expect(Boolean(row.kevin_verified_at)).toBe(actor===kevin);
+  expect((await db.query('select recipient_id from document_review_push_outbox where document_id=$1',[id])).rows).toEqual([{recipient_id:james}]);
+  expect((await db.query('select * from compliance_document_delivery where document_id=$1',[id])).rows).toHaveLength(0);
+  expect(await review(actor===fikri?kevin:fikri,q)).toBe(id);
+  await expect(review(kevin,q,'approve')).rejects.toThrow('Not the assigned reviewer');
+  await expect(review(james,q,'verify')).rejects.toThrow('Not the assigned reviewer');
+  expect(await review(james,q,'approve')).toBe(id);expect(await review(james,q,'approve')).toBe(id);
+  expect((await db.query<{review_stage:string}>('select review_stage from compliance_cycle_documents where id=$1',[id])).rows[0].review_stage).toBe('approved');
+  expect((await db.query('select status from compliance_document_delivery where document_id=$1',[id])).rows).toEqual([{status:'pending'}]);
+ });
+ it('keeps old and revised PDFs separate and rejects unrelated message provenance',async()=>{
+  const old=await quote(),revised=await quote();
+  await expect(review(kevin,{id:revised.id,email:old.email})).rejects.toThrow('does not match');
+  const id=await review(kevin,revised);
+  expect((await db.query('select id from compliance_cycle_documents where supplier_document_id=$1',[old.id])).rows).toHaveLength(0);
+  expect((await db.query<{source_message_id:string}>('select source_message_id from compliance_cycle_documents where id=$1',[id])).rows[0].source_message_id).toBe(revised.email);
+ });
+ it('does not allow a non-quotation or browser role to enter the review flow',async()=>{
+  const q=await quote();await db.exec('reset role');
+  await db.query("update supplier_mail_documents set folder='Invoice' where id=$1",[q.id]);await db.exec('set role service_role');
+  await expect(review(kevin,q)).rejects.toThrow('archived supplier quotation');
+  await db.exec('set role authenticated');
+  await expect(review(kevin,q)).rejects.toThrow('permission denied');await db.exec('set role service_role');
+ });
 });

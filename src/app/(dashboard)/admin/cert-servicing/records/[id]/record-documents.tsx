@@ -77,7 +77,7 @@ export function DocumentList({
               </small>}
             </div>
             <div className={documentStyles.documentActions}>
-              <span className={`${styles.status} ${completionStage(document) ? styles.complete : styles.pending}`}>{reviewLabels[document.review_stage]}</span>
+              <span className={`${styles.status} ${completionStage(document) ? styles.complete : styles.pending}`}>{document.kind==='quotation'&&document.source==='supplier_email'&&document.review_stage==='verification'?'Awaiting Kevin or Fikri Verify':reviewLabels[document.review_stage]}</span>
               <a className={`${controls.button} ${controls.secondary} ${controls.small}`} href={`/api/compliance-documents/${document.id}`} target="_blank" rel="noopener noreferrer">
                 <FileText className={controls.icon} aria-hidden="true" /> View PDF
               </a>

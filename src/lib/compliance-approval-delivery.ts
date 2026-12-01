@@ -9,7 +9,7 @@ type AdminClient = ReturnType<typeof createAdminClient>;
 type DocumentKind = 'quotation' | 'invoice';
 type ApprovalDocument = {
   id: string;
-  cycle_id: string;
+  cycle_id: string | null;
   kind: DocumentKind;
   source: string;
   source_message_id: string | null;
@@ -54,13 +54,18 @@ function supplierReplyAddress(sender: string | null | undefined) {
 }
 
 async function resolveDestination(db: AdminClient, document: ApprovalDocument): Promise<Destination | null> {
-  const cycle = await db.from('compliance_cycles').select('record_id').eq('id', document.cycle_id).single();
-  if (cycle.error) throw Error('Unable to read the related compliance cycle.');
-  const record = await db.from('compliance_records').select('supplier_key,contact_email').eq('id', cycle.data.record_id).single();
-  if (record.error) throw Error('Unable to read the related compliance record.');
-
-  let company = record.data.supplier_key;
-  let sender = record.data.contact_email;
+  let company: string | null = null;
+  let sender: string | null = null;
+  if (document.cycle_id) {
+    const cycle = await db.from('compliance_cycles').select('record_id').eq('id', document.cycle_id).single();
+    if (cycle.error) throw Error('Unable to read the related compliance cycle.');
+    const record = await db.from('compliance_records').select('supplier_key,contact_email').eq('id', cycle.data.record_id).single();
+    if (record.error) throw Error('Unable to read the related compliance record.');
+    company = record.data.supplier_key;
+    sender = record.data.contact_email;
+  } else if (document.kind !== 'quotation' || document.source !== 'supplier_email' || !document.supplier_document_id) {
+    return null;
+  }
   let bucket = 'compliance-documents';
   let path = document.storage_path;
 
@@ -212,4 +217,17 @@ export async function retryQueuedComplianceMail() {
       console.error('Queued compliance approval email needs review', { documentId: document_id });
     }
   }
+}
+
+
+export async function retryQueuedSupplierQuotations() {
+  const staleBefore=new Date(Date.now()-ATTEMPT_LEASE_MS).toISOString();
+  const queue=await createAdminClient().from('compliance_document_delivery')
+    .select('document_id,compliance_cycle_documents!inner(kind,source,review_stage)')
+    .eq('compliance_cycle_documents.kind','quotation').eq('compliance_cycle_documents.source','supplier_email')
+    .eq('compliance_cycle_documents.review_stage','approved')
+    .or('status.eq.pending,and(status.eq.sending,attempted_at.lte.'+staleBefore+')')
+    .order('created_at').order('document_id').limit(2);
+  if(queue.error)throw Error('Unable to read supplier quotation delivery queue.');
+  for(const {document_id} of queue.data)await dispatchComplianceApprovalEmail(document_id);
 }

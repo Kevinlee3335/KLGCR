@@ -25,13 +25,13 @@ export default async function CompanyArchive({params,searchParams}:{params:Promi
     <section className="supplier-records"><header className="supplier-records-toolbar"><h2>{folder || 'Emails'}</h2><form className="supplier-search"><input type="hidden" name="folder" value={folder || ''}/><label><span className="supplier-sr-only">Search {folder?'filename':'email subject'}</span><input placeholder={folder?'Search item, description or number…':'Search emails…'} name="q" defaultValue={q} type="search" maxLength={200}/></label><button className="supplier-small-action" type="submit">Search</button></form></header>
     {q&&<Suspense key={q} fallback={null}><SupplierPriceHistory company={company} query={q}/></Suspense>}
     <Suspense key={JSON.stringify([company, folder, q, page])} fallback={<p role="status">Loading archive…</p>}>
-      <ArchiveResults db={db} company={company} folder={folder} q={q} page={page} isAdmin={profile.role==='admin'}/>
+      <ArchiveResults db={db} company={company} folder={folder} q={q} page={page} isAdmin={profile.role==='admin'} userId={profile.id}/>
     </Suspense>
     </section></div></AppShell>;
 }
 
-async function ArchiveResults({ db, company, folder, q, page, isAdmin }: {
-  db: Awaited<ReturnType<typeof createClient>>; company: string; folder?: Folder; q: string; page: number; isAdmin: boolean;
+async function ArchiveResults({ db, company, folder, q, page, isAdmin, userId }: {
+  db: Awaited<ReturnType<typeof createClient>>; company: string; folder?: Folder; q: string; page: number; isAdmin: boolean; userId: string;
 }) {
   const offset=(page-1)*50;
   let query=folder?db.from('supplier_mail_documents').select('id,file_name,folder,size_bytes,created_at,supplier_mail_attachments(message_id,supplier_emails(subject,received_at))',{count:'exact'}).eq('company',company).eq('folder',folder):db.from('supplier_emails').select('id,subject,sender,received_at',{count:'exact'}).eq('company',company);
@@ -61,7 +61,7 @@ async function ArchiveResults({ db, company, folder, q, page, isAdmin }: {
         <div className="supplier-file-actions">
           <SupplierDocumentFolder id={row.id} folder={row.folder}/>
           <SupplierDocumentButton id={row.id}/>
-          <SupplierComplianceLinks id={row.id} sourceMessageId={row.supplier_mail_attachments.length===1?row.supplier_mail_attachments[0].message_id:undefined} isAdmin={isAdmin} links={links}/>
+          <SupplierComplianceLinks id={row.id} sourceMessageId={row.supplier_mail_attachments.length===1?row.supplier_mail_attachments[0].message_id:undefined} isAdmin={isAdmin} userId={userId} isQuotation={row.folder==='Quotation'} links={links}/>
         </div>
       </article>:<p className="supplier-email-row" key={row.id}><DirectPageLink href={`/documents/suppliers/${company}/emails/${row.id}`}>{row.subject || '(No subject)'}</DirectPageLink><br/><small>{new Date(row.received_at).toLocaleString('en-MY',{timeZone:'Asia/Kuala_Lumpur'})}</small></p>)}
       <footer className="supplier-pagination"><span>{result.count || 0} total · Page {page}</span><div>{page>1&&<DirectPageLink href={url(page-1)}>← Previous</DirectPageLink>}{(result.count || 0)>offset+50&&<DirectPageLink href={url(page+1)}>Next →</DirectPageLink>}</div></footer>

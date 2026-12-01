@@ -9,6 +9,7 @@ import { DocumentReviewQueue } from "@/components/document-review-queue";
 import { MonitoringFollowUp } from "@/components/monitoring-follow-up";
 import { PaymentMailFollowUp } from "@/components/payment-mail-follow-up";
 import { PoApprovalQueue } from "@/components/po-approval-queue";
+import { SupplierQuotationFollowUp } from "@/components/supplier-quotation-follow-up";
 import { SupplierMailSummary } from "@/components/supplier-mail-summary";
 import { UnifiPaymentFollowUp } from "@/components/unifi-payment-follow-up";
 import { UnifiInvoiceFollowUp } from "@/components/unifi-invoice-follow-up";
@@ -191,6 +192,7 @@ export default async function AdminPage() {
     {flexReviewer(profile) && !isFlexPreview() && <Suspense fallback={null}><FlexInspectionFollowUp userId={profile.id}/></Suspense>}
     <Suspense fallback={null}><DocumentReviewQueue userId={profile.id}/></Suspense>
     {isAdmin && <Suspense fallback={null}><ComplianceReviewFollowUp userId={profile.id}/></Suspense>}
+    {isAdmin && <Suspense fallback={null}><SupplierQuotationFollowUp userId={profile.id}/></Suspense>}
     {isAdmin && <Suspense fallback={null}><UnifiReviewFollowUp userId={profile.id}/></Suspense>}
     {isAdmin && <Suspense fallback={null}><UnifiInvoiceFollowUp/></Suspense>}
     {isAdmin && <Suspense fallback={null}><UnifiPaymentFollowUp/></Suspense>}
