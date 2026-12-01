@@ -7,6 +7,25 @@ const room = () => ({ blockId: 1, blockCode: "A", roomNo: "A103", filename: "rep
     reportedDate: "2026-11-04", pageNumber: 2, photos: [] }] });
 
 describe("PDF intake validation", () => {
+  it("derives UTM SPACE reference scope from the original item and preserves every source row and photo", () => {
+    const original = room(); original.defects[0].originalItem = "Inventori: Almari pakaian";
+    original.defects[0].description = "Wardrobe moldy"; original.defects[0].title = "Wardrobe moldy A103";
+    const photo = { label: "before", sourcePage: 2, type: "image/jpeg", size: 100 };
+    const input = { ...original, defects: [{ ...original.defects[0], photos: [photo], work_scope: "maintenance" }] };
+    const saved = checkoutPdfRoomSchema.parse(input);
+    expect(saved.defects).toHaveLength(1);
+    expect(saved.defects[0]).toMatchObject({ description: "Wardrobe moldy", work_scope: "utmspace_reference", originalItem: "Inventori: Almari pakaian", photos: [photo], ownership_snapshot: { item: "Wardrobe", status: "utmspace", klgQuantity: 0, utmspaceQuantity: 2 } });
+    expect(input.defects[0].work_scope).toBe("maintenance");
+  });
+  it("keeps cleaning first and does not hide KLG, mixed or unrecorded furniture behind a supplied scope", () => {
+    const clean = room(); clean.defects[0].originalItem = "Almari"; clean.defects[0].description = "Wardrobe dirty";
+    expect(checkoutPdfRoomSchema.parse(clean).defects[0]).toMatchObject({ work_scope: "housekeeping", ownership_snapshot: { status: "utmspace" } });
+    for (const [roomNo, originalItem, expectedOwner] of [["A104", "Almari", "klg"], ["A103", "Rak buku", "mixed"], ["A103", "Meja", "unknown"]]) {
+      const input = room(); input.roomNo = roomNo; input.defects[0].originalItem = originalItem;
+      const saved = checkoutPdfRoomSchema.parse({ ...input, defects: [{ ...input.defects[0], work_scope: "utmspace_reference" }] });
+      expect(saved.defects[0]).toMatchObject({ work_scope: "maintenance", ownership_snapshot: { status: expectedOwner } });
+    }
+  });
   it.each([
     ["Ceiling dirty", "Ceiling moldy"],
     ["CEILING\t DIRTY!", "Ceiling moldy"],

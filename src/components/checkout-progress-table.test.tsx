@@ -8,6 +8,23 @@ vi.mock('@/app/(dashboard)/admin/checkouts/actions',()=>({bulkAssignCheckouts:mo
 const base={utmspace_defects:'Fan',inspection_notes:null,assigned_to:null,cleaner_id:null,created_at:'2026-11-04T00:00:00Z',ready_at:null,block:{code:'A'},assignee:null,cleaner:null,painting:[]};
 const rows=[{...base,id:'1',reference_no:'R1',room_no:'101',status:'verification' as const,defects:[{description:'Fan',status:'rectified'}]},{...base,id:'2',reference_no:'R2',room_no:'102',status:'verification' as const,defects:[{description:'Fan',status:'rectified'}]},{...base,id:'3',reference_no:'R3',room_no:'103',status:'rectification' as const,defects:[{description:'Fan',status:'open'}]}];
 describe('checkout cleaner bulk assignment',()=>{
+ it('keeps external furniture out of our repair and painting counts while retaining unknown and KLG work',()=>{
+  const scoped=[
+   {...base,id:'reference-only',reference_no:'REF',room_no:'301',status:'second_inspection' as const,utmspace_defects:'Wardrobe moldy',defects:[{description:'Wardrobe moldy',status:'open',work_scope:'utmspace_reference'}]},
+   {...base,id:'mixed-cleaning',reference_no:'CLEAN',room_no:'302',status:'second_inspection' as const,utmspace_defects:'Wardrobe moldy\nFan dirty',defects:[{description:'Wardrobe moldy',status:'open',work_scope:'utmspace_reference'},{description:'Fan dirty',status:'open',work_scope:'housekeeping'}]},
+   {...base,id:'klg-repair',reference_no:'KLG',room_no:'303',status:'second_inspection' as const,utmspace_defects:'Wardrobe moldy',defects:[{description:'Wardrobe moldy',status:'open',work_scope:'maintenance'}]},
+   {...base,id:'unknown',reference_no:'UNKNOWN',room_no:'304',status:'second_inspection' as const,utmspace_defects:'Wardrobe moldy\nTable moldy',defects:[{description:'Wardrobe moldy',status:'open',work_scope:'utmspace_reference'},{description:'Table moldy',status:'open'}]},
+  ];
+  render(<CheckoutProgressTable rows={scoped} cleaners={[{id:'c1',full_name:'Cleaner'}]} maintenanceWorkers={[{id:'m1',full_name:'Maintenance'}]} isAdmin canAssignCleaner/>);
+  expect(screen.getByRole('cell',{name:'No Defect · Assign Cleaner'})).toBeInTheDocument();
+  expect(screen.getByRole('cell',{name:'Cleaning Only · Assign Cleaner'})).toBeInTheDocument();
+  expect(screen.getByLabelText('Select room 301')).toBeEnabled();
+  expect(screen.getByLabelText('Select room 302')).toBeEnabled();
+  expect(screen.getByLabelText('Select maintenance room 301')).toBeDisabled();
+  expect(screen.getByLabelText('Select maintenance room 302')).toBeDisabled();
+  expect(screen.getByLabelText('Select maintenance room 303')).toBeEnabled();
+  expect(screen.getByLabelText('Select maintenance room 304')).toBeEnabled();
+ });
  it('routes only the eleven approved dirty findings to the existing cleaner assignment controls',async()=>{
   const descriptions=['Toilet dirty','Fan dirty','Curtain dirty','Floor trap dirty','Table dirty','Door dirty','Wardrobe dirty','Bed dirty'];
   const dirty=[{...base,id:'dirty',reference_no:'DIRTY',room_no:'809',status:'second_inspection' as const,utmspace_defects:descriptions.join('\n'),defects:descriptions.map(description=>({description,status:'open'}))},

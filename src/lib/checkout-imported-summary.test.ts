@@ -48,3 +48,14 @@ it("requires a real PDF source and canonical room/block identity, supporting eit
  expect(importedCheckoutReport({...source,blocks:{code:"C"},room_no:"101"})).toMatchObject({block:"C",roomNo:"C101"});
  expect(importedCheckoutReport({...source,blocks:[{code:"D"}],room_no:"d 101"})).toMatchObject({block:"D",roomNo:"D101"});
 });
+
+it("retains every original source row with authoritative work responsibility for separate operational projection",()=>{
+ const source=row();
+ source.checkout_defects!.push({id:"utm-furniture",description:"Wardrobe moldy",status:"open",work_scope:"utmspace_reference",utmspace_pdf_source:{originalItem:"Almari",sourceId:"DF-external"}});
+ source.checkout_defects!.push({id:"cleaning",description:"Wardrobe dirty",status:"open",work_scope:"housekeeping",utmspace_pdf_source:{originalItem:"Almari"}});
+ const before=structuredClone(source);
+ expect(importedCheckoutReport(source)?.defects).toHaveLength(4);
+ expect(importedCheckoutReport(source)?.defects.find(d=>d.id==="utm-furniture")).toMatchObject({description:"Wardrobe moldy",work_scope:"utmspace_reference",originalItem:"Almari"});
+ expect(importedCheckoutReport(source)?.defects.find(d=>d.id==="cleaning")).toMatchObject({work_scope:"housekeeping"});
+ expect(source).toEqual(before);
+});

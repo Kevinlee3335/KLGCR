@@ -1,4 +1,5 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
+import { hasCheckoutMaintenanceFindings } from "@/lib/checkout-staff-view";
 import { Suspense } from "react";
 import { MaterialRequestHistory } from "@/components/material-request-history";
 import { DirectPageLink } from "@/components/direct-page-link";
@@ -41,7 +42,7 @@ async function NewRequestForm({ staffId, query, catalog }: {
   const supabase = await createClient();
   const [{ data: jobs }, { data: checkouts }] = await Promise.all([
     supabase.from("maintenance_jobs").select("id,job_no,room_no,status,block:blocks!block_id(code)").eq("assigned_to", staffId).in("status", ["in_progress", "pending_material"]).order("assigned_at", { ascending: false }),
-    supabase.from("checkout_rooms").select("id,reference_no,room_no,block:blocks!block_id(code)").eq("assigned_to",staffId).eq("status","rectification").is("deleted_at",null).order("created_at",{ascending:false}),
+    supabase.from("checkout_rooms").select("id,reference_no,room_no,utmspace_defects,defects:checkout_defects(description,status,work_scope),block:blocks!block_id(code)").eq("assigned_to",staffId).eq("status","rectification").is("deleted_at",null).is("batch_archived_at",null).order("created_at",{ascending:false}),
   ]);
 
   return <section className="panel material-request-form-card" aria-labelledby="new-material-request-heading">
@@ -49,7 +50,7 @@ async function NewRequestForm({ staffId, query, catalog }: {
       {query.error && <p className="error" role="alert">{query.error}</p>}
       {query.success && <p className="success" role="status">Material request submitted successfully.</p>}
       <form action="/staff/material-request/submit" method="post" className="material-request-form">
-        <label className="material-field material-job-field"><span>Job</span><select name="jobId" defaultValue={query.checkout ? `checkout:${query.checkout}` : query.job || ""} required><option value="">Select an active job</option>{(jobs || []).map((job: any) => <option key={job.id} value={job.id}>{job.job_no} · Block {job.block?.code} · Room {job.room_no}</option>)}{(checkouts||[]).map((room:any)=><option key={room.id} value={`checkout:${room.id}`}>{room.reference_no} · Check-out · Block {room.block?.code} · Room {room.room_no}</option>)}</select></label>
+        <label className="material-field material-job-field"><span>Job</span><select name="jobId" defaultValue={query.checkout ? `checkout:${query.checkout}` : query.job || ""} required><option value="">Select an active job</option>{(jobs || []).map((job: any) => <option key={job.id} value={job.id}>{job.job_no} · Block {job.block?.code} · Room {job.room_no}</option>)}{(checkouts||[]).filter((room:any)=>hasCheckoutMaintenanceFindings(room.defects||[],room.utmspace_defects)).map((room:any)=><option key={room.id} value={`checkout:${room.id}`}>{room.reference_no} · Check-out · Block {room.block?.code} · Room {room.room_no}</option>)}</select></label>
 
         <MaterialRequestRows catalog={catalog}/>
 

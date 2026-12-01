@@ -3,8 +3,8 @@ import { checkoutPdfPhotoCaption } from "@/lib/checkout-pdf-import";
 import { signEvidencePhotos } from "@/lib/evidence-urls";
 import type { createClient } from "@/lib/supabase/server";
 
-type Props = { db: Awaited<ReturnType<typeof createClient>>; id: string; role: "maintenance_staff" | "cleaner" };
-type EvidenceProps = Props & { defects: { id?: string; description: string; utmspace_pdf_source?: unknown }[]; roomNotes?: string | null; defectsAvailable?: boolean };
+type Props = { db: Awaited<ReturnType<typeof createClient>>; id: string; role: "maintenance_staff" | "cleaner"; defects?: { id?: string; description: string; utmspace_pdf_source?: unknown; work_scope?: string | null }[] };
+type EvidenceProps = Props & { defects: { id?: string; description: string; utmspace_pdf_source?: unknown; work_scope?: string | null }[]; roomNotes?: string | null; defectsAvailable?: boolean };
 
 export async function RoomEvidence({ db, id, role, defects, roomNotes, defectsAvailable }: EvidenceProps) {
   const { data, error } = await db.from("checkout_photos").select("id,defect_id,kind,storage_path,created_at,utmspace_pdf_source")
@@ -24,7 +24,7 @@ export async function RoomEvidence({ db, id, role, defects, roomNotes, defectsAv
   </section>;
 }
 
-export async function RoomHistory({ db, id, role }: Props) {
+export async function RoomHistory({ db, id, role, defects = [] }: Props) {
   const { data: events, error } = await db.from("checkout_history").select("id,action,notes,created_at,actor:profiles!actor_id(full_name)")
     .eq("checkout_room_id", id).order("created_at", { ascending: false });
   if (error) return <p className="error">Unable to load room history.</p>;
@@ -32,7 +32,7 @@ export async function RoomHistory({ db, id, role }: Props) {
     <div className="history-list">{events?.map(event => <div key={event.id}>
       <strong>{event.action.replaceAll("_"," ")}</strong>
       <span>{(event.actor as unknown as {full_name: string} | null)?.full_name} · {new Date(event.created_at).toLocaleString("en-MY", { timeZone: "Asia/Kuala_Lumpur" })}</span>
-      {checkoutStaffHistoryNotes(event.action, event.notes, role) && <p>{checkoutStaffHistoryNotes(event.action, event.notes, role)}</p>}
+      {checkoutStaffHistoryNotes(event.action, event.notes, role, defects) && <p>{checkoutStaffHistoryNotes(event.action, event.notes, role, defects)}</p>}
     </div>)}</div>
   </section>;
 }

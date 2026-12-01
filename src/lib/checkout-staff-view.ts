@@ -1,7 +1,8 @@
-import { isHousekeepingDefect, isRepairDefect } from "./checkouts";
+import { isHousekeepingDefect, isRepairDefect, isUtmspaceReferenceDefect } from "./checkouts";
+import { checkoutOperationalNotes, checkoutNoteDescription } from "./checkout-work-scope";
 
 type StaffRole = "maintenance_staff" | "cleaner";
-type Defect = { id?: string; description: string; utmspace_pdf_source?: unknown };
+type Defect = { id?: string; description: string; utmspace_pdf_source?: unknown; work_scope?: string | null };
 type Photo = { defect_id?: string | null; kind: string; utmspace_pdf_source?: unknown };
 
 function sourceId(source: unknown) {
@@ -10,46 +11,42 @@ function sourceId(source: unknown) {
   return typeof id === "string" ? id : null;
 }
 
-function noteDescription(line: string) {
-  return line.trim().replace(/^(?:[-•]\s*|\d+[.)]\s*)/, "");
-}
-
 export function checkoutStaffDefects<T extends Defect>(defects: T[], role: StaffRole): T[] {
-  return role === "maintenance_staff" ? defects.filter(isRepairDefect) : defects;
+  return defects.filter(defect => !isUtmspaceReferenceDefect(defect) && (role !== "maintenance_staff" || isRepairDefect(defect)));
 }
 
 /** Project the display only; original room notes remain available to Admin. */
-export function checkoutStaffNotes(notes: string | null | undefined, role: StaffRole) {
-  if (role !== "maintenance_staff" || !notes) return notes || null;
-  return notes.split(/\r?\n/).filter(line => {
-    const description = noteDescription(line);
-    return !description || isRepairDefect({ description });
+export function checkoutStaffNotes(notes: string | null | undefined, role: StaffRole, defects: Defect[] = []) {
+  if (!notes) return null;
+  const operationalNotes = checkoutOperationalNotes(notes, defects);
+  return (operationalNotes || "").split(/\r?\n/).filter(line => {
+    const description = checkoutNoteDescription(line);
+    return role !== "maintenance_staff" || !description || isRepairDefect({ description });
   }).join("\n").trim() || null;
 }
 
 /** Audit snapshots contain whole-room source data. Keep the event, actor and date. */
-export function checkoutStaffHistoryNotes(action: string, notes: string | null, role: StaffRole) {
+export function checkoutStaffHistoryNotes(action: string, notes: string | null, role: StaffRole, defects: Defect[] = []) {
   if (!notes) return notes;
   if (["pdf_english_title_synchronized", "pdf_wording_corrected"].includes(action)) return null;
-  const snapshotAction = /translation|reclassif/i.test(action);
+  const snapshotAction = /translation|reclassif|responsibility|work_scope/i.test(action);
   if (snapshotAction && (role === "maintenance_staff" || /^[\s]*[\[{]/.test(notes))) return null;
-  if (role !== "maintenance_staff") return notes;
   if (action === "record_created" && /UTMSPACE.*(?:PDF|import)/i.test(notes)) return "UTMSPACE report imported.";
-  return checkoutStaffNotes(notes, role);
+  return checkoutStaffNotes(notes, role, defects);
 }
 
 /** Apply this before storage signing so hidden evidence never receives a staff URL. */
 export function checkoutStaffPhotos<T extends Photo>(photos: T[], defects: Defect[], role: StaffRole, roomNotes?: string | null, defectsAvailable = true): T[] {
-  if (role !== "maintenance_staff") return photos;
-  const mixedRoom = defects.some(defect => !isRepairDefect(defect))
-    || Boolean(roomNotes?.split(/\r?\n/).some(description => isHousekeepingDefect({ description: noteDescription(description) })));
+  const visibleDefects = new Set(checkoutStaffDefects(defects, role));
+  const mixedRoom = defects.some(defect => !visibleDefects.has(defect))
+    || (role === "maintenance_staff" && Boolean(roomNotes?.split(/\r?\n/).some(description => isHousekeepingDefect({ description: checkoutNoteDescription(description) }))));
   return photos.filter(photo => {
-    if (photo.kind === "cleaning") return false;
+    if (role === "maintenance_staff" && photo.kind === "cleaning") return false;
     const importedId = sourceId(photo.utmspace_pdf_source);
     const linked = defects.filter(defect =>
       Boolean(photo.defect_id && defect.id === photo.defect_id)
       || Boolean(importedId && importedId === sourceId(defect.utmspace_pdf_source)));
-    if (linked.length) return linked.every(isRepairDefect);
+    if (linked.length) return linked.every(defect => visibleDefects.has(defect));
     // Generic repair completion evidence remains useful. An unattributed inspection
     // image in a mixed room could show a cleaner-only finding, so do not expose it.
     return photo.kind !== "inspection" || (defectsAvailable && !mixedRoom);
@@ -57,5 +54,5 @@ export function checkoutStaffPhotos<T extends Photo>(photos: T[], defects: Defec
 }
 
 export function hasCheckoutMaintenanceFindings(defects: Defect[], notes?: string | null) {
-  return defects.some(isRepairDefect) || Boolean(checkoutStaffNotes(notes, "maintenance_staff"));
+  return defects.some(isRepairDefect) || Boolean(checkoutStaffNotes(notes, "maintenance_staff", defects));
 }

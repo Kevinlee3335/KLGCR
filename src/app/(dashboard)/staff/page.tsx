@@ -94,7 +94,7 @@ async function CheckoutRooms({ db, staffId }: { db: Database; staffId: string })
   let pendingCheckouts = 0;
   let failed = false;
   for (let offset = 0; ; offset += 1000) {
-    const {data, error} = await db.from("checkout_rooms").select("id,utmspace_defects,defects:checkout_defects(description,status)")
+    const {data, error} = await db.from("checkout_rooms").select("id,utmspace_defects,defects:checkout_defects(description,status,work_scope)")
       .eq("assigned_to", staffId).eq("status", "rectification").is("deleted_at", null).is("batch_archived_at", null)
       .order("id").range(offset, offset + 999);
     if (error) { failed = true; break; }

@@ -6,6 +6,7 @@ import {cdInspectionFindings,type CDInspection} from "@/lib/checkout-cd-inspecti
 import {isUUID} from "@/lib/checkout-inspection";
 import {EVIDENCE_TYPES,MAX_EVIDENCE_BYTES} from "@/lib/photo-limits";
 import {signCheckoutPhotoUploads} from "@/lib/checkout-photo-uploads";
+import {isRepairDefect} from "@/lib/checkouts";
 
 export async function prepareInspectionPhotos(id:string,files:{type:string;size:number}[]){
  const actor=await requireCheckoutInspector();
@@ -63,14 +64,14 @@ export async function getRecentRoomInspection(roomCode:string) {
  if(!room) return {record:null};
 
  const [defects,history]=await Promise.all([
-  db.from("checkout_defects").select("description,status,rectified_at").eq("checkout_room_id",room.id),
+  db.from("checkout_defects").select("description,status,rectified_at,work_scope").eq("checkout_room_id",room.id),
   db.from("checkout_history").select("action,created_at").eq("checkout_room_id",room.id)
    .in("action",["cleaning_completed","super_admin_cleaning_completed","rectification_completed"])
    .order("created_at",{ascending:false}),
  ]);
  if(defects.error||history.error) return {error:"Could not load repair and cleaning history. Please try again."};
 
- const repairs=defects.data.filter(defect=>!/^(no defects?)[.!]?$/i.test(defect.description.trim()));
+ const repairs=defects.data.filter(isRepairDefect);
  const remaining=repairs.filter(defect=>defect.status!=="rectified").length;
  const repairedAt=history.data.find(event=>event.action==="rectification_completed")?.created_at
   ?? repairs.flatMap(defect=>defect.rectified_at?[defect.rectified_at]:[]).sort().at(-1)??null;

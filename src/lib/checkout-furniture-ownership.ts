@@ -32,7 +32,7 @@ export function getCheckoutFurnitureOwnership(blockCode: string, roomNo: string,
 
   const block = blockCode.trim().replace(/^block\s+/i, "").toUpperCase();
   const inputRoom = roomNo.trim().toUpperCase().replace(/\s+/g, "");
-  const match = inputRoom.match(/^([AB])?(\d{3})$/);
+  const match = inputRoom.match(/^(?:([AB])-?)?(\d{3})$/);
   const canonicalRoom = match && /^[AB]$/.test(block) && (!match[1] || match[1] === block) ? `${block}${match[2]}` : inputRoom;
   const unknown: CheckoutFurnitureOwnership = { item, roomNo: canonicalRoom, status: "unknown", label: "Ownership not recorded", klgQuantity: null, utmspaceQuantity: null };
   if (!match || !/^[AB]$/.test(block) || (match[1] && match[1] !== block)) return unknown;

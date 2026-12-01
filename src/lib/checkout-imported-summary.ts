@@ -12,6 +12,7 @@ export type ImportedCheckoutReport = {
     sourceId: string | null;
     originalItem: string | null;
     status: string;
+    work_scope?: string | null;
   }[];
 };
 
@@ -26,6 +27,7 @@ export type CheckoutSummarySourceRow = {
     id: string;
     description: string;
     status: string;
+    work_scope?: string | null;
     utmspace_source_id?: string | null;
     utmspace_pdf_source?: unknown;
   }[] | null;
@@ -72,6 +74,7 @@ export function importedCheckoutReport(row: CheckoutSummarySourceRow): ImportedC
       sourceId: text(defect.utmspace_source_id) ?? text(finding?.sourceId),
       originalItem: text(finding?.originalItem),
       status: defect.status,
+      ...(defect.work_scope ? {work_scope: defect.work_scope} : {}),
     };
   });
   return {

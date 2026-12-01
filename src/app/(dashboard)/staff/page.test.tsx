@@ -84,6 +84,14 @@ describe("staff dashboard", () => {
     expect(await fullPage()).not.toContain("Open assigned rooms");
   });
 
+  it("excludes UTM reference-only rooms but keeps unknown furniture repairs in maintenance counts", async () => {
+    checkoutQuery = query({ data: [
+      {id:"external",utmspace_defects:"Wardrobe moldy",defects:[{description:"Wardrobe moldy",status:"open",work_scope:"utmspace_reference"}]},
+      {id:"review",utmspace_defects:"Table moldy",defects:[{description:"Table moldy",status:"open",work_scope:"maintenance"}]},
+    ], error:null });
+    expect(await fullPage()).toContain("1 room assigned to you for rectification.");
+  });
+
   it("shows due monitoring work and the current Admin return with its remark and timestamp", async () => {
     jobQueries[2] = query({ data: [{ ...returnedJob, id: "due", job_no: "JOB-2", status: "under_monitoring", follow_ups: [], monitoring_note: "Check seal", monitoring_review_at: "2020-01-01T00:00:00Z" }], error: null });
     jobQueries[3] = query({ data: [returnedJob, { ...returnedJob, id: "old-return", cycle_changes: [{ id: 6 }] }], error: null });
