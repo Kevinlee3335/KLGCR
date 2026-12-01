@@ -8,3 +8,15 @@
 .supplier-quotation-review{display:flex;flex-direction:column;align-items:flex-start;gap:6px;max-width:340px;padding:12px;border:1px solid #ded7c5;border-radius:12px;background:#f7f4eb;color:#302d25}.supplier-quotation-review small{line-height:1.5;color:#676255}.supplier-review-dialog{max-width:440px;width:calc(100% - 32px);border:1px solid #d7cba9;border-radius:16px;padding:24px;background:#fffdf7;color:#302d25;box-shadow:0 24px 72px #0003}.supplier-review-dialog::backdrop{background:#0007}.supplier-review-dialog p{line-height:1.6}.supplier-review-dialog h3{margin-top:0}.supplier-review-dialog .supplier-file-actions{justify-content:flex-end;gap:10px}
 
 .supplier-review-dialog button{min-height:44px}.supplier-quotation-review{overflow-wrap:anywhere}
+
+/* Quotation review uses the existing Rental Payment PDF preview and control styles. */
+.supplier-quotation-attachment{padding:20px 0;border-bottom:1px solid #eee9e0;min-width:0}
+.supplier-quotation-attachment:last-child{border-bottom:0}
+.supplier-quotation-attachment h3{margin:0 0 12px;font-size:14px;line-height:1.6;overflow-wrap:anywhere;color:#342f26}
+.supplier-quotation-preview-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(240px,300px);gap:20px;align-items:start;min-width:0}
+.supplier-quotation-preview-grid>div{margin-top:0;min-width:0}
+.supplier-quotation-preview-grid>aside{min-width:0}
+.supplier-quotation-attachment .supplier-file-actions{flex-wrap:wrap;align-items:flex-start;justify-content:flex-start;width:100%;gap:12px}
+.supplier-quotation-attachment .supplier-quotation-review{box-sizing:border-box;width:100%;max-width:100%}
+.supplier-quotation-attachment .supplier-small-action{margin-left:0;min-height:44px;max-width:100%;white-space:normal}
+@media(max-width:1100px){.supplier-quotation-preview-grid{grid-template-columns:minmax(0,1fr)}.supplier-quotation-preview-grid>aside{width:100%}}

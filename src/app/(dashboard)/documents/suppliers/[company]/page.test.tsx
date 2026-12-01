@@ -19,6 +19,7 @@ const archiveDocument = { id: "doc-1", file_name: "Service report.pdf", folder: 
 const email = { id, company, subject: "Annual inspection", sender: "supplier@example.com", received_at: "2026-10-12T02:00:00Z",
   body_text: "Please check the enclosed inspection report." };
 let quotationReview: Record<string, unknown> | null = null;
+let attachmentRows: Record<string, unknown>[] | null = null;
 const requests: URL[] = [];
 const gates = new Map<string, Promise<void>>();
 function pause(table: string) {
@@ -29,7 +30,7 @@ function pause(table: string) {
 function reads(table: string) { return requests.filter(url => url.pathname.endsWith("/" + table)); }
 
 beforeEach(() => {
-  gates.clear(); requests.length = 0; quotationReview=null; archiveDocument.folder="Service Report";
+  gates.clear(); requests.length = 0; quotationReview=null; attachmentRows=null; archiveDocument.folder="Service Report";
   mocks.role.mockReset().mockResolvedValue({ role: "admin" });
   mocks.db.mockReset().mockResolvedValue(createClient("https://archive.example", "test-key", {
     auth: { persistSession: false, autoRefreshToken: false },
@@ -46,7 +47,7 @@ beforeEach(() => {
         case "supplier_mail_documents":
           return Response.json([archiveDocument], { headers: { "Content-Range": "50-50/105" } });
         case "supplier_mail_attachments":
-          return Response.json([{ file_name: archiveDocument.file_name, document_id: archiveDocument.id, issue: null }]);
+          return Response.json(attachmentRows ?? [{ file_name: archiveDocument.file_name, document_id: archiveDocument.id, issue: null, supplier_mail_documents:{folder:archiveDocument.folder} }]);
         case "compliance_cycle_documents":
           return Response.json(quotationReview ? [quotationReview] : [{ id: "existing-link", supplier_document_id: archiveDocument.id,
             cycle: { id: "cycle-1", due_date: null, record: { id: "record-1", title: "Lift verification" } } }]);
@@ -144,4 +145,38 @@ it('shows James Approve for a standalone quotation without fabricating a certifi
  kevin_verified_at:'2026-12-01T05:00:00Z',fikri_verified_at:null,james_approved_at:null,compliance_document_delivery:null};
  const html=await stream(CompanyArchive({params:Promise.resolve({company}),searchParams:Promise.resolve({folder:'Quotation'})}),()=>{});
  expect(html).toContain('Awaiting James Approve');expect(html.replace(/<!--.*?-->/g,'')).toContain('Verified by Kevin');expect(html).toContain('>Approve</button>');expect(html).not.toContain('/records/undefined');
+});
+
+
+it('automatically embeds the exact original quotation before review status finishes, without a PDF click',async()=>{
+ archiveDocument.folder='Quotation';
+ mocks.role.mockResolvedValue({id:'7a40e00f-2e95-4c27-83d9-0f7dba788b77',role:'admin'});
+ const release=pause('compliance_cycle_documents');let emitted='';
+ const done=stream(SupplierEmail({params:Promise.resolve({company,id})}),html=>{emitted=html;});
+ try{
+  await vi.waitFor(()=>expect(emitted).toContain('title="Quotation preview: Service report.pdf"'));
+  expect(emitted).toContain(`/api/supplier-mail/documents/${archiveDocument.id}?messageId=${id}`);
+  expect(emitted).toContain('loading="eager"');expect(emitted).toContain('referrerPolicy="no-referrer"');
+  expect(emitted).toContain('Original quotation PDF');expect(emitted).toContain('Open original');
+  expect(emitted).not.toContain('>Verify</button>');
+ }finally{release();}
+ expect(await done).toContain('>Verify</button>');
+ expect(reads('supplier_mail_attachments')).toHaveLength(1);
+});
+it('keeps non-quotation attachments on the existing layout without embedding a PDF',async()=>{
+ const html=await stream(SupplierEmail({params:Promise.resolve({company,id})}),()=>{});
+ expect(html).toContain('Open PDF');expect(html).not.toContain('<iframe');
+});
+it('embeds multiple quotation PDFs independently, supports read-only viewers and preserves download issues',async()=>{
+ mocks.role.mockResolvedValue({id:'viewer',role:'management_viewer'});
+ attachmentRows=[
+ {file_name:'Original.pdf',document_id:'original',issue:null,supplier_mail_documents:{folder:'Quotation'}},
+ {file_name:'Revision.pdf',document_id:'revision',issue:null,supplier_mail_documents:[{folder:'Quotation'}]},
+ {file_name:'Missing.pdf',document_id:null,issue:'Awaiting download',supplier_mail_documents:null},
+ ];
+ const html=await stream(SupplierEmail({params:Promise.resolve({company,id})}),()=>{});
+ expect(html.match(/<iframe/g)).toHaveLength(2);
+ expect(html).toContain(`documents/original?messageId=${id}`);expect(html).toContain(`documents/revision?messageId=${id}`);
+ expect(html).toContain('loading="lazy"');expect(html).toContain('Awaiting download');
+ expect(html).not.toContain('>Verify</button>');expect(html).not.toContain('>Approve</button>');
 });
