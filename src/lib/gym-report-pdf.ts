@@ -9,6 +9,7 @@ import {signatureSchema,type Signature} from './purchase-orders/signature';
 import type {Verification} from './document-review';
 import {documentVerificationSlots} from './document-review-status';
 import type {CommitteeReport} from './committee-report';
+import {committeePayments} from './committee-payments';
 import type {PaymentListRow} from './membership-payment-list';
 
 type ReportInput={
@@ -16,6 +17,7 @@ type ReportInput={
  approved_at?:string|null;signature?:Signature;verifications?:Verification[];
 };
 export async function gymReportPdf(input:ReportInput){
+ const committee=input.kind==='committee';
  const pdf=await PDFDocument.create();
  pdf.registerFontkit(fontkit);
  const [regular,boldBytes,letterhead]=await Promise.all([
@@ -46,14 +48,19 @@ export async function gymReportPdf(input:ReportInput){
    }
    rows.push(current);return rows;
  }
+ const rowSize=committee?8:9,rowLine=committee?9.4:12;
+ function rowHeight(values:string[],heading=false){
+   const size=heading?8:rowSize,face=heading?bold:font;
+   return Math.max(committee?(heading?16:13):26,...values.map((value,i)=>wrap(value,columns[i]-10,face,size).length*rowLine+(committee?3.6:12)));
+ }
  function row(values:string[],heading=false){
-   const size=heading?8:9,face=heading?bold:font;
+   const size=heading?8:rowSize,face=heading?bold:font;
    const cells=values.map((value,i)=>wrap(value,columns[i]-10,face,size));
-   const height=Math.max(26,...cells.map(c=>c.length*12+12));
+   const height=rowHeight(values,heading);
    let x=margin;
    cells.forEach((cell,i)=>{
      page.drawRectangle({x,y:y-height,width:columns[i],height,borderWidth:.55,borderColor:line,...(heading?{color:gold}:{})});
-     cell.forEach((value,n)=>text(value,x+5,y-15-n*12,size,heading));
+     cell.forEach((value,n)=>text(value,x+5,y-(committee?10:15)-n*rowLine,size,heading));
      x+=columns[i];
    });
    y-=height;return height;
@@ -61,6 +68,16 @@ export async function gymReportPdf(input:ReportInput){
  function start(continuation=false){
    if(continuation)page=pdf.addPage(financePaperSizes.a4);
    const top=page.getHeight();
+   if(committee){
+     // Keep the same letterhead and its aspect ratio while leaving room for the
+     // member list, payment instructions and genuine approval signatures.
+     const logoWidth=360;
+     page.drawImage(logo,{x:margin,y:top-85,width:logoWidth,height:logoWidth*logo.height/logo.width});
+     text(title,margin,top-105,16,true);
+     text(month+(continuation?' · Continued':''),margin,top-120,10);
+     y=top-138;
+     return;
+   }
    page.drawImage(logo,{x:margin,y:top-120,width,height:width*logo.height/logo.width});
    text(title,margin,top-151,18,true);
    text(month+(continuation?' · Continued':''),margin,top-175,11);
@@ -71,7 +88,7 @@ export async function gymReportPdf(input:ReportInput){
  if(input.kind==='committee'){
    const report=input.snapshot as CommitteeReport;
    text('Members '+report.member_count+' | Collection RM '+money(report.total_amount)+' | Committee payable RM '+money(report.remuneration),margin,y,10,true);
-   y-=22;total=Number(report.total_amount);
+   y-=16;total=Number(report.total_amount);
    rows=report.entries.map((entry,i)=>[String(i+1),entry.full_name,money(entry.amount)]);
  }else{
    const entries=input.snapshot as PaymentListRow[];
@@ -82,15 +99,42 @@ export async function gymReportPdf(input:ReportInput){
  }
  row(headers,true);
  for(const values of rows){
-   const height=Math.max(26,...values.map((v,i)=>wrap(v,columns[i]-10,font,9).length*12+12));
+   const height=rowHeight(values);
    if(y-height<60){start(true);row(headers,true);}
    row(values);
  }
  if(y<100){start(true);row(headers,true);}
  row(headers.map((_,i)=>i===1?'TOTAL':i===headers.length-1?money(total):''),true);
 
-   if(y<225)start(true);
-   y-=34;
+ if(committee){
+   const payments=committeePayments(input.snapshot as CommitteeReport);
+   const prorated=payments.basisDays!==null;
+   const height=prorated?103:80;
+   // Keep the bank cards and signatures together. Long member lists still flow
+   // onto continuation pages without blank filler rows or losing names.
+   if(y<height+152)start(true);
+   text('PAYMENT TO BE MADE TO',margin,y-12,9,true);
+   if(prorated){
+     text('Daily rate: RM '+money(payments.total)+' / '+payments.basisDays+' days = RM '+payments.dailyRate!.toFixed(4)+' per day',margin,y-25,8);
+   }
+   const top=y-(prorated?31:22),gap=12;
+   const cardWidth=(width-gap*(payments.payees.length-1))/payments.payees.length;
+   for(const [i,payee] of payments.payees.entries()){
+     const x=margin+i*(cardWidth+gap),cardHeight=prorated?68:54;
+     page.drawRectangle({x,y:top-cardHeight,width:cardWidth,height:cardHeight,borderWidth:.55,borderColor:line});
+     text(payee.name,x+7,top-12,9,true);
+     const amount='RM '+money(payee.amount);
+     text(amount,x+cardWidth-7-bold.widthOfTextAtSize(amount,9),top-12,9,true);
+     text('Passport: '+payee.passport,x+7,top-24,8);
+     text('Bank: '+payee.bank,x+7,top-36,8);
+     text('Account: '+payee.account,x+7,top-48,8);
+     if(prorated)text('Allocation: '+payee.days+' / '+payments.basisDays+' days',x+7,top-60,8);
+   }
+   y-=height;
+ }
+
+   if(y<(committee?152:225))start(true);
+   y-=committee?18:34;
    const verified=input.verifications||[];
    const [fikri,kevin]=documentVerificationSlots(verified);
    const slots=[{label:'Verified by Fikri',date:fikri?.verified_at,signature:fikri?.signature},{label:'Verified by Kevin',date:kevin?.verified_at,signature:kevin?.signature},{label:'Approved by James',date:input.approved_at,signature:input.approved_at?input.signature:undefined}];
