@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { canonicalCheckoutPdfRoom, checkoutPdfDefectTitle, checkoutPdfGeneratedTitle, checkoutPdfPhotoCaption, checkoutPdfRoomSchema, isCheckoutPdfPlaceholderTitle } from "./checkout-pdf-import";
+import { canonicalCheckoutPdfDescription, canonicalCheckoutPdfRoom, checkoutPdfDefectTitle, checkoutPdfGeneratedTitle, checkoutPdfPhotoCaption, checkoutPdfRoomSchema, isCheckoutPdfPlaceholderTitle } from "./checkout-pdf-import";
 
 const room = () => ({ blockId: 1, blockCode: "A", roomNo: "A103", filename: "report.pdf", fileHash: "a".repeat(64),
   defects: [{ sourceId: "DF-2026-0072", originalItem: "Kebersihan Dinding", originalFinding: "Cat terkopek Dinding kulat",
@@ -7,6 +7,30 @@ const room = () => ({ blockId: 1, blockCode: "A", roomNo: "A103", filename: "rep
     reportedDate: "2026-11-04", pageNumber: 2, photos: [] }] });
 
 describe("PDF intake validation", () => {
+  it.each([
+    ["Ceiling dirty", "Ceiling moldy"],
+    ["CEILING\t DIRTY!", "Ceiling moldy"],
+    ["Wall dirty", "Wall stain"],
+    ["wall   dirty.", "Wall stain"],
+  ])("canonicalizes the confirmed English wording %s at the save boundary", (description, expected) => {
+    const original = room(); original.defects[0].description = description;
+    original.defects[0].title = checkoutPdfGeneratedTitle(description, original.roomNo).toLowerCase();
+    const saved = checkoutPdfRoomSchema.parse(original);
+    expect(saved.defects[0]).toMatchObject({ description: expected, title: `${expected} A103`, originalFinding: "Cat terkopek Dinding kulat" });
+    expect(original.defects[0].description).toBe(description);
+  });
+  it("canonicalizes exact English wording while retaining a meaningful custom title", () => {
+    const original = room(); original.defects[0].description = "Ceiling dirty";
+    original.defects[0].title = "Inspect above the bed A103";
+    expect(checkoutPdfRoomSchema.parse(original).defects[0]).toMatchObject({ description: "Ceiling moldy", title: "Inspect above the bed A103" });
+    original.defects[0].title = "English translation required A103";
+    expect(checkoutPdfRoomSchema.parse(original).defects[0].title).toBe("Ceiling moldy A103");
+  });
+  it.each(["Wall dirty and paint peeling", "Ceiling dirty and leaking", "Wall dirty near wardrobe", "Door dirty", "Wall dirty A103"])("preserves the custom or compound description %s", description => {
+    const original = room(); original.defects[0].description = description;
+    expect(canonicalCheckoutPdfDescription(description)).toBe(description);
+    expect(checkoutPdfRoomSchema.parse(original).defects[0].description).toBe(description);
+  });
   it("accepts ISO report dates and retains both findings without requiring a photo", () => {
     expect(checkoutPdfRoomSchema.parse(room()).defects[0]).toMatchObject({
       reportedDate: "2026-11-04", originalFinding: "Cat terkopek Dinding kulat", photos: [],

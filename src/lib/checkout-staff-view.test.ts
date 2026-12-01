@@ -1,0 +1,64 @@
+import { describe, expect, it } from "vitest";
+import { checkoutStaffDefects, checkoutStaffHistoryNotes, checkoutStaffNotes, checkoutStaffPhotos, hasCheckoutMaintenanceFindings } from "./checkout-staff-view";
+
+const cleanerDescriptions = ["Fan dirty", "Toilet dirty", "Floor dirty", "WC dirty", "Sink dirty", "Curtain dirty", "Floor trap dirty", "Table dirty", "Door dirty", "Wardrobe dirty", "Bed dirty"];
+const defects = [
+  ...cleanerDescriptions.map((description, i) => ({ id: `clean-${i}`, description, utmspace_pdf_source: { sourceId: `DF-${i}` } })),
+  { id: "repair", description: "Sink leaking", utmspace_pdf_source: { sourceId: "DF-repair" } },
+  { id: "ceiling", description: "Ceiling moldy" },
+  { id: "wall", description: "Wall stain" },
+  { id: "window", description: "Window dirty" },
+];
+
+describe("check-out staff visibility", () => {
+  it("projects the exact eleven cleaner findings without changing source records", () => {
+    const original = JSON.stringify(defects);
+    expect(checkoutStaffDefects(defects, "maintenance_staff").map(d => d.id)).toEqual(["repair", "ceiling", "wall", "window"]);
+    expect(checkoutStaffDefects(defects, "cleaner")).toBe(defects);
+    expect(JSON.stringify(defects)).toBe(original);
+  });
+  it("removes cleaner lines from room notes but preserves unknown maintenance notes and compound faults", () => {
+    const notes = [...cleanerDescriptions, "- FAN DIRTY!", "2. Floor trap dirty", "Ceiling dirty", "Wall dirty", "Curtain dirty and torn", "Access with master key"].join("\n");
+    expect(checkoutStaffNotes(notes, "maintenance_staff")).toBe("Ceiling dirty\nWall dirty\nCurtain dirty and torn\nAccess with master key");
+    expect(checkoutStaffNotes(notes, "cleaner")).toBe(notes);
+    expect(checkoutStaffNotes("Fan dirty\nNo Defect", "maintenance_staff")).toBeNull();
+  });
+  it("keeps audit event labels while suppressing whole-room snapshots for both staff roles", () => {
+    for (const role of ["maintenance_staff", "cleaner"] as const) {
+      for (const action of ["pdf_english_title_synchronized", "pdf_wording_corrected", "cleaning_only_reclassified"]) {
+        expect(checkoutStaffHistoryNotes(action, '{"oldRoomNotes":"Fan dirty","newRoomNotes":"Ceiling moldy"}', role)).toBeNull();
+      }
+    }
+    expect(checkoutStaffHistoryNotes("record_created", "UTMSPACE PDF imported: Fan dirty report.pdf. 11 defects", "maintenance_staff")).toBe("UTMSPACE report imported.");
+    expect(checkoutStaffHistoryNotes("rectification_completed", "Fan dirty\nReplaced leaking tap", "maintenance_staff")).toBe("Replaced leaking tap");
+    expect(checkoutStaffHistoryNotes("rectification_completed", "Replaced leaking tap", "maintenance_staff")).toBe("Replaced leaking tap");
+  });
+  it("keeps assigned Cleaner evidence whole but signs only attributable repair or generic completion evidence for Maintenance", () => {
+    const photos = [
+      ...cleanerDescriptions.map((_, i) => ({ id: `hidden-${i}`, kind: "inspection", defect_id: `clean-${i}` })),
+      { id: "legacy-clean", kind: "inspection", utmspace_pdf_source: { sourceId: "DF-0" } },
+      { id: "repair", kind: "inspection", defect_id: "repair" },
+      { id: "legacy-repair", kind: "inspection", utmspace_pdf_source: { sourceId: "DF-repair" } },
+      { id: "generic-inspection", kind: "inspection" },
+      { id: "generic-completion", kind: "completion" },
+      { id: "cleaner-completion", kind: "cleaning" },
+      { id: "conflicting-link", kind: "completion", defect_id: "repair", utmspace_pdf_source: { sourceId: "DF-0" } },
+    ];
+    expect(checkoutStaffPhotos(photos, defects, "maintenance_staff").map(p => p.id)).toEqual(["repair", "legacy-repair", "generic-completion"]);
+    expect(checkoutStaffPhotos(photos, defects, "cleaner")).toBe(photos);
+    expect(checkoutStaffPhotos([{ kind: "inspection" }], [{ description: "Tap leaking" }], "maintenance_staff")).toHaveLength(1);
+    expect(checkoutStaffPhotos([{ kind: "inspection" }], [], "maintenance_staff", "- Fan dirty")).toHaveLength(0);
+    expect(checkoutStaffPhotos([{ kind: "inspection" }], [], "maintenance_staff", null, false)).toHaveLength(0);
+  });
+  it("retains compound faults and excludes cleaning-only rooms from maintenance counts", () => {
+    expect(hasCheckoutMaintenanceFindings(defects, "Fan dirty")).toBe(true);
+    expect(hasCheckoutMaintenanceFindings(defects.slice(0, cleanerDescriptions.length), "Fan dirty")).toBe(false);
+    expect(hasCheckoutMaintenanceFindings([], "Sink dirty")).toBe(false);
+    expect(hasCheckoutMaintenanceFindings([], "Sink dirty and leaking")).toBe(true);
+    for (const description of ["Door dirty and broken", "Wardrobe dirty and broken", "Bed dirty and torn"]) {
+      expect(checkoutStaffDefects([{ description }], "maintenance_staff")).toEqual([{ description }]);
+      expect(checkoutStaffPhotos([{ kind: "inspection", defect_id: "compound" }], [{ id: "compound", description }], "maintenance_staff")).toHaveLength(1);
+    }
+    expect(hasCheckoutMaintenanceFindings([{ description: "Fan dirty" }], "Fan dirty\nWindow broken")).toBe(true);
+  });
+});

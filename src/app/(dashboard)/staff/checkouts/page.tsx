@@ -1,3 +1,4 @@
+import { checkoutStaffNotes, hasCheckoutMaintenanceFindings } from "@/lib/checkout-staff-view";
 import { Suspense } from "react";
 import { DirectPageLink } from "@/components/direct-page-link";
 import { AppShell } from "@/components/app-shell";
@@ -30,9 +31,10 @@ async function RoomList({ userId, isCleaner }: { userId: string; isCleaner: bool
   const db = await createClient();
   const column = isCleaner ? "cleaner_id" : "assigned_to";
   const { data, error } = await db.from("checkout_rooms")
-    .select("id,reference_no,room_no,utmspace_defects,status,block:blocks!block_id(code)")
+    .select("id,reference_no,room_no,utmspace_defects,status,defects:checkout_defects(description,status),block:blocks!block_id(code)")
     .is("deleted_at", null).is("batch_archived_at", null).eq(column, userId).order("updated_at", { ascending: false });
-  const rows = (data || []) as unknown as Pick<CheckoutRoom, "id" | "reference_no" | "room_no" | "utmspace_defects" | "status" | "block">[];
+  const rows = ((data || []) as unknown as (Pick<CheckoutRoom, "id" | "reference_no" | "room_no" | "utmspace_defects" | "status" | "block"> & { defects: { description: string; status: string }[] })[])
+    .filter(room => isCleaner || hasCheckoutMaintenanceFindings(room.defects ?? [], room.utmspace_defects));
   if (!isCleaner) {
     // Keep the latest updates first within each group and surface rooms that still need repair.
     rows.sort((first, second) => Number(second.status === "rectification") - Number(first.status === "rectification"));
@@ -47,7 +49,7 @@ async function RoomList({ userId, isCleaner }: { userId: string; isCleaner: bool
             <span className={`status-badge status-${room.status}`}>{checkoutStatusLabel[room.status]}</span>
           </div>
           <h3>Block {room.block?.code} · Room {room.room_no}</h3>
-          <p>{room.utmspace_defects}</p>
+          <p>{checkoutStaffNotes(room.utmspace_defects, isCleaner ? "cleaner" : "maintenance_staff")}</p>
         </DirectPageLink>)}
       </div>
       {!error && !rows.length && <div className="empty"><strong>No rooms assigned</strong><span>New handovers will appear here.</span></div>}

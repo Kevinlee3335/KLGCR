@@ -37,7 +37,14 @@ describe("check-out server action flow (isolated database)",()=>{
   expect(state.tables.checkout_history).toHaveLength(1);
   expect(state.notifications).toHaveBeenCalledWith(expect.objectContaining({recipientIds:["cleaner"]}));
  });
- it.each(["Table dirty","Wall moldy","Sink leaking"])("keeps a room with %s out of direct cleaning assignment",async description=>{
+ it.each(["Curtain dirty","Floor trap dirty","Table dirty","Door dirty","Wardrobe dirty","Bed dirty"])("directly assigns the newly confirmed %s finding to housekeeping",async description=>{
+  Object.assign(room(),{status:"second_inspection",assigned_to:null,utmspace_defects:description});
+  state.tables.checkout_defects=[{id:"dirty",checkout_room_id:"room",description,status:"open"}];
+  await expect(handToCleaning("room",form({cleaner:"cleaner"}))).rejects.toThrow("/admin/checkouts/room");
+  expect(room()).toMatchObject({status:"cleaning",cleaner_id:"cleaner",utmspace_defects:description});
+  expect(state.tables.checkout_defects[0]).toMatchObject({description,status:"open"});
+ });
+ it.each(["Window dirty","Wall moldy","Sink leaking"])("keeps a room with %s out of direct cleaning assignment",async description=>{
   Object.assign(room(),{status:"second_inspection",assigned_to:null,utmspace_defects:`Fan dirty\n${description}`});
   state.tables.checkout_defects=[{id:"dirty",checkout_room_id:"room",description:"Fan dirty",status:"open"},{id:"repair",checkout_room_id:"room",description,status:"open"}];
   await expect(handToCleaning("room",form({cleaner:"cleaner"}))).rejects.toThrow("not%20ready");

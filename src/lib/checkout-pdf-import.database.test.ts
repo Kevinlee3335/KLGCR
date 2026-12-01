@@ -11,6 +11,7 @@ const IMPORT = "00000000-0000-4000-8000-000000000010";
 const PHOTO = "00000000-0000-4000-8000-000000000020";
 const PATH = `pdf-import/${ADMIN}/${IMPORT}/${PHOTO}.jpg`;
 const migration = readFileSync("supabase/migrations/20261127095849_checkout_pdf_report_import.sql", "utf8");
+const wordingBoundaryMigration = readFileSync("supabase/migrations/20261201040908_checkout_pdf_confirmed_wording_boundary.sql", "utf8");
 const fixture = `
 create role anon; create role authenticated; create schema auth; create schema storage;
 create function auth.uid() returns uuid language sql as $$select nullif(current_setting('app.uid',true),'')::uuid$$;
@@ -102,7 +103,7 @@ async function counts() {
   return result;
 }
 beforeAll(async () => {
-  db = new PGlite(); await db.exec(fixture); await db.exec(migration); await login(ADMIN);
+  db = new PGlite(); await db.exec(fixture); await db.exec(migration); await db.exec(wordingBoundaryMigration); await login(ADMIN);
 }, 30_000);
 afterAll(async () => { await db?.close(); });
 
@@ -264,5 +265,86 @@ describe("PDF evidence preserves existing participant access", () => {
     await login(OTHER); expect((await db.query("select name from storage.objects where name=$1", [PATH])).rows).toHaveLength(0);
     await login(VIEWER); expect((await db.query("select name from storage.objects where name=$1", [PATH])).rows).toHaveLength(1);
     await login(ADMIN);
+  });
+});
+
+describe("direct PDF RPC preserves confirmed English wording", () => {
+  it.each([
+    [910, "Ceiling dirty", "Ceiling moldy"],
+    [911, "  CEILING\tDIRTY.  ", "Ceiling moldy"],
+    [912, "Wall dirty", "Wall stain"],
+    [913, " wall\nDIRTY! ", "Wall stain"],
+  ])("normalizes the exact saved English and old generated title for B%i", async (number, description, expected) => {
+    const roomNo = `B${number}`;
+    const room = input(`DF-2026-${number}0`, roomNo, false);
+    const originalItem = expected === "Ceiling moldy" ? "Kebersihan Siling" : "Kebersihan Dinding";
+    Object.assign(room.defects[0], { description, title: `${description} ${roomNo}`, originalItem, originalFinding: "bersihkan" });
+    const result = await call(room, []);
+    expect(result.created).toBe(true);
+    const saved = (await db.query<{ description:string;status:string;source:Record<string,unknown>;summary:string;assigned_to:string|null;cleaner_id:string|null }>(`
+      select d.description,d.status,d.utmspace_pdf_source source,r.utmspace_defects summary,r.assigned_to,r.cleaner_id
+      from checkout_defects d join checkout_rooms r on r.id=d.checkout_room_id where r.id=$1`, [result.roomId])).rows[0];
+    expect(saved).toMatchObject({ description:expected,summary:expected,status:"open",assigned_to:null,cleaner_id:null });
+    expect(saved.source).toMatchObject({ description:expected,title:`${expected} ${roomNo}`,originalItem,originalFinding:"bersihkan",originalAction:"Cat masih terkopek",sourceStatus:"Belum Dibaiki",reportedDate:"2026-11-04" });
+  });
+
+  it("keeps a meaningful custom title when correcting a complete English description", async () => {
+    const room = input("DF-2026-9140", "B914", false);
+    Object.assign(room.defects[0], { description:"Ceiling dirty",title:"Leak near the bathroom door - check priority",originalItem:"Kebersihan Siling",originalFinding:"bersihkan" });
+    const result = await call(room, []);
+    const saved = (await db.query<{ description:string;source:Record<string,unknown> }>("select description,utmspace_pdf_source source from checkout_defects where checkout_room_id=$1", [result.roomId])).rows[0];
+    expect(saved.description).toBe("Ceiling moldy");
+    expect(saved.source).toMatchObject({ title:"Leak near the bathroom door - check priority",originalItem:"Kebersihan Siling",originalFinding:"bersihkan" });
+  });
+
+  it.each([
+    [915,"Wall dirty and leaking"], [916,"Ceiling dirty; panel broken"], [917,"siling kotor"],
+    [918,"Wall dirty B918"], [919,"Floor dirty"], [920,"Wall dirty!!"],
+  ])("does not reinterpret compound, Malay or other wording in B%i", async (number, description) => {
+    const room = input(`DF-2026-${number}0`, `B${number}`, false);
+    Object.assign(room.defects[0], { description,title:`${description} B${number}` });
+    const result = await call(room, []);
+    const saved = (await db.query<{ description:string;source:Record<string,unknown> }>("select description,utmspace_pdf_source source from checkout_defects where checkout_room_id=$1", [result.roomId])).rows[0];
+    expect(saved.description).toBe(description);
+    expect(saved.source).toMatchObject({ description,title:`${description} B${number}`,originalItem:"Kebersihan Dinding",originalFinding:"Cat terkopek Dinding kulat" });
+  });
+
+  it("updates stale review titles in both defect and photo metadata without changing original evidence or completion", async () => {
+    const room = input("DF-2026-9210", "B921");
+    Object.assign(room.defects[0], { description:"Ceiling dirty",title:" English translation required B-921! ",originalItem:"Kebersihan Siling",originalFinding:"bersihkan" });
+    const path = PATH.replace(PHOTO,"00000000-0000-4000-8000-000000000921");
+    await db.query("insert into storage.objects values('checkout-evidence',$1,$2)", [path,{size:100,mimetype:"image/jpeg"}]);
+    const result = await call(room,[{path,sourceId:"DF-2026-9210",photoIndex:0}]);
+    const saved = (await db.query<{ description:string;status:string;source:Record<string,unknown>;photo:Record<string,unknown>;storage_path:string }>(`
+      select d.description,d.status,d.utmspace_pdf_source source,p.utmspace_pdf_source photo,p.storage_path
+      from checkout_defects d join checkout_photos p on p.defect_id=d.id where d.checkout_room_id=$1`, [result.roomId])).rows[0];
+    expect(saved.description).toBe("Ceiling moldy");expect(saved.status).toBe("open");expect(saved.storage_path).toBe(path);
+    expect(saved.source).toMatchObject({ description:"Ceiling moldy",title:"Ceiling moldy B921",originalItem:"Kebersihan Siling",originalFinding:"bersihkan" });
+    expect(saved.photo).toMatchObject({ title:"Ceiling moldy B921",label:"after",sourceId:"DF-2026-9210",sourcePage:1 });
+    await db.exec("reset role");
+    expect((await db.query<{action:string}>("select action from checkout_history where checkout_room_id=$1",[result.roomId])).rows).toEqual([{action:"record_created"}]);
+    await login(ADMIN);
+  });
+
+  it("repairs only generated placeholders and retains the existing title and source validation", async () => {
+    const room = input("DF-2026-9220", "B922", false);
+    Object.assign(room.defects[0], { description:"Fan dirty B-922",title:"English translation required B922" });
+    const result = await call(room, []);
+    expect((await db.query<{source:Record<string,unknown>}>("select utmspace_pdf_source source from checkout_defects where checkout_room_id=$1",[result.roomId])).rows[0].source).toMatchObject({description:"Fan dirty B-922",title:"Fan dirty B922"});
+    const invalid = input("DF-2026-9230", "B923", false);
+    Object.assign(invalid.defects[0], {description:"Ceiling dirty",title:""});
+    const before = await counts();
+    await expect(call(invalid,[])).rejects.toThrow("Invalid PDF defect entry");
+    invalid.defects[0].title = "x".repeat(1001);
+    await expect(call(invalid,[])).rejects.toThrow("Invalid PDF defect entry");
+    invalid.defects[0].title = "English translation required B923";
+    invalid.defects[0].originalFinding = "";
+    await expect(call(invalid,[])).rejects.toThrow("Invalid PDF defect entry");
+    expect(await counts()).toEqual(before);
+  });
+
+  it("retains invoker security, a fixed search path and authenticated-only RPC access", async () => {
+    expect((await db.query("select prosecdef,proconfig from pg_proc where oid='public.import_checkout_pdf_room(jsonb,uuid,jsonb)'::regprocedure")).rows[0]).toEqual({prosecdef:false,proconfig:['search_path=""']});
+    expect((await db.query("select has_function_privilege('anon','public.import_checkout_pdf_room(jsonb,uuid,jsonb)','execute') anon,has_function_privilege('authenticated','public.import_checkout_pdf_room(jsonb,uuid,jsonb)','execute') authenticated")).rows[0]).toEqual({anon:false,authenticated:true});
   });
 });

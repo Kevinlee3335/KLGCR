@@ -1,3 +1,4 @@
+import { hasCheckoutMaintenanceFindings } from "@/lib/checkout-staff-view";
 import { Suspense } from "react";
 import { CheckoutDefectFollowUp } from "@/components/checkout-defect-follow-up";
 import { DirectPageLink } from "@/components/direct-page-link";
@@ -33,7 +34,7 @@ async function CleanerTasks({ db, staffId, today }: { db: Database; staffId: str
 
 async function CleanerRooms({ db, staffId }: { db: Database; staffId: string }) {
   const {data, error} = await db.from("checkout_rooms").select("id,reference_no,room_no,status,block:blocks!block_id(code)").eq("cleaner_id", staffId)
-    .in("status", ["cleaning", "verification"]).order("updated_at", { ascending: false }).limit(5);
+    .in("status", ["cleaning", "verification"]).is("deleted_at", null).is("batch_archived_at", null).order("updated_at", { ascending: false }).limit(5);
   if (error) return <p className="error">{error.message}</p>;
   const checkouts = (data ?? []) as unknown as Array<{ id: string; reference_no: string | null; room_no: string; status: string; block: { code: string } | null }>;
   return <>{checkouts.length ? <div className="mobile-cards" style={{ display:"grid" }}>{checkouts.map((room) => <DirectPageLink className="panel record-card" href={`/staff/checkouts/${room.id}`} key={room.id}><div className="record-head"><strong>{room.reference_no || "Check-out room"}</strong><span className={`status-badge status-${room.status}`}>{room.status.replaceAll("_", " ")}</span></div><h3>Block {room.block?.code || "–"} · Room {room.room_no}</h3></DirectPageLink>)}</div> : <p className="subtle">No check-out rooms are waiting for cleaning.</p>}</>;
@@ -90,16 +91,24 @@ async function Monitoring({ db, staffId, today }: { db: Database; staffId: strin
   return <StaffMonitoringFollowUp {...await getStaffMonitoringFollowUps(db, staffId, today)} today={today}/>;
 }
 async function CheckoutRooms({ db, staffId }: { db: Database; staffId: string }) {
-  const checkoutResult = await db.from("checkout_rooms").select("id", { count: "exact", head: true })
-    .eq("assigned_to", staffId).eq("status", "rectification").is("deleted_at", null);
-  const pendingCheckouts = checkoutResult.count ?? 0;
-  return (pendingCheckouts > 0 || checkoutResult.error) && <section className={followUpStyles.panel} aria-labelledby="staff-checkout-rooms">
+  let pendingCheckouts = 0;
+  let failed = false;
+  for (let offset = 0; ; offset += 1000) {
+    const {data, error} = await db.from("checkout_rooms").select("id,utmspace_defects,defects:checkout_defects(description,status)")
+      .eq("assigned_to", staffId).eq("status", "rectification").is("deleted_at", null).is("batch_archived_at", null)
+      .order("id").range(offset, offset + 999);
+    if (error) { failed = true; break; }
+    const rooms = data ?? [];
+    pendingCheckouts += rooms.filter(room => hasCheckoutMaintenanceFindings(room.defects ?? [], room.utmspace_defects)).length;
+    if (rooms.length < 1000) break;
+  }
+  return (pendingCheckouts > 0 || failed) && <section className={followUpStyles.panel} aria-labelledby="staff-checkout-rooms">
       <header className={followUpStyles.header}>
         <div className={followUpStyles.heading}>
           <span className={followUpStyles.icon}><DoorOpen size={20} aria-hidden="true"/></span>
           <div>
             <h2 id="staff-checkout-rooms">Check-out Rooms</h2>
-            {checkoutResult.error
+            {failed
               ? <p role="alert">Unable to load your assigned room count.</p>
               : <p>{pendingCheckouts} {pendingCheckouts === 1 ? "room" : "rooms"} assigned to you for rectification.</p>}
           </div>

@@ -43,7 +43,7 @@ const returnedJob = {
 describe("staff dashboard", () => {
   beforeEach(() => {
 
-    checkoutQuery = query({ count: 0, error: null });
+    checkoutQuery = query({ data: [], error: null });
     jobQueries.splice(0, jobQueries.length, query({ data: [{ status: "assigned" }], error: null }),
       query({ data: [], error: null }), query({ data: [], error: null }), query({ data: [], error: null }));
   });
@@ -69,13 +69,19 @@ describe("staff dashboard", () => {
   });
 
   it("shows an entry to active checkout repairs for the signed-in maintenance user", async () => {
-    checkoutQuery = query({ count: 4, error: null });
+    checkoutQuery = query({ data: [1,2,3,4].map(id => ({ id, utmspace_defects: "Fan dirty\nSink leaking", defects: [{description:"Fan dirty", status:"open"}, {description:"Sink leaking", status:"open"}] })), error: null });
     const html = await fullPage();
     expect(html).toContain('href="/staff/checkouts"');
     expect(html).toContain("4 rooms assigned to you for rectification.");
     expect(checkoutQuery.eq).toHaveBeenCalledWith("assigned_to", "staff");
     expect(checkoutQuery.eq).toHaveBeenCalledWith("status", "rectification");
     expect(checkoutQuery.is).toHaveBeenCalledWith("deleted_at", null);
+    expect(checkoutQuery.is).toHaveBeenCalledWith("batch_archived_at", null);
+  });
+
+  it("excludes cleaning-only rooms from the maintenance count", async () => {
+    checkoutQuery = query({ data: [{ id: "clean", utmspace_defects: "Fan dirty\nFloor dirty\nDoor dirty\nWardrobe dirty\nBed dirty", defects: ["Fan dirty","Floor dirty","Door dirty","Wardrobe dirty","Bed dirty"].map(description => ({description,status:"open"})) }], error: null });
+    expect(await fullPage()).not.toContain("Open assigned rooms");
   });
 
   it("shows due monitoring work and the current Admin return with its remark and timestamp", async () => {
