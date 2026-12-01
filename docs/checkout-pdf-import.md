@@ -86,6 +86,8 @@ Apply the immutable `20261127095849_checkout_pdf_report_import.sql` migration be
 
 ### Cleaner visibility and confirmed wording — 1 December 2026
 
+The data corrections resolve the reviewed source by file content, Block/room and active employee username; they do not embed generated record or profile IDs. Duplicate active room aliases in that source block reassignment. Final portability checks passed 46 database tests and TypeScript, including changed generated identities, missing/wrong source files and duplicate rooms. Application runtime files remain identical to the production build tested below.
+
 The latest eleven-category checkout/staff suite passed all 439 tests across 49 files. TypeScript and the final production build also passed. Database scenarios cover the exact 32-row wording correction, 22 audit entries, 13 matching photo captions, custom/missing titles, stale plans, original-source preservation and idempotency; eleven-category routing includes guarded B419/B711/B712 reclassification, preservation of eight existing cleaner assignments and all completion/material/painting safeguards. Staff renderer checks cover assignment gating, filtered cards/Dashboard/notes, history and filtering before photo signing. No production job was completed for testing; signed-in production clicks and physical-phone appearance remain separate checks.
 
 ### Inspection Summary — 30 November 2026

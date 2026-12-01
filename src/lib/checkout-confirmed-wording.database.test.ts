@@ -180,14 +180,22 @@ describe("confirmed ceiling and wall wording correction", () => {
     expect(await snapshot()).toEqual(before);
   });
 
-  it("does not touch another import, archived-only records or already revised descriptions", async () => {
+  it("does not touch another source file, archived-only records or already revised descriptions", async () => {
     await db.exec("update checkout_rooms set batch_archived_at=now()");
     const before = await snapshot();
     await db.exec(migration());
     expect(await snapshot()).toEqual(before);
-    await db.exec("update checkout_rooms set batch_archived_at=null,utmspace_pdf_source=jsonb_set(utmspace_pdf_source,'{importId}',to_jsonb('different-import'::text))");
+    await db.exec("update checkout_rooms set batch_archived_at=null,utmspace_pdf_source=jsonb_set(utmspace_pdf_source,'{fileHash}',to_jsonb('different-file'::text))");
     const otherImport = await snapshot();
     await db.exec(migration());
     expect(await snapshot()).toEqual(otherImport);
+  });
+
+  it("identifies the reviewed source by file content even when its generated import identity changes", async () => {
+    await db.exec("update checkout_rooms set utmspace_pdf_source=jsonb_set(utmspace_pdf_source,'{importId}',to_jsonb('replacement-generated-identity'::text))");
+    await db.exec(migration());
+    expect((await db.query("select count(*)::int n from checkout_defects where description in ('Ceiling dirty','Wall dirty')")).rows[0]).toEqual({n:0});
+    expect((await db.query("select count(*)::int n from checkout_history where action='pdf_wording_corrected'")).rows[0]).toEqual({n:22});
+    expect((await db.query("select distinct utmspace_pdf_source->>'importId' import_id from checkout_rooms")).rows).toEqual([{import_id:"replacement-generated-identity"}]);
   });
 });

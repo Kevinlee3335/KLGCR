@@ -7,6 +7,7 @@ const id = (value: number) => `00000000-0000-4000-8000-${String(value).padStart(
 const admin=id(1), coordinator=id(2), cleaner=id(3), otherCleaner=id(4), worker=id(5);
 const abdullah="5ef5b933-d80a-46c5-b91b-50e13fae78fe";
 const b419="5aef45ab-8b43-4a33-bb5c-6c6d839c32bb";
+const sourceFileHash="f1f8dd0d68691c76f95b9709184dd657c8aefa8477839be756d4b1982eb969af";
 const b711="39bac2aa-28ad-4d60-b836-effa74e52467", b712="16d3b94b-702c-4fcf-b858-cb0146aa60b7";
 const migration=readFileSync("supabase/migrations/20261130074555_checkout_cleaning_only_routing.sql", "utf8");
 const expandedMigration=readFileSync("supabase/migrations/20261201041750_checkout_cleaning_only_eleven_categories.sql", "utf8");
@@ -20,7 +21,7 @@ create type checkout_defect_status as enum('open','rectified');
 create function public.is_admin() returns boolean language sql as $$select exists(select 1 from public.profiles where id=auth.uid() and role='admin')$$;
 create function public.is_management() returns boolean language sql as $$select exists(select 1 from public.profiles where id=auth.uid() and role in ('admin','management_viewer'))$$;
 create table blocks(id integer primary key,code text);
-create table checkout_rooms(id uuid primary key default gen_random_uuid(),reference_no text default 'TEST',block_id integer,room_no text,assigned_to uuid,cleaner_id uuid,created_by uuid,status checkout_status default 'second_inspection',created_at timestamptz default now(),ready_at timestamptz,deleted_at timestamptz,utmspace_defects text,inspection_notes text,deletion_reason text);
+create table checkout_rooms(id uuid primary key default gen_random_uuid(),reference_no text default 'TEST',block_id integer,room_no text,assigned_to uuid,cleaner_id uuid,created_by uuid,status checkout_status default 'second_inspection',created_at timestamptz default now(),ready_at timestamptz,deleted_at timestamptz,utmspace_defects text,inspection_notes text,deletion_reason text,utmspace_pdf_source jsonb);
 create table checkout_defects(id uuid primary key default gen_random_uuid(),checkout_room_id uuid,description text,status checkout_defect_status default 'open',source text default 'utmspace',utmspace_pdf_source jsonb,created_by uuid,rectified_by uuid,rectified_at timestamptz,created_at timestamptz default now());
 create table checkout_history(id bigint generated always as identity primary key,checkout_room_id uuid,actor_id uuid,action text,notes text,from_status checkout_status,to_status checkout_status,created_at timestamptz default now());
 create table checkout_photos(id uuid primary key default gen_random_uuid(),checkout_room_id uuid,uploaded_by uuid,storage_path text,created_at timestamptz default now());
@@ -61,8 +62,8 @@ let originalProgressColumns: unknown[];
 const login = async (actor: string) => { await db.exec(`set role authenticated;set app.uid='${actor}'`); };
 async function addRoom(n: number, findings: string[], options: {id?:string;status?: string;source?: string;roomNo?: string;assignedTo?:string;cleanerId?:string} = {}) {
   const room=options.id || id(n);
-  await db.query("insert into checkout_rooms(id,reference_no,block_id,room_no,status,utmspace_defects,created_by,assigned_to,cleaner_id) values($1,$2,2,$3,$4::checkout_status,$5,$6,$7,$8)",
-    [room, `REF-${n}`, options.roomNo || `B${n}`, options.status || "second_inspection", options.source ?? findings.join("\n"), admin,options.assignedTo || null,options.cleanerId || null]);
+  await db.query("insert into checkout_rooms(id,reference_no,block_id,room_no,status,utmspace_defects,created_by,assigned_to,cleaner_id,utmspace_pdf_source) values($1,$2,2,$3,$4::checkout_status,$5,$6,$7,$8,$9::jsonb)",
+    [room, `REF-${n}`, options.roomNo || `B${n}`, options.status || "second_inspection", options.source ?? findings.join("\n"), admin,options.assignedTo || null,options.cleanerId || null,JSON.stringify({fileHash:sourceFileHash})]);
   for (const description of findings) await db.query("insert into checkout_defects(checkout_room_id,description,created_by,utmspace_pdf_source) values($1,$2,$3,'{\"sourceId\":\"DF-2026-0001\",\"pageNumber\":60}')", [room,description,admin]);
   return room;
 }
@@ -140,6 +141,35 @@ describe("1 December latest eleven-category cleaning-only expansion", () => {
     expect((await db.query("select * from super_admin_audit order by entity_id")).rows).toEqual(audit);
   });
 
+  it("resolves business rooms and the active assignee when all generated row/profile identities differ", async () => {
+    const alternateRow=id(9419),alternateAssignee=id(9500);
+    await db.exec("reset role");
+    await db.query("update profiles set username='previous_abdullah' where id=$1",[abdullah]);
+    await db.query("insert into profiles(id,full_name,role,username,is_active) values($1,'Abdullah','maintenance_staff','abdullah',true)",[alternateAssignee]);
+    try {
+      await addRoom(419,["Fan dirty","Door dirty","Toilet dirty"],{id:alternateRow,roomNo:"b-419",status:"rectification",assignedTo:alternateAssignee});
+      const original=await defects(alternateRow);
+      await db.exec(expandedMigration);
+      expect(await state(alternateRow)).toMatchObject({status:"second_inspection",assigned_to:null,cleaner_id:null,ready_at:null});
+      expect(await defects(alternateRow)).toEqual(original);
+      expect((await db.query("select actor_id,operation,previous_data->>'assigned_to' previous_assignee from super_admin_audit")).rows).toEqual([{actor_id:admin,operation:"checkout_cleaning_policy_reclassified",previous_assignee:alternateAssignee}]);
+    } finally {
+      await db.query("update profiles set username='retired_test_assignee' where id=$1",[alternateAssignee]);
+      await db.query("update profiles set username='abdullah' where id=$1",[abdullah]);
+    }
+  });
+
+  it("rejects duplicate business-room aliases in the exact active source report", async () => {
+    await addRoom(711,["Table dirty"],{id:b711,status:"rectification",assignedTo:abdullah});
+    const duplicate=await addRoom(999,["Table dirty"],{roomNo:" b-711 ",status:"rectification",assignedTo:abdullah});
+    const original=(await db.query("select * from checkout_rooms order by id")).rows;
+    await db.exec("reset role");
+    await expect(db.exec(expandedMigration)).rejects.toThrow("Ambiguous active room records");
+    expect((await db.query("select * from checkout_rooms order by id")).rows).toEqual(original);
+    expect((await state(duplicate)).status).toBe("rectification");
+    expect((await db.query("select * from super_admin_audit")).rows).toHaveLength(0);
+  });
+
   it.each([
     ["an existing cleaner","update checkout_rooms set status='cleaning',cleaner_id='00000000-0000-4000-8000-000000000003' where id=$1"],
     ["a different maintenance assignee","update checkout_rooms set assigned_to='00000000-0000-4000-8000-000000000005' where id=$1"],
@@ -154,6 +184,8 @@ describe("1 December latest eleven-category cleaning-only expansion", () => {
     ["a deleted record","update checkout_rooms set deleted_at=now() where id=$1"],
     ["a different room number","update checkout_rooms set room_no='B710' where id=$1"],
     ["a different block","update checkout_rooms set block_id=1 where id=$1"],
+    ["another source report","update checkout_rooms set utmspace_pdf_source=jsonb_build_object('fileHash',repeat('0',64)) where id=$1"],
+    ["missing source provenance","update checkout_rooms set utmspace_pdf_source=null where id=$1"],
     ["no formal cleaning findings","delete from checkout_defects where checkout_room_id=$1"],
   ])("does not reclassify an audited identity after it acquires %s", async (_condition, change) => {
     await addRoom(711,["Table dirty"],{id:b711,status:"rectification",assignedTo:abdullah});
