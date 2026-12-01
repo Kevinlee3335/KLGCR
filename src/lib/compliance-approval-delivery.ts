@@ -96,16 +96,43 @@ async function resolveDestination(db: AdminClient, document: ApprovalDocument): 
   return supplierForSender(recipient, rules.data) === company ? { recipient, bucket, path } : null;
 }
 
-async function gatewayReady(kind: DocumentKind) {
+type GatewayReadiness = { ready: true } | { ready: false; error: string };
+
+async function gatewayReady(kind: DocumentKind): Promise<GatewayReadiness> {
+  const waiting = (reason: string): GatewayReadiness => ({
+    ready: false,
+    error: reason + ' Delivery will retry automatically after the connection is ready.',
+  });
   try {
     const result = await gmailGateway({ action: 'compliance-capabilities' }, 12_000);
-    return result.ok === true
-      && result.sender === BILLING_MAIL_FROM
-      && Array.isArray(result.capabilities)
-      && ['compliancePdf', 'idempotency'].every(value => result.capabilities.includes(value))
-      && (kind === 'quotation' || (result.invoiceCc === BILLING_MAIL_TO && result.capabilities.includes('invoiceCc')));
-  } catch {
-    return false;
+    if (result.status === 'rejected' || result.error === 'Unauthorized') {
+      return waiting('The company Gmail gateway rejected its connection check. Check the existing website connection key and Web App deployment.');
+    }
+    if (typeof result.sender === 'string' && result.sender !== BILLING_MAIL_FROM) {
+      return waiting('The company Gmail gateway is using the wrong sender. Redeploy the existing Web App as ' + BILLING_MAIL_FROM + '.');
+    }
+    if (!Array.isArray(result.capabilities) || !['compliancePdf', 'idempotency'].every(value => result.capabilities.includes(value))) {
+      return waiting('The company Gmail gateway does not support approved supplier ' + kind + ' PDF emails yet. Update the existing Web App to the current version.');
+    }
+    if (kind === 'invoice' && (result.invoiceCc !== BILLING_MAIL_TO || !result.capabilities.includes('invoiceCc'))) {
+      return waiting('The company Gmail gateway has not confirmed the required invoice CC. Update the existing Web App before retrying.');
+    }
+    if (result.ok !== true || result.sender !== BILLING_MAIL_FROM) {
+      return waiting('The company Gmail gateway did not confirm its sender and authorization. Check its existing deployment and account authorization.');
+    }
+    return { ready: true };
+  } catch (cause) {
+    // Only known error codes become user-facing reasons. Never expose exception
+    // messages or remote payloads, which may include connection secrets or URLs.
+    const code = cause && typeof cause === 'object' && 'code' in cause && typeof cause.code === 'string' ? cause.code : '';
+    const reasons: Record<string, string> = {
+      missing_configuration: 'The website company Gmail connection is not configured. Check its existing connection settings.',
+      gateway_timeout: 'The company Gmail gateway timed out during its connection check.',
+      gateway_unreachable: 'The website could not reach the company Gmail gateway. Check its existing Web App connection.',
+      gateway_http_error: 'The company Gmail gateway returned an HTTP error. Check the existing Web App deployment and access settings.',
+      invalid_gateway_response: 'The company Gmail gateway returned an invalid response. Update the existing Web App deployment and check its authorization.',
+    };
+    return waiting(Object.hasOwn(reasons, code) ? reasons[code] : 'Unable to check the company Gmail gateway. Check its existing connection and authorization.');
   }
 }
 
@@ -147,48 +174,51 @@ export async function dispatchComplianceApprovalEmail(documentId: string): Promi
       result = { status: 'blocked', error: RECIPIENT_REQUIRED };
     } else if (document.size_bytes > MAX_PDF_BYTES) {
       result = { status: 'blocked', error: 'The original PDF exceeds the Gmail gateway attachment limit.' };
-    } else if (!await gatewayReady(document.kind)) {
-      result = { status: 'pending', error: 'Waiting for the company noreply Gmail gateway. Delivery will retry automatically.' };
     } else {
-      const attachment = await db.storage.from(destination.bucket).download(destination.path);
-      const pdf = attachment.data && Buffer.from(await attachment.data.arrayBuffer());
-      if (attachment.error || !pdf || pdf.length > MAX_PDF_BYTES || !pdf.subarray(0, 1024).includes('%PDF-') || sha256(pdf) !== document.sha256) {
-        result = { status: 'failed', error: 'The original PDF is missing, too large or could not be verified.' };
+      const readiness = await gatewayReady(document.kind);
+      if (!readiness.ready) {
+        result = { status: 'pending', error: readiness.error };
       } else {
-        // Pin the verified recipient before contacting Gmail. A retry cannot switch addresses.
-        const pinned = await db.from('compliance_document_delivery').update({ recipient: destination.recipient })
-          .eq('document_id', documentId).eq('status', 'sending').eq('attempted_at', attemptedAt).select('document_id').maybeSingle();
-        if (pinned.error || !pinned.data) throw Error('Unable to save the supplier reply address.');
-        recipient = destination.recipient;
-        const cc = document.kind === 'invoice' ? [BILLING_MAIL_TO] : [];
-        // The same PDF linked to two cycles only generates one message for the same recipient.
-        const key = 'compliance_' + sha256([document.kind, recipient, document.sha256].join('\n'));
-        const text = [
-          'Dear Supplier,',
-          'KLG Campus Residence management has approved the attached ' + document.kind + (document.kind === 'invoice' ? ' for processing.' : '.'),
-          'The original PDF is attached for your reference.',
-          'Thank you,\nKLG Campus Residence Management',
-        ].join('\n\n');
-        started = true;
-        const response = await gmailGateway({
-          action: 'compliance-send', key, kind: document.kind, from: BILLING_MAIL_FROM, to: recipient, cc,
-          subject: 'Approved supplier ' + document.kind + ' | KLG Campus Residence',
-          text, fileName: document.file_name, sha256: document.sha256, pdfBase64: pdf.toString('base64'),
-        }, 25_000);
-        if (
-          response.ok === true && response.status === 'sent' && response.key === key && response.kind === document.kind
-          && response.sender === BILLING_MAIL_FROM && response.to === recipient
-          && JSON.stringify(response.cc) === JSON.stringify(cc) && response.sha256 === document.sha256
-          && typeof response.sentAt === 'string' && Number.isFinite(Date.parse(response.sentAt))
-        ) {
-          sentAt = response.sentAt;
-          result = { status: 'sent' };
-        } else if (response.status === 'busy') {
-          result = { status: 'pending', error: 'The company Gmail gateway is busy. The email remains queued.' };
-        } else if (response.status === 'rejected') {
-          result = { status: 'failed', error: 'The company Gmail gateway could not accept the email. Retry the delivery.' };
+        const attachment = await db.storage.from(destination.bucket).download(destination.path);
+        const pdf = attachment.data && Buffer.from(await attachment.data.arrayBuffer());
+        if (attachment.error || !pdf || pdf.length > MAX_PDF_BYTES || !pdf.subarray(0, 1024).includes('%PDF-') || sha256(pdf) !== document.sha256) {
+          result = { status: 'failed', error: 'The original PDF is missing, too large or could not be verified.' };
         } else {
-          result = { status: 'uncertain', error: UNCERTAIN };
+          // Pin the verified recipient before contacting Gmail. A retry cannot switch addresses.
+          const pinned = await db.from('compliance_document_delivery').update({ recipient: destination.recipient })
+            .eq('document_id', documentId).eq('status', 'sending').eq('attempted_at', attemptedAt).select('document_id').maybeSingle();
+          if (pinned.error || !pinned.data) throw Error('Unable to save the supplier reply address.');
+          recipient = destination.recipient;
+          const cc = document.kind === 'invoice' ? [BILLING_MAIL_TO] : [];
+          // The same PDF linked to two cycles only generates one message for the same recipient.
+          const key = 'compliance_' + sha256([document.kind, recipient, document.sha256].join('\n'));
+          const text = [
+            'Dear Supplier,',
+            'KLG Campus Residence management has approved the attached ' + document.kind + (document.kind === 'invoice' ? ' for processing.' : '.'),
+            'The original PDF is attached for your reference.',
+            'Thank you,\nKLG Campus Residence Management',
+          ].join('\n\n');
+          started = true;
+          const response = await gmailGateway({
+            action: 'compliance-send', key, kind: document.kind, from: BILLING_MAIL_FROM, to: recipient, cc,
+            subject: 'Approved supplier ' + document.kind + ' | KLG Campus Residence',
+            text, fileName: document.file_name, sha256: document.sha256, pdfBase64: pdf.toString('base64'),
+          }, 25_000);
+          if (
+            response.ok === true && response.status === 'sent' && response.key === key && response.kind === document.kind
+            && response.sender === BILLING_MAIL_FROM && response.to === recipient
+            && JSON.stringify(response.cc) === JSON.stringify(cc) && response.sha256 === document.sha256
+            && typeof response.sentAt === 'string' && Number.isFinite(Date.parse(response.sentAt))
+          ) {
+            sentAt = response.sentAt;
+            result = { status: 'sent' };
+          } else if (response.status === 'busy') {
+            result = { status: 'pending', error: 'The company Gmail gateway is busy. The email remains queued.' };
+          } else if (response.status === 'rejected') {
+            result = { status: 'failed', error: 'The company Gmail gateway could not accept the email. Retry the delivery.' };
+          } else {
+            result = { status: 'uncertain', error: UNCERTAIN };
+          }
         }
       }
     }

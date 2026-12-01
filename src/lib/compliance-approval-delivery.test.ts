@@ -208,3 +208,57 @@ it('limits automatic quotation retries to approved supplier email quotations',as
  ]));
  expect(mocks.gateway.mock.calls[1][0]).toMatchObject({kind:'quotation',cc:[]});
 });
+
+it.each([
+  [{ ...capabilities, capabilities: ['cc', 'htmlAttachment', 'idempotency'] }, 'does not support approved supplier quotation PDF emails yet'],
+  [{ ...capabilities, sender: 'other-sender@example.com' }, 'wrong sender'],
+  [{ ok: false, status: 'rejected', detail: 'DO-NOT-EXPOSE-CONNECTION-SECRET' }, 'rejected its connection check'],
+  [{ ...capabilities, ok: false }, 'did not confirm its sender and authorization'],
+])('keeps an approved quotation queued with an actionable sanitized readiness reason', async (response, reason) => {
+  const { queries, download } = database({ approval: { ...approval, kind: 'quotation', cycle_id: null } });
+  mocks.gateway.mockResolvedValueOnce(response);
+  const result = await dispatchComplianceApprovalEmail(documentId);
+  expect(result).toMatchObject({ status: 'pending', error: expect.stringContaining(reason) });
+  expect(result.error).not.toContain('DO-NOT-EXPOSE-CONNECTION-SECRET');
+  expect(result.error).not.toContain('other-sender@example.com');
+  expect(mocks.gateway.mock.calls.map(([request]) => request.action)).toEqual(['compliance-capabilities']);
+  expect(download).not.toHaveBeenCalled();
+  expect(queries.at(-1)?.write).toMatchObject({ status: 'pending', error: result.error, sent_at: null });
+});
+
+it.each([
+  ['missing_configuration', 'not configured'],
+  ['gateway_timeout', 'timed out'],
+  ['gateway_unreachable', 'could not reach'],
+  ['gateway_http_error', 'HTTP error'],
+  ['invalid_gateway_response', 'invalid response'],
+  ['unknown-code', 'Unable to check'],
+  ['__proto__', 'Unable to check'],
+])('safely exposes the %s readiness failure without echoing raw exceptions', async (code, reason) => {
+  const { queries } = database({ approval: { ...approval, kind: 'quotation', cycle_id: null } });
+  mocks.gateway.mockRejectedValueOnce(Object.assign(new Error('secret=DO-NOT-EXPOSE; https://private-gateway.example/exec'), { code }));
+  const result = await dispatchComplianceApprovalEmail(documentId);
+  expect(result).toMatchObject({ status: 'pending', error: expect.stringContaining(reason) });
+  expect(result.error).toContain('Delivery will retry automatically');
+  expect(result.error).not.toContain('DO-NOT-EXPOSE');
+  expect(result.error).not.toContain('private-gateway.example');
+  expect(queries.at(-1)?.write).toMatchObject({ status: 'pending', sent_at: null });
+  expect(mocks.gateway.mock.calls.map(([request]) => request.action)).toEqual(['compliance-capabilities']);
+});
+
+it.each(['sent', 'sending'])('does not make a second send when a %s delivery is retried during its active lease', async status => {
+  const { queries, download } = database({ event: { ...event, status, attempted_at: new Date().toISOString() } });
+  expect(await dispatchComplianceApprovalEmail(documentId)).toEqual({ status });
+  expect(mocks.gateway).not.toHaveBeenCalled();
+  expect(download).not.toHaveBeenCalled();
+  expect(queries.every(query => query.write === undefined)).toBe(true);
+});
+
+it.each(['uncertain', 'sending'])('preserves a previous %s send attempt when a subsequent readiness check fails', async status => {
+  const { queries, download } = database({ event: { ...event, status, recipient, attempted_at: '2026-01-01T00:00:00Z' } });
+  mocks.gateway.mockResolvedValueOnce({ ok: false, capabilities: ['billing'] });
+  expect(await dispatchComplianceApprovalEmail(documentId)).toMatchObject({ status: 'uncertain' });
+  expect(queries.at(-1)?.write).toMatchObject({ status: 'uncertain', recipient, sent_at: null });
+  expect(download).not.toHaveBeenCalled();
+  expect(mocks.gateway.mock.calls.map(([request]) => request.action)).toEqual(['compliance-capabilities']);
+});
