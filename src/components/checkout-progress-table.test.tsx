@@ -8,10 +8,10 @@ vi.mock('@/app/(dashboard)/admin/checkouts/actions',()=>({bulkAssignCheckouts:mo
 const base={utmspace_defects:'Fan',inspection_notes:null,assigned_to:null,cleaner_id:null,created_at:'2026-11-04T00:00:00Z',ready_at:null,block:{code:'A'},assignee:null,cleaner:null,painting:[]};
 const rows=[{...base,id:'1',reference_no:'R1',room_no:'101',status:'verification' as const,defects:[{description:'Fan',status:'rectified'}]},{...base,id:'2',reference_no:'R2',room_no:'102',status:'verification' as const,defects:[{description:'Fan',status:'rectified'}]},{...base,id:'3',reference_no:'R3',room_no:'103',status:'rectification' as const,defects:[{description:'Fan',status:'open'}]}];
 describe('checkout cleaner bulk assignment',()=>{
- it('routes only the eight approved dirty findings to the existing cleaner assignment controls',async()=>{
-  const descriptions=['Toilet dirty','Fan dirty','Curtain dirty','Floor trap dirty','Table dirty'];
+ it('routes only the eleven approved dirty findings to the existing cleaner assignment controls',async()=>{
+  const descriptions=['Toilet dirty','Fan dirty','Curtain dirty','Floor trap dirty','Table dirty','Door dirty','Wardrobe dirty','Bed dirty'];
   const dirty=[{...base,id:'dirty',reference_no:'DIRTY',room_no:'809',status:'second_inspection' as const,utmspace_defects:descriptions.join('\n'),defects:descriptions.map(description=>({description,status:'open'}))},
-   {...base,id:'mixed',reference_no:'MIXED',room_no:'712',status:'second_inspection' as const,utmspace_defects:'Fan dirty\nDoor dirty',defects:[{description:'Fan dirty',status:'open'},{description:'Door dirty',status:'open'}]}];
+   {...base,id:'mixed',reference_no:'MIXED',room_no:'712',status:'second_inspection' as const,utmspace_defects:'Fan dirty\nWindow dirty',defects:[{description:'Fan dirty',status:'open'},{description:'Window dirty',status:'open'}]}];
   mocks.assign.mockResolvedValue({count:1});
   render(<CheckoutProgressTable rows={dirty} cleaners={[{id:'c1',full_name:'Cleaner'}]} isAdmin canAssignCleaner/>);
   expect(screen.getByRole('cell',{name:'Cleaning Only · Assign Cleaner'})).toBeInTheDocument();

@@ -1,17 +1,18 @@
--- Confirmed 1 December 2026: add Curtain, Floor trap and Table dirty to the
--- existing five complete cleaning-only descriptions. Wall/Ceiling dirty,
+-- Confirmed 1 December 2026: add Curtain, Floor trap, Table, Door, Wardrobe and
+-- Bed dirty to the existing five complete cleaning-only descriptions. This
+-- supersedes the earlier eight-item decision before it was applied. Wall/Ceiling dirty,
 -- unknown wording and compound repairs are deliberately outside this list.
 -- Existing helper callers, RPC permissions, locks and completion guards remain.
 create or replace function public.checkout_is_cleaning_only_defect(p_description text)
 returns boolean language sql immutable security invoker set search_path='' as $$
- select coalesce(p_description ~* '^\s*(fan|toilet|floor|wc|sink|curtain|floor\s+trap|table)\s+dirty[.!]?\s*$',false)
+ select coalesce(p_description ~* '^\s*(fan|toilet|floor|wc|sink|curtain|floor\s+trap|table|door|wardrobe|bed)\s+dirty[.!]?\s*$',false)
 $$;
 
 -- Retain the existing authenticated-only helper privilege.
 revoke all on function public.checkout_is_cleaning_only_defect(text) from public,anon;
 grant execute on function public.checkout_is_cleaning_only_defect(text) to authenticated;
 
--- Two already assigned records contain only cleaning work under the new rule.
+-- Three already assigned records contain only cleaning work under the new rule.
 -- Reclassify only these audited identities while their exact preconditions hold.
 -- This removes an obsolete maintenance assignment, never records completed work,
 -- and leaves cleaner selection, original findings, provenance and photos intact.
@@ -21,12 +22,13 @@ declare
  original public.checkout_rooms%rowtype;
  changed public.checkout_rooms%rowtype;
  requesting_admin uuid;
- reason text := '1 December 2026 confirmed cleaning-only policy: Curtain, Floor trap and Table dirty join Fan, Toilet, Floor, WC and Sink dirty. Obsolete maintenance assignment removed; awaiting an explicit cleaner assignment. No repair or cleaning completion recorded.';
+ reason text := '1 December 2026 latest confirmed eleven-category cleaning-only policy: Door, Wardrobe and Bed dirty also join Fan, Toilet, Floor, WC, Sink, Curtain, Floor trap and Table dirty, superseding the earlier eight-item decision. Obsolete maintenance assignment removed; awaiting an explicit cleaner assignment. No repair or cleaning completion recorded.';
 begin
  perform pg_advisory_xact_lock(hashtextextended('checkout-batch-lifecycle',0));
 
  for target in
   select * from (values
+   ('5aef45ab-8b43-4a33-bb5c-6c6d839c32bb'::uuid,'B419'),
    ('39bac2aa-28ad-4d60-b836-effa74e52467'::uuid,'B711'),
    ('16d3b94b-702c-4fcf-b858-cb0146aa60b7'::uuid,'B712')
   ) as targets(id,room_no) order by id

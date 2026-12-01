@@ -253,7 +253,7 @@ export function CheckoutPdfImport({ blocks }: { blocks: { id: number; code: stri
 
   return <section className={`panel checkout-create ${styles.panel}`} aria-labelledby="checkout-pdf-title">
     <div className={styles.head}>
-      <div><p className={styles.eyebrow}>UTMSPACE report</p><h3 id="checkout-pdf-title">Upload PDF · Create Defect Forms</h3><p>Review room numbers, English descriptions and photos, then create the selected rooms. Rooms with only Fan, Toilet, Floor, WC, Sink, Curtain, Floor trap or Table dirty go directly to Assign Cleaner; other defects follow maintenance.</p></div>
+      <div><p className={styles.eyebrow}>UTMSPACE report</p><h3 id="checkout-pdf-title">Upload PDF · Create Defect Forms</h3><p>Review room numbers, English descriptions and photos, then create the selected rooms. Rooms with only Fan, Toilet, Floor, WC, Sink, Curtain, Floor trap, Table, Door, Wardrobe or Bed dirty go directly to Assign Cleaner; other defects follow maintenance.</p></div>
       <button type="button" className="button" disabled={busy} onClick={() => { if (fileInput.current) fileInput.current.value = ""; fileInput.current?.click(); }}><Upload size={18}/>Upload PDF</button>
     </div>
     <input ref={fileInput} className={styles.fileInput} type="file" accept=".pdf,application/pdf" aria-label="UTMSPACE PDF report" disabled={busy} onChange={event => void selectFile(event.target.files?.[0])}/>

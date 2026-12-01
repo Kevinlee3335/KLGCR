@@ -1,19 +1,19 @@
 import { describe, expect, it } from "vitest";
 import { checkoutStaffDefects, checkoutStaffHistoryNotes, checkoutStaffNotes, checkoutStaffPhotos, hasCheckoutMaintenanceFindings } from "./checkout-staff-view";
 
-const cleanerDescriptions = ["Fan dirty", "Toilet dirty", "Floor dirty", "WC dirty", "Sink dirty", "Curtain dirty", "Floor trap dirty", "Table dirty"];
+const cleanerDescriptions = ["Fan dirty", "Toilet dirty", "Floor dirty", "WC dirty", "Sink dirty", "Curtain dirty", "Floor trap dirty", "Table dirty", "Door dirty", "Wardrobe dirty", "Bed dirty"];
 const defects = [
   ...cleanerDescriptions.map((description, i) => ({ id: `clean-${i}`, description, utmspace_pdf_source: { sourceId: `DF-${i}` } })),
   { id: "repair", description: "Sink leaking", utmspace_pdf_source: { sourceId: "DF-repair" } },
   { id: "ceiling", description: "Ceiling moldy" },
   { id: "wall", description: "Wall stain" },
-  { id: "door", description: "Door dirty" },
+  { id: "window", description: "Window dirty" },
 ];
 
 describe("check-out staff visibility", () => {
-  it("projects the exact eight cleaner findings without changing source records", () => {
+  it("projects the exact eleven cleaner findings without changing source records", () => {
     const original = JSON.stringify(defects);
-    expect(checkoutStaffDefects(defects, "maintenance_staff").map(d => d.id)).toEqual(["repair", "ceiling", "wall", "door"]);
+    expect(checkoutStaffDefects(defects, "maintenance_staff").map(d => d.id)).toEqual(["repair", "ceiling", "wall", "window"]);
     expect(checkoutStaffDefects(defects, "cleaner")).toBe(defects);
     expect(JSON.stringify(defects)).toBe(original);
   });
@@ -29,7 +29,7 @@ describe("check-out staff visibility", () => {
         expect(checkoutStaffHistoryNotes(action, '{"oldRoomNotes":"Fan dirty","newRoomNotes":"Ceiling moldy"}', role)).toBeNull();
       }
     }
-    expect(checkoutStaffHistoryNotes("record_created", "UTMSPACE PDF imported: Fan dirty report.pdf. 8 defects", "maintenance_staff")).toBe("UTMSPACE report imported.");
+    expect(checkoutStaffHistoryNotes("record_created", "UTMSPACE PDF imported: Fan dirty report.pdf. 11 defects", "maintenance_staff")).toBe("UTMSPACE report imported.");
     expect(checkoutStaffHistoryNotes("rectification_completed", "Fan dirty\nReplaced leaking tap", "maintenance_staff")).toBe("Replaced leaking tap");
     expect(checkoutStaffHistoryNotes("rectification_completed", "Replaced leaking tap", "maintenance_staff")).toBe("Replaced leaking tap");
   });
@@ -52,9 +52,13 @@ describe("check-out staff visibility", () => {
   });
   it("retains compound faults and excludes cleaning-only rooms from maintenance counts", () => {
     expect(hasCheckoutMaintenanceFindings(defects, "Fan dirty")).toBe(true);
-    expect(hasCheckoutMaintenanceFindings(defects.slice(0, 8), "Fan dirty")).toBe(false);
+    expect(hasCheckoutMaintenanceFindings(defects.slice(0, cleanerDescriptions.length), "Fan dirty")).toBe(false);
     expect(hasCheckoutMaintenanceFindings([], "Sink dirty")).toBe(false);
     expect(hasCheckoutMaintenanceFindings([], "Sink dirty and leaking")).toBe(true);
+    for (const description of ["Door dirty and broken", "Wardrobe dirty and broken", "Bed dirty and torn"]) {
+      expect(checkoutStaffDefects([{ description }], "maintenance_staff")).toEqual([{ description }]);
+      expect(checkoutStaffPhotos([{ kind: "inspection", defect_id: "compound" }], [{ id: "compound", description }], "maintenance_staff")).toHaveLength(1);
+    }
     expect(hasCheckoutMaintenanceFindings([{ description: "Fan dirty" }], "Fan dirty\nWindow broken")).toBe(true);
   });
 });

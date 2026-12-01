@@ -7,11 +7,11 @@ const state = vi.hoisted(() => ({
 }));
 vi.mock("@/lib/evidence-urls", () => ({ signEvidencePhotos: state.sign }));
 const defects = [
-  { id: "clean", description: "Fan dirty", utmspace_pdf_source: { sourceId: "DF-clean" } },
+  { id: "clean", description: "Wardrobe dirty", utmspace_pdf_source: { sourceId: "DF-clean" } },
   { id: "repair", description: "Wall stain", utmspace_pdf_source: { sourceId: "DF-repair" } },
 ];
 const photos = [
-  { id: "clean-photo", kind: "inspection", storage_path: "cleaning.jpg", defect_id: "clean", utmspace_pdf_source: { title: "Fan dirty B510", sourceId: "DF-clean" } },
+  { id: "clean-photo", kind: "inspection", storage_path: "cleaning.jpg", defect_id: "clean", utmspace_pdf_source: { title: "Wardrobe dirty B510", sourceId: "DF-clean" } },
   { id: "repair-photo", kind: "inspection", storage_path: "repair.jpg", defect_id: "repair", utmspace_pdf_source: { title: "Wall stain B510", sourceId: "DF-repair" } },
   { id: "unattributed", kind: "inspection", storage_path: "unknown.jpg" },
   { id: "completion", kind: "completion", storage_path: "completion.jpg" },
@@ -29,12 +29,12 @@ describe("staff room evidence and history", () => {
     expect(state.sign.mock.calls[0][2].map(photo => photo.storage_path)).toEqual(["repair.jpg", "completion.jpg"]);
     expect(html).toContain("Wall stain B510");
     expect(html).toContain("completion.jpg");
-    expect(html).not.toMatch(/Fan dirty|cleaning\.jpg|unknown\.jpg/);
+    expect(html).not.toMatch(/Wardrobe dirty|cleaning\.jpg|unknown\.jpg/);
   });
   it("retains the assigned cleaner's complete evidence", async () => {
     const html = renderToStaticMarkup(await RoomEvidence({ db: database(photos), id: "room", role: "cleaner", defects }));
     expect(state.sign.mock.calls[0][2]).toEqual(photos);
-    expect(html).toContain("Fan dirty B510");
+    expect(html).toContain("Wardrobe dirty B510");
   });
   it("retains event dates and actors without exposing title audit snapshots to either staff role", async () => {
     const events = [

@@ -6,9 +6,10 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 const id = (value: number) => `00000000-0000-4000-8000-${String(value).padStart(12, "0")}`;
 const admin=id(1), coordinator=id(2), cleaner=id(3), otherCleaner=id(4), worker=id(5);
 const abdullah="5ef5b933-d80a-46c5-b91b-50e13fae78fe";
+const b419="5aef45ab-8b43-4a33-bb5c-6c6d839c32bb";
 const b711="39bac2aa-28ad-4d60-b836-effa74e52467", b712="16d3b94b-702c-4fcf-b858-cb0146aa60b7";
 const migration=readFileSync("supabase/migrations/20261130074555_checkout_cleaning_only_routing.sql", "utf8");
-const expandedMigration=readFileSync("supabase/migrations/20261201040506_checkout_cleaning_only_eight_categories.sql", "utf8");
+const expandedMigration=readFileSync("supabase/migrations/20261201041750_checkout_cleaning_only_eleven_categories.sql", "utf8");
 const fixture=String.raw`
 create role anon;create role authenticated;create schema auth;create schema storage;
 create function auth.uid() returns uuid language sql as $$select nullif(current_setting('app.uid',true),'')::uuid$$;
@@ -91,8 +92,8 @@ beforeEach(async () => {
   await login(admin);
 });
 
-describe("1 December cleaning-only expansion", () => {
-  it.each(["Curtain dirty","Floor trap dirty","Table dirty"])("routes %s through the existing cleaner workflow and retains the source evidence", async description => {
+describe("1 December latest eleven-category cleaning-only expansion", () => {
+  it.each(["Curtain dirty","Floor trap dirty","Table dirty","Door dirty","Wardrobe dirty","Bed dirty"])("routes %s through the existing cleaner workflow and retains the source evidence", async description => {
     const room=await addRoom(711,[description]);
     const original=await defects(room);
     expect((await db.query("select defect_count,progress_status,can_assign_cleaner,can_assign_maintenance from checkout_room_progress where id=$1",[room])).rows[0]).toEqual({defect_count:0,progress_status:"cleaning_only_cleaner",can_assign_cleaner:true,can_assign_maintenance:false});
@@ -108,27 +109,28 @@ describe("1 December cleaning-only expansion", () => {
     await expect(db.query("select prepare_checkout_batch_close($1)",[batch])).resolves.toBeDefined();
   });
 
-  it("reclassifies only the two audited assignments, preserves eight active cleaner tasks and every source row/photo, and is idempotent", async () => {
+  it("reclassifies only the three audited assignments, preserves eight active cleaner tasks and every source row/photo, and is idempotent", async () => {
+    await addRoom(419,["Fan dirty","Door dirty","Toilet dirty"],{id:b419,status:"rectification",assignedTo:abdullah});
     await addRoom(711,["Table dirty","Curtain dirty"],{id:b711,status:"rectification",assignedTo:abdullah});
     await addRoom(712,["Floor trap dirty","Fan dirty"],{id:b712,status:"rectification",assignedTo:abdullah});
-    for (let n=416;n<424;n++) await addRoom(n,["Fan dirty"],{status:"cleaning",cleanerId:cleaner});
-    await db.query("insert into checkout_photos(checkout_room_id,uploaded_by,storage_path) values($1,$3,'original-B711.jpg'),($2,$3,'original-B712.jpg')",[b711,b712,admin]);
+    for (const n of [416,426,603,614,708,714,809,812]) await addRoom(n,["Fan dirty"],{status:"cleaning",cleanerId:cleaner});
+    await db.query("insert into checkout_photos(checkout_room_id,uploaded_by,storage_path) values($1,$4,'original-B419.jpg'),($2,$4,'original-B711.jpg'),($3,$4,'original-B712.jpg')",[b419,b711,b712,admin]);
     const before=(await db.query<{id:string;status:string;assigned_to:string|null}>("select * from checkout_rooms order by id")).rows;
     const originalDefects=(await db.query("select * from checkout_defects order by id")).rows;
     const originalPhotos=(await db.query("select * from checkout_photos order by id")).rows;
     await db.exec("reset role");await db.exec(expandedMigration);await login(admin);
     const after=(await db.query<{id:string;status:string;assigned_to:string|null}>("select * from checkout_rooms order by id")).rows;
-    expect(after).toEqual(before.map(room=>[b711,b712].includes(room.id)?{...room,status:"second_inspection",assigned_to:null}:room));
+    expect(after).toEqual(before.map(room=>[b419,b711,b712].includes(room.id)?{...room,status:"second_inspection",assigned_to:null}:room));
     expect((await db.query("select * from checkout_defects order by id")).rows).toEqual(originalDefects);
     expect((await db.query("select * from checkout_photos order by id")).rows).toEqual(originalPhotos);
     const history=(await db.query<{action:string;actor_id:string;from_status:string;to_status:string}>("select * from checkout_history order by checkout_room_id")).rows;
-    expect(history).toHaveLength(2);
+    expect(history).toHaveLength(3);
     for (const entry of history) expect(entry).toMatchObject({action:"cleaning_only_reclassified",actor_id:admin,from_status:"rectification",to_status:"second_inspection"});
     const audit=(await db.query<{operation:string;actor_id:string;previous_data:{status:string;assigned_to:string};new_data:{status:string;assigned_to:null;cleaner_id:null;ready_at:null}}>("select * from super_admin_audit order by entity_id")).rows;
-    expect(audit).toHaveLength(2);
+    expect(audit).toHaveLength(3);
     for (const entry of audit) expect(entry).toMatchObject({operation:"checkout_cleaning_policy_reclassified",actor_id:admin,previous_data:{status:"rectification",assigned_to:abdullah},new_data:{status:"second_inspection",assigned_to:null,cleaner_id:null,ready_at:null}});
     const queued=(await db.query<{queue:{rooms:{id:string}[]}}>("select checkout_housekeeping_queue() queue")).rows[0].queue.rooms;
-    expect(queued.map(room=>room.id).sort()).toEqual([b711,b712].sort());
+    expect(queued.map(room=>room.id).sort()).toEqual([b419,b711,b712].sort());
     const status=await report();expect(status.maintenance_completed).toBe(0);expect(status.cleaner_completed).toBe(0);
     expect(status.rooms.every(room=>room.maintenance_status==="Not required")).toBe(true);
     expect((await db.query("select * from checkout_history where action in ('rectification_completed','cleaning_completed','super_admin_cleaning_completed')")).rows).toHaveLength(0);
@@ -186,11 +188,11 @@ describe("1 December cleaning-only expansion", () => {
 });
 
 describe("cleaning-only checkout routing", () => {
-  it("recognises only the eight complete dirty descriptions and safe nonblank source lines", async () => {
-    for (const description of ["Fan dirty", " TOILET   DIRTY. ", "Floor dirty", "WC dirty!", "Sink dirty", "Curtain dirty", " FLOOR   TRAP DIRTY. ", "Table dirty"]) {
+  it("recognises only the eleven complete dirty descriptions and safe nonblank source lines", async () => {
+    for (const description of ["Fan dirty", " TOILET   DIRTY. ", "Floor dirty", "WC dirty!", "Sink dirty", "Curtain dirty", " FLOOR   TRAP DIRTY. ", "Table dirty", "Door dirty", " WARDROBE   DIRTY! ", "Bed dirty"]) {
       expect((await db.query("select checkout_is_cleaning_only_defect($1) cleaning,checkout_is_repair_defect($1) repair", [description])).rows[0]).toEqual({cleaning:true,repair:false});
     }
-    for (const description of [null,""," ","Unknown","Fan dirty and broken","Floor dirty and moldy","Sink clogged","Toilet leaking","Wall stain","Ceiling moldy","Wall dirty","Ceiling dirty","Floor trap clogged","Table broken","Curtain moldy","Curtains dirty","Bed dirty","Door dirty","Fan dirty B812","Fan dirty\nWindow broken"]) {
+    for (const description of [null,""," ","Unknown","Fan dirty and broken","Floor dirty and moldy","Sink clogged","Toilet leaking","Wall stain","Ceiling moldy","Wall dirty","Ceiling dirty","Floor trap clogged","Table broken","Curtain moldy","Curtains dirty","Mattress dirty","Window dirty","Wardrobe dirty and broken","Bed dirty and moldy","Fan dirty B812","Fan dirty\nWindow broken"]) {
       expect((await db.query("select checkout_is_cleaning_only_defect($1) cleaning,checkout_is_repair_defect($1) repair", [description])).rows[0]).toEqual({cleaning:false,repair:true});
     }
     expect((await db.query("select checkout_is_nonrepair_source(E'\n Fan dirty\nTOILET DIRTY.\r\n') safe,checkout_is_cleaning_only_source(E'No Defect\nFan dirty') cleaning,checkout_is_repair_defect('No Defect') repair")).rows[0]).toEqual({safe:true,cleaning:true,repair:false});

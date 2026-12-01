@@ -3,21 +3,21 @@ import {afterEach,beforeEach,it,expect,vi} from 'vitest';
 import type {ReactNode} from 'react';
 const state = vi.hoisted(() => ({
  actor: { id: 'tech', role: 'maintenance_staff' },
- room: { status: 'rectification', cleaner_id: 'cleaner', inspection_notes: 'Fan dirty\nWindow broken' },
+ room: { status: 'rectification', cleaner_id: 'cleaner', inspection_notes: 'Fan dirty\nDoor dirty\nWardrobe dirty\nBed dirty\nWindow broken' },
 }));
 vi.mock('next/navigation',()=>({notFound:()=>{throw new Error('NOT_FOUND')}}));
 vi.mock('@/lib/auth',()=>({requireRole:async()=>state.actor}));
 vi.mock('@/components/app-shell',()=>({AppShell:({children}:{children:ReactNode})=><main>{children}</main>}));
 vi.mock('../actions',()=>({completeRectification:vi.fn(),completeCleaning:vi.fn(),reportCleaningDefects:vi.fn()}));
 vi.mock('@/lib/supabase/server',()=>({createClient:async()=>({from:(table:string)=>{
- const data=table==='checkout_rooms'?{id:'room',reference_no:'TEST',room_no:'805',assigned_to:'tech',...state.room}:table==='checkout_defects'?[{id:'a',description:'Fan broken',status:'open',source:'utmspace'},{id:'b',description:'Tap leaking',status:'open',source:'utmspace'},{id:'c',description:'Chair',status:'rectified',source:'utmspace'},{id:'clean',description:'Fan dirty',status:'open',source:'utmspace'}]:[];
+ const data=table==='checkout_rooms'?{id:'room',reference_no:'TEST',room_no:'805',assigned_to:'tech',...state.room}:table==='checkout_defects'?[{id:'a',description:'Fan broken',status:'open',source:'utmspace'},{id:'b',description:'Tap leaking',status:'open',source:'utmspace'},{id:'c',description:'Chair',status:'rectified',source:'utmspace'},...['Fan dirty','Door dirty','Wardrobe dirty','Bed dirty'].map((description,i)=>({id:`clean-${i}`,description,status:'open',source:'utmspace'}))]:[];
  const q={select:()=>q,is:()=>q,eq:()=>q,order:()=>q,single:async()=>({data}),then:(resolve:(r:unknown)=>unknown)=>Promise.resolve({data}).then(resolve)};return q;
 }})}));
 import Page from './page';
 vi.mock('./room-sections', () => ({ RoomEvidence: () => null, RoomHistory: () => null }));
 beforeEach(() => {
  state.actor = { id: 'tech', role: 'maintenance_staff' };
- state.room = { status: 'rectification', cleaner_id: 'cleaner', inspection_notes: 'Fan dirty\nWindow broken' };
+ state.room = { status: 'rectification', cleaner_id: 'cleaner', inspection_notes: 'Fan dirty\nDoor dirty\nWardrobe dirty\nBed dirty\nWindow broken' };
 });
 afterEach(cleanup);
 it('offers a separate photo and update submission for each open defect',async()=>{
@@ -25,7 +25,7 @@ it('offers a separate photo and update submission for each open defect',async()=
  const buttons=screen.getAllByRole('button',{name:'Update this defect'});expect(buttons).toHaveLength(2);
  expect(buttons.map(b=>b.closest('form')?.querySelector<HTMLInputElement>('input[name=rectifiedDefects]')?.value)).toEqual(['a','b']);
  for(const button of buttons){const form=button.closest('form')!;expect(form.querySelectorAll('[name=rectifiedDefects]')).toHaveLength(1);expect(form.querySelector('input[type=file][multiple]')).toBeInTheDocument();expect(form.querySelector('input[capture=environment]')).toBeInTheDocument();expect(form.querySelector('textarea')).toBeRequired()}
- expect(screen.queryByText('Fan dirty')).toBeNull();
+ for (const description of ['Fan dirty','Door dirty','Wardrobe dirty','Bed dirty']) expect(screen.queryByText(description)).toBeNull();
  expect(screen.getByText('Window broken')).toBeInTheDocument();
  expect(container.querySelector('form form')).toBeNull();
 });
@@ -34,7 +34,7 @@ it('lets the assigned cleaner report a new defect or complete cleaning', async (
  state.actor = { id: 'cleaner', role: 'cleaner' };
  state.room.status = 'cleaning';
  const { container } = render(await Page({params:Promise.resolve({id:'room'}),searchParams:Promise.resolve({})}));
- expect(screen.getByText('Fan dirty')).toBeInTheDocument();
+ for (const description of ['Fan dirty','Door dirty','Wardrobe dirty','Bed dirty']) expect(screen.getByText(description)).toBeInTheDocument();
  expect(screen.getByRole('button', { name: 'Complete Cleaning' })).toBeInTheDocument();
  fireEvent.click(screen.getByText('Report New Defect'));
  fireEvent.change(screen.getByRole('combobox', { name: 'Defect item' }), { target: { value: 'Lighting' } });

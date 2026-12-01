@@ -283,6 +283,9 @@ describe("conservative Malay finding translation", () => {
     ["Langsir", "Kotor", "Curtain dirty"],
     ["Floor trap", "Kotor", "Floor trap dirty"],
     ["Meja", "Meja kotor", "Table dirty"],
+    ["Pintu", "Kotor", "Door dirty"],
+    ["Almari", "Kotor", "Wardrobe dirty"],
+    ["Katil", "Kotor", "Bed dirty"],
   ])("uses the confirmed December wording for %s / %s", (item, finding, description) => {
     expect(translateCheckoutPdfFinding(item, finding, "B510")).toEqual({ description, title: `${description} B510`, needsReview: false });
   });

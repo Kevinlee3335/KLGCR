@@ -80,7 +80,7 @@ describe("staff dashboard", () => {
   });
 
   it("excludes cleaning-only rooms from the maintenance count", async () => {
-    checkoutQuery = query({ data: [{ id: "clean", utmspace_defects: "Fan dirty\nFloor dirty", defects: [{description:"Fan dirty",status:"open"}] }], error: null });
+    checkoutQuery = query({ data: [{ id: "clean", utmspace_defects: "Fan dirty\nFloor dirty\nDoor dirty\nWardrobe dirty\nBed dirty", defects: ["Fan dirty","Floor dirty","Door dirty","Wardrobe dirty","Bed dirty"].map(description => ({description,status:"open"})) }], error: null });
     expect(await fullPage()).not.toContain("Open assigned rooms");
   });
 
