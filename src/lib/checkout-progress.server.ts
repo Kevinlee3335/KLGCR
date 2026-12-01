@@ -1,3 +1,4 @@
+import { hasUnfinishedPainting } from "./checkout-progress";
 import type { PostgrestError, SupabaseClient } from "@supabase/supabase-js";
 import { checkoutProgress } from "./checkouts";
 import { hasOnlyNonRepairCheckoutNotes } from "./checkout-work-scope";
@@ -55,7 +56,7 @@ export async function loadCheckoutOverviewRooms(db: SupabaseClient) {
 
 async function loadLegacyCheckoutOverviewRooms(db: SupabaseClient) {
   const { data, error } = await db.from("checkout_rooms")
-    .select("id,room_no,status,utmspace_defects,assigned_to,cleaner_id,block:blocks!block_id(code),defects:checkout_defects(description,status,work_scope)")
+    .select("id,room_no,status,utmspace_defects,assigned_to,cleaner_id,block:blocks!block_id(code),defects:checkout_defects(description,status,work_scope),painting:checkout_paint_tasks(status)")
     .is("deleted_at", null).is("batch_archived_at", null);
   const rooms = (data || []) as unknown as LegacyCheckoutProgressRow[];
   return {
@@ -67,7 +68,7 @@ async function loadLegacyCheckoutOverviewRooms(db: SupabaseClient) {
         block_code: room.block?.code ?? "",
         defect_count: total,
         can_assign_maintenance: room.status === "second_inspection" && !room.assigned_to && total > 0,
-        can_assign_cleaner: !room.cleaner_id && ((room.status === "verification" && remaining === 0)
+        can_assign_cleaner: !room.cleaner_id && !hasUnfinishedPainting(room.painting || []) && ((room.status === "verification" && remaining === 0)
           || (room.status === "second_inspection" && total === 0 && hasOnlyNonRepairCheckoutNotes(room.utmspace_defects, room.defects))),
       };
     }),
