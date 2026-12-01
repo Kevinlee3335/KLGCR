@@ -68,7 +68,7 @@ const items: Record<string, string> = {
   tilam: "Mattress", kerusi: "Chair", tingkap: "Window", langsir: "Curtain", kebocoran: "Water leakage",
 };
 const conditions: Record<string, string> = {
-  kotor: "dirty", "meja kotor": "dirty", dirty: "dirty", kulat: "moldy", moldy: "moldy", mouldy: "moldy",
+  kotor: "dirty", dirty: "dirty", kulat: "moldy", moldy: "moldy", mouldy: "moldy",
   "kotor kulat": "dirty and moldy", "kotor dan kulat": "dirty and moldy",
   "cat terkopek dinding kulat": "moldy and paint peeling", "cat terkopek": "paint peeling",
   bocor: "leaking", leaking: "leaking", loose: "loose", berhabuk: "dusty",
@@ -119,11 +119,15 @@ export function translateCheckoutPdfFinding(originalItem: string, originalFindin
   }
 
   let description = "";
-  // Kevin's project wording, confirmed 30 November 2026. "bersihkan" is
-  // intentionally scoped to these source items, not a general defect condition.
-  if (key(itemText) === "kebersihan dinding" && finding === "bersihkan") description = "Wall stain";
+  // Kevin's project wording: single dirty wall/ceiling findings are maintenance,
+  // not cleaning (1 December 2026). Keep compound findings and source text intact.
+  if (item === "Wall" && ["kotor", "dirty", "dinding kotor", "wall dirty"].includes(finding)) description = "Wall stain";
+  else if (item === "Ceiling" && ["kotor", "dirty", "siling kotor", "ceiling dirty"].includes(finding)) description = "Ceiling moldy";
+  // "bersihkan" is scoped to the source items confirmed 30 November 2026.
+  else if (key(itemText) === "kebersihan dinding" && finding === "bersihkan") description = "Wall stain";
   else if (key(itemText) === "kebersihan siling" && finding === "bersihkan") description = "Ceiling moldy";
   else if (item === "Fan" && finding === "kipas kotor") description = "Fan dirty";
+  else if (item === "Table" && finding === "meja kotor") description = "Table dirty";
   else if (["Toilet", "WC"].includes(item) && finding === "tandas kotor") description = `${item} dirty`;
   else if (item === "Room" && ["bilik berbau", "berbau"].includes(finding)) description = "Room bad smell";
   else if (item === "Room" && finding === "hapak") description = "Room musty smell";

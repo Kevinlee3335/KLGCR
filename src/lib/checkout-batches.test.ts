@@ -10,7 +10,7 @@ it('keeps cleaning-only findings in the archive without counting them as mainten
  const s=empty();
  const room={reference_no:'COR',room_no:'101',block:'B',status:'second_inspection',deleted_at:null,created_at:s.batch.started_at,ready_at:null,maintenance_name:null,cleaner_name:null,inspection_checklist:null};
  s.rooms=[{...room,id:'dirty'},{...room,id:'mixed'},{...room,id:'removed',deleted_at:s.batch.closed_at}];
- s.defects=[...['Fan dirty','Toilet dirty','Floor dirty','WC dirty','Sink dirty'].map((description,i)=>({id:'dirty-'+i,checkout_room_id:'dirty',description,status:'open'})),{id:'mixed-dirty',checkout_room_id:'mixed',description:'Fan dirty',status:'open'},{id:'real',checkout_room_id:'mixed',description:'Table dirty',status:'open'},{id:'removed',checkout_room_id:'removed',description:'Wall moldy',status:'open'}];
+ s.defects=[...['Fan dirty','Toilet dirty','Floor dirty','WC dirty','Sink dirty','Curtain dirty','Floor trap dirty','Table dirty'].map((description,i)=>({id:'dirty-'+i,checkout_room_id:'dirty',description,status:'open'})),{id:'mixed-dirty',checkout_room_id:'mixed',description:'Fan dirty',status:'open'},{id:'real',checkout_room_id:'mixed',description:'Door dirty',status:'open'},{id:'removed',checkout_room_id:'removed',description:'Wall moldy',status:'open'}];
  const original=JSON.stringify(s);
  expect(batchSummary(s)).toEqual({total:2,ready:0,repairRooms:1,defects:1,cleaned:0,removed:1});
  expect(JSON.stringify(s)).toBe(original);

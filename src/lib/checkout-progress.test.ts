@@ -8,20 +8,20 @@ describe("check-out repair progress",()=>{
 });
 
 describe("confirmed cleaning-only classification",()=>{
- it.each(["Fan dirty","Toilet dirty","Floor dirty","WC dirty","Sink dirty","  FAN\t  DIRTY!  "])("excludes only %s from maintenance progress",description=>{
+ it.each(["Fan dirty","Toilet dirty","Floor dirty","WC dirty","Sink dirty","Curtain dirty","Floor trap dirty","Table dirty","  FAN\t  DIRTY!  "," FLOOR\tTRAP   dirty. "])("excludes only %s from maintenance progress",description=>{
   expect(isHousekeepingDefect({description})).toBe(true);
   expect(isRepairDefect({description})).toBe(false);
   expect(checkoutProgress([{description,status:"open"}])).toEqual({total:0,completed:0,remaining:0,percent:100});
  });
- it.each(["Table dirty","Wardrobe dirty","Fan dirty and noisy","Toilet dirty and moldy","WC clogged","Sink leaking","Floor moldy","Floor dirty / sink leaking","","No Defect"])("does not treat %s as an approved dirty finding",description=>{
+ it.each(["Door dirty","Wardrobe dirty","Bed dirty","Ceiling dirty","Wall dirty","Fan dirty and noisy","Toilet dirty and moldy","Curtain dirty and torn","Floor trap dirty and clogged","Table dirty and broken","WC clogged","Sink leaking","Floor moldy","Floor dirty / sink leaking","","No Defect"])("does not treat %s as an approved dirty finding",description=>{
   expect(isHousekeepingDefect({description})).toBe(false);
   expect(isRepairDefect({description})).toBe(description!=="No Defect");
  });
  it("requires every source note and actual defect to be free of repairs",()=>{
-  const notes="FAN DIRTY\r\n\nToilet dirty.\nFloor dirty\nWC dirty!\nSink dirty";
+  const notes="FAN DIRTY\r\n\nToilet dirty.\nFloor dirty\nWC dirty!\nSink dirty\nCurtain dirty\nFloor trap dirty\nTable dirty";
   expect(hasOnlyHousekeepingNotes(notes)).toBe(true);
   expect(hasOnlyHousekeepingNotes("No Defect")).toBe(true);
-  expect(hasOnlyHousekeepingNotes(notes+"\nTable dirty")).toBe(false);
+  expect(hasOnlyHousekeepingNotes(notes+"\nDoor dirty")).toBe(false);
   expect(hasOnlyHousekeepingNotes(notes+"\nWall moldy")).toBe(false);
   expect(hasOnlyHousekeepingNotes("Fan dirty; Sink dirty")).toBe(false);
   expect(hasOnlyHousekeepingNotes(" \r\n ")).toBe(false);

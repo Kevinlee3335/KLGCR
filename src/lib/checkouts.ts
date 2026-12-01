@@ -3,9 +3,9 @@ export type CheckoutStatus = typeof checkoutStatuses[number];
 export const checkoutStatusLabel: Record<CheckoutStatus,string> = {second_inspection:"Second inspection",rectification:"Rectification",cleaning:"Cleaning",verification:"Admin verification",ready_for_occupancy:"Ready for Occupancy"};
 export type CheckoutRoom = {id:string;reference_no:string;room_no:string;utmspace_defects:string;inspection_notes:string|null;status:CheckoutStatus;assigned_to:string|null;cleaner_id:string|null;created_at:string;ready_at:string|null;occupancy_pax?:number|null;block:{code:string}|null;assignee:{full_name:string}|null;cleaner:{full_name:string}|null};
 
-/** Kevin's confirmed cleaning-only list. Extra faults or qualifiers stay repair work. */
+/** Kevin's eight cleaning-only items, confirmed 1 December 2026. Extra faults stay repairs. */
 export function isHousekeepingDefect(defect: {description:string}) {
- return /^(?:fan|toilet|floor|wc|sink) dirty[.!]?$/i.test(defect.description.trim().replace(/\s+/g," "));
+ return /^(?:fan|toilet|floor|wc|sink|curtain|floor trap|table) dirty[.!]?$/i.test(defect.description.trim().replace(/\s+/g," "));
 }
 // Original No Defect and cleaning-only entries remain in the register for audit.
 export function isRepairDefect(defect: {description:string}) {

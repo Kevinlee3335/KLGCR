@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { FileText, LoaderCircle, Trash2, Undo2, Upload, X } from "lucide-react";
 import { prepareCheckoutPdfRoom, finishCheckoutPdfRoom } from "@/app/(dashboard)/admin/checkouts/pdf-actions";
-import { checkoutPdfGeneratedTitle, isCheckoutPdfPlaceholderTitle, type CheckoutPdfRoomInput } from "@/lib/checkout-pdf-import";
+import { canonicalCheckoutPdfDescription, checkoutPdfGeneratedTitle, isCheckoutPdfPlaceholderTitle, type CheckoutPdfRoomInput } from "@/lib/checkout-pdf-import";
 import type { CheckoutPdfBrowserResult, CheckoutPdfPhoto } from "@/lib/checkout-pdf-browser";
 import { MAX_CHECKOUT_PDF_BYTES, MAX_CHECKOUT_PDF_MB } from "@/lib/checkout-pdf-limits";
 import { CHECKOUT_PHOTO_UPLOAD_CONCURRENCY, mapCheckoutPhotos } from "@/lib/checkout-photo-uploads";
@@ -141,6 +141,12 @@ export function CheckoutPdfImport({ blocks }: { blocks: { id: number; code: stri
     } : defect) } : room) } : current);
   }
 
+  function finishEnglishDescription(key: string, sourceId: string, value: string) {
+    // Wait for the completed edit, so typing a compound finding is not interrupted.
+    const description = canonicalCheckoutPdfDescription(value);
+    if (description !== value) updateEnglish(key, sourceId, "description", description);
+  }
+
   function toggleDefect(room: Room, sourceId: string) {
     if (busy || outcomes[roomKey(room)]) return;
     const key = defectKey(room, sourceId);
@@ -247,7 +253,7 @@ export function CheckoutPdfImport({ blocks }: { blocks: { id: number; code: stri
 
   return <section className={`panel checkout-create ${styles.panel}`} aria-labelledby="checkout-pdf-title">
     <div className={styles.head}>
-      <div><p className={styles.eyebrow}>UTMSPACE report</p><h3 id="checkout-pdf-title">Upload PDF · Create Defect Forms</h3><p>Review room numbers, English descriptions and photos, then create the selected rooms. Rooms with only Fan, Toilet, Floor, WC or Sink dirty go directly to Assign Cleaner; other defects follow maintenance.</p></div>
+      <div><p className={styles.eyebrow}>UTMSPACE report</p><h3 id="checkout-pdf-title">Upload PDF · Create Defect Forms</h3><p>Review room numbers, English descriptions and photos, then create the selected rooms. Rooms with only Fan, Toilet, Floor, WC, Sink, Curtain, Floor trap or Table dirty go directly to Assign Cleaner; other defects follow maintenance.</p></div>
       <button type="button" className="button" disabled={busy} onClick={() => { if (fileInput.current) fileInput.current.value = ""; fileInput.current?.click(); }}><Upload size={18}/>Upload PDF</button>
     </div>
     <input ref={fileInput} className={styles.fileInput} type="file" accept=".pdf,application/pdf" aria-label="UTMSPACE PDF report" disabled={busy} onChange={event => void selectFile(event.target.files?.[0])}/>
@@ -278,7 +284,7 @@ export function CheckoutPdfImport({ blocks }: { blocks: { id: number; code: stri
               <div className={styles.defectHead}><strong>{defect.sourceId}</strong><span>PDF page {defect.pageNumber}</span><button type="button" className="button secondary" disabled={saving || Boolean(outcome)} aria-label={`Delete report ${defect.sourceId} in ${room.roomNo}`} onClick={() => toggleDefect(room, defect.sourceId)}><Trash2 size={16}/>Delete report</button></div>
               <CheckoutFurnitureOwner blockCode={room.blockCode} roomNo={room.roomNo} originalItem={defect.originalItem} conflictingItems={defect.conflictingDetails?.map(detail => detail.originalItem)}/>
               <label className={styles.englishField}>Defect title<input aria-label={`Defect title ${defect.sourceId}`} value={defect.title} maxLength={240} disabled={saving || Boolean(outcome)} onChange={event => updateEnglish(key, defect.sourceId, "title", event.target.value)}/></label>
-              <label className={styles.englishField}>English defect description<textarea aria-label={`English defect description ${defect.sourceId}`} value={defect.description} maxLength={2000} rows={2} disabled={saving || Boolean(outcome)} onChange={event => updateEnglish(key, defect.sourceId, "description", event.target.value)}/></label>
+              <label className={styles.englishField}>English defect description<textarea aria-label={`English defect description ${defect.sourceId}`} value={defect.description} maxLength={2000} rows={2} disabled={saving || Boolean(outcome)} onChange={event => updateEnglish(key, defect.sourceId, "description", event.target.value)} onBlur={event => finishEnglishDescription(key, defect.sourceId, event.target.value)}/></label>
               {defect.needsReview && <>{defect.reviewReason && <p className={styles.reviewReason}>{defect.reviewReason}</p>}<label className={styles.reviewCheck}><input type="checkbox" checked={checkedEnglish.has(defectKey(room, defect.sourceId))} disabled={saving || Boolean(outcome)} onChange={event => setCheckedEnglish(current => { const next = new Set(current), reviewKey = defectKey(room, defect.sourceId); if (event.target.checked) next.add(reviewKey); else next.delete(reviewKey); return next; })}/><span>Check and confirm the English wording for this item.</span></label></>}
               <details className={styles.original}><summary>Original report details</summary><dl><div><dt>Item</dt><dd>{defect.originalItem}</dd></div><div><dt>Finding</dt><dd>{defect.originalFinding}</dd></div>{defect.originalAction && <div><dt>Source action / note</dt><dd>{defect.originalAction}</dd></div>}<div><dt>Source status</dt><dd>{defect.sourceStatus || "Not specified"}</dd></div>{defect.inspectionId && <div><dt>Inspection reference</dt><dd>{defect.inspectionId}</dd></div>}{defect.reportedDate && <div><dt>Reported date</dt><dd>{defect.reportedDate}</dd></div>}</dl>{defect.conflictingDetails?.map((detail, index) => <div className={styles.conflict} key={`${detail.pageNumber}:${index}`}><strong>Additional conflicting report entry · PDF page {detail.pageNumber}</strong><dl><div><dt>Item</dt><dd>{detail.originalItem}</dd></div><div><dt>Finding</dt><dd>{detail.originalFinding}</dd></div>{detail.originalAction && <div><dt>Source action / note</dt><dd>{detail.originalAction}</dd></div>}<div><dt>Source status</dt><dd>{detail.sourceStatus || "Not specified"}</dd></div></dl></div>)}</details>
               {defect.photos.length ? <div className={styles.photos}>{defect.photos.map((photo, index) => <SourcePhoto key={`${defect.sourceId}:${index}`} photo={photo} title={defect.title} onOpen={() => setZoom({ photo, title: defect.title })}/>)}</div> : <p className={styles.noPhoto}>No photo included for this item in the PDF.</p>}

@@ -5,7 +5,10 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 const id = (value: number) => `00000000-0000-4000-8000-${String(value).padStart(12, "0")}`;
 const admin=id(1), coordinator=id(2), cleaner=id(3), otherCleaner=id(4), worker=id(5);
+const abdullah="5ef5b933-d80a-46c5-b91b-50e13fae78fe";
+const b711="39bac2aa-28ad-4d60-b836-effa74e52467", b712="16d3b94b-702c-4fcf-b858-cb0146aa60b7";
 const migration=readFileSync("supabase/migrations/20261130074555_checkout_cleaning_only_routing.sql", "utf8");
+const expandedMigration=readFileSync("supabase/migrations/20261201040506_checkout_cleaning_only_eight_categories.sql", "utf8");
 const fixture=String.raw`
 create role anon;create role authenticated;create schema auth;create schema storage;
 create function auth.uid() returns uuid language sql as $$select nullif(current_setting('app.uid',true),'')::uuid$$;
@@ -47,17 +50,18 @@ insert into profiles(id,full_name,role,username,is_active,deleted_at) values
 ('00000000-0000-4000-8000-000000000006','Inactive Worker','maintenance_staff','inactive',false,null),
 ('00000000-0000-4000-8000-000000000007','Viewer','management_viewer','viewer',true,null),
 ('00000000-0000-4000-8000-000000000008','Deleted Worker','maintenance_staff','deleted',true,now()),
-('00000000-0000-4000-8000-000000000009','Inactive Cleaner','cleaner','inactivecleaner',false,null);
+('00000000-0000-4000-8000-000000000009','Inactive Cleaner','cleaner','inactivecleaner',false,null),
+('5ef5b933-d80a-46c5-b91b-50e13fae78fe','Abdullah','maintenance_staff','abdullah',true,null);
 insert into blocks values(1,'A'),(2,'B'),(3,'C'),(4,'D');
 `;
 
 let db: PGlite;
 let originalProgressColumns: unknown[];
 const login = async (actor: string) => { await db.exec(`set role authenticated;set app.uid='${actor}'`); };
-async function addRoom(n: number, findings: string[], options: {status?: string; source?: string; roomNo?: string} = {}) {
-  const room=id(n);
-  await db.query("insert into checkout_rooms(id,reference_no,block_id,room_no,status,utmspace_defects,created_by) values($1,$2,2,$3,$4::checkout_status,$5,$6)",
-    [room, `REF-${n}`, options.roomNo || `B${n}`, options.status || "second_inspection", options.source ?? findings.join("\n"), admin]);
+async function addRoom(n: number, findings: string[], options: {id?:string;status?: string;source?: string;roomNo?: string;assignedTo?:string;cleanerId?:string} = {}) {
+  const room=options.id || id(n);
+  await db.query("insert into checkout_rooms(id,reference_no,block_id,room_no,status,utmspace_defects,created_by,assigned_to,cleaner_id) values($1,$2,2,$3,$4::checkout_status,$5,$6,$7,$8)",
+    [room, `REF-${n}`, options.roomNo || `B${n}`, options.status || "second_inspection", options.source ?? findings.join("\n"), admin,options.assignedTo || null,options.cleanerId || null]);
   for (const description of findings) await db.query("insert into checkout_defects(checkout_room_id,description,created_by,utmspace_pdf_source) values($1,$2,$3,'{\"sourceId\":\"DF-2026-0001\",\"pageNumber\":60}')", [room,description,admin]);
   return room;
 }
@@ -77,20 +81,116 @@ beforeAll(async () => {
   const guard=painting.match(/create or replace function public\.checkout_paint_readiness_guard\(\)[\s\S]*?end \$\$;/)![0];
   await db.exec(guard+"\ncreate trigger checkout_paint_ready_guard before update of status on public.checkout_rooms for each row execute function public.checkout_paint_readiness_guard();");
   await db.exec(migration);
+  await db.exec(expandedMigration);
   await db.exec("grant usage on schema public,auth to authenticated;grant select,insert,update on all tables in schema public to authenticated;grant usage,select on all sequences in schema public to authenticated;");
 },30_000);
 afterAll(async () => { await db?.close(); });
 beforeEach(async () => {
-  await db.exec("reset role;truncate checkout_rooms,checkout_defects,checkout_photos,checkout_history,checkout_paint_tasks,material_requests,material_request_items,super_admin_audit,checkout_batches cascade;insert into checkout_batches(name) values('Regression batch');");
+  await db.exec("reset role;truncate checkout_rooms,checkout_defects,checkout_photos,checkout_history,checkout_paint_tasks,material_requests,material_request_items,inventory_issue_history,super_admin_audit,checkout_batches cascade;insert into checkout_batches(name) values('Regression batch');");
+  await db.query("update profiles set is_active=true where id=$1",[admin]);
   await login(admin);
 });
 
+describe("1 December cleaning-only expansion", () => {
+  it.each(["Curtain dirty","Floor trap dirty","Table dirty"])("routes %s through the existing cleaner workflow and retains the source evidence", async description => {
+    const room=await addRoom(711,[description]);
+    const original=await defects(room);
+    expect((await db.query("select defect_count,progress_status,can_assign_cleaner,can_assign_maintenance from checkout_room_progress where id=$1",[room])).rows[0]).toEqual({defect_count:0,progress_status:"cleaning_only_cleaner",can_assign_cleaner:true,can_assign_maintenance:false});
+    await expect(db.query("select bulk_assign_checkout_rooms($1,$2,'maintenance')",[[room],worker])).rejects.toThrow("awaiting maintenance");
+    await db.query("select assign_checkout_cleaner($1,$2)",[room,cleaner]);
+    expect((await state(room)).status).toBe("cleaning");
+    await login(cleaner);await db.query("select complete_checkout_cleaning($1)",[room]);await login(admin);
+    expect((await state(room)).status).toBe("ready_for_occupancy");
+    expect(await defects(room)).toEqual(original);
+    const status=await report();expect(status.maintenance_completed).toBe(0);expect(status.cleaner_completed).toBe(1);
+    expect(status.rooms[0].maintenance_status).toBe("Not required");
+    const batch=(await db.query<{id:string}>("select id from checkout_batches")).rows[0].id;
+    await expect(db.query("select prepare_checkout_batch_close($1)",[batch])).resolves.toBeDefined();
+  });
+
+  it("reclassifies only the two audited assignments, preserves eight active cleaner tasks and every source row/photo, and is idempotent", async () => {
+    await addRoom(711,["Table dirty","Curtain dirty"],{id:b711,status:"rectification",assignedTo:abdullah});
+    await addRoom(712,["Floor trap dirty","Fan dirty"],{id:b712,status:"rectification",assignedTo:abdullah});
+    for (let n=416;n<424;n++) await addRoom(n,["Fan dirty"],{status:"cleaning",cleanerId:cleaner});
+    await db.query("insert into checkout_photos(checkout_room_id,uploaded_by,storage_path) values($1,$3,'original-B711.jpg'),($2,$3,'original-B712.jpg')",[b711,b712,admin]);
+    const before=(await db.query<{id:string;status:string;assigned_to:string|null}>("select * from checkout_rooms order by id")).rows;
+    const originalDefects=(await db.query("select * from checkout_defects order by id")).rows;
+    const originalPhotos=(await db.query("select * from checkout_photos order by id")).rows;
+    await db.exec("reset role");await db.exec(expandedMigration);await login(admin);
+    const after=(await db.query<{id:string;status:string;assigned_to:string|null}>("select * from checkout_rooms order by id")).rows;
+    expect(after).toEqual(before.map(room=>[b711,b712].includes(room.id)?{...room,status:"second_inspection",assigned_to:null}:room));
+    expect((await db.query("select * from checkout_defects order by id")).rows).toEqual(originalDefects);
+    expect((await db.query("select * from checkout_photos order by id")).rows).toEqual(originalPhotos);
+    const history=(await db.query<{action:string;actor_id:string;from_status:string;to_status:string}>("select * from checkout_history order by checkout_room_id")).rows;
+    expect(history).toHaveLength(2);
+    for (const entry of history) expect(entry).toMatchObject({action:"cleaning_only_reclassified",actor_id:admin,from_status:"rectification",to_status:"second_inspection"});
+    const audit=(await db.query<{operation:string;actor_id:string;previous_data:{status:string;assigned_to:string};new_data:{status:string;assigned_to:null;cleaner_id:null;ready_at:null}}>("select * from super_admin_audit order by entity_id")).rows;
+    expect(audit).toHaveLength(2);
+    for (const entry of audit) expect(entry).toMatchObject({operation:"checkout_cleaning_policy_reclassified",actor_id:admin,previous_data:{status:"rectification",assigned_to:abdullah},new_data:{status:"second_inspection",assigned_to:null,cleaner_id:null,ready_at:null}});
+    const queued=(await db.query<{queue:{rooms:{id:string}[]}}>("select checkout_housekeeping_queue() queue")).rows[0].queue.rooms;
+    expect(queued.map(room=>room.id).sort()).toEqual([b711,b712].sort());
+    const status=await report();expect(status.maintenance_completed).toBe(0);expect(status.cleaner_completed).toBe(0);
+    expect(status.rooms.every(room=>room.maintenance_status==="Not required")).toBe(true);
+    expect((await db.query("select * from checkout_history where action in ('rectification_completed','cleaning_completed','super_admin_cleaning_completed')")).rows).toHaveLength(0);
+    await db.exec("reset role");await db.exec(expandedMigration);await login(admin);
+    expect((await db.query("select * from checkout_rooms order by id")).rows).toEqual(after);
+    expect((await db.query("select * from checkout_history order by checkout_room_id")).rows).toEqual(history);
+    expect((await db.query("select * from super_admin_audit order by entity_id")).rows).toEqual(audit);
+  });
+
+  it.each([
+    ["an existing cleaner","update checkout_rooms set status='cleaning',cleaner_id='00000000-0000-4000-8000-000000000003' where id=$1"],
+    ["a different maintenance assignee","update checkout_rooms set assigned_to='00000000-0000-4000-8000-000000000005' where id=$1"],
+    ["an unknown original source line","update checkout_rooms set utmspace_defects=E'Table dirty\nUnknown' where id=$1"],
+    ["an open repair","insert into checkout_defects(checkout_room_id,description) values($1,'Ceiling moldy')"],
+    ["a rectified repair","insert into checkout_defects(checkout_room_id,description,status) values($1,'Window broken','rectified')"],
+    ["painting work","insert into checkout_paint_tasks(checkout_room_id,status) values($1,'assigned')"],
+    ["a material request","insert into material_requests(checkout_room_id,status) values($1,'pending')"],
+    ["issued material","insert into inventory_issue_history(checkout_room_id,qty) values($1,1)"],
+    ["previous completed work","insert into checkout_history(checkout_room_id,actor_id,action) values($1,'00000000-0000-4000-8000-000000000001','rectification_completed')"],
+    ["a ready timestamp","update checkout_rooms set ready_at=now() where id=$1"],
+    ["a deleted record","update checkout_rooms set deleted_at=now() where id=$1"],
+    ["a different room number","update checkout_rooms set room_no='B710' where id=$1"],
+    ["a different block","update checkout_rooms set block_id=1 where id=$1"],
+    ["no formal cleaning findings","delete from checkout_defects where checkout_room_id=$1"],
+  ])("does not reclassify an audited identity after it acquires %s", async (_condition, change) => {
+    await addRoom(711,["Table dirty"],{id:b711,status:"rectification",assignedTo:abdullah});
+    await db.exec("reset role");
+    await db.query(change,[b711]);
+    const before=(await db.query("select * from checkout_rooms where id=$1",[b711])).rows;
+    const history=(await db.query("select * from checkout_history")).rows;
+    await db.exec("reset role");await db.exec(expandedMigration);await login(admin);
+    expect((await db.query("select * from checkout_rooms where id=$1",[b711])).rows).toEqual(before);
+    expect((await db.query("select * from checkout_history")).rows).toEqual(history);
+    expect((await db.query("select * from super_admin_audit")).rows).toHaveLength(0);
+  });
+
+  it("leaves a record in a closing batch untouched", async () => {
+    await addRoom(711,["Curtain dirty"],{id:b711,status:"rectification",assignedTo:abdullah});
+    await db.exec("reset role;update checkout_batches set state='closing'");
+    const before=await state(b711);
+    await db.exec(expandedMigration);
+    expect(await state(b711)).toEqual(before);
+    expect((await db.query("select * from checkout_history")).rows).toHaveLength(0);
+  });
+
+  it("refuses an unattributed data correction but permits a fresh database with no audited target records", async () => {
+    await addRoom(711,["Table dirty"],{id:b711,status:"rectification",assignedTo:abdullah});
+    await db.exec("reset role");await db.query("update profiles set is_active=false where id=$1",[admin]);
+    await expect(db.exec(expandedMigration)).rejects.toThrow("Active requesting administrator not found");
+    expect(await state(b711)).toMatchObject({status:"rectification",assigned_to:abdullah,cleaner_id:null,ready_at:null});
+    expect((await db.query("select * from checkout_history")).rows).toHaveLength(0);
+    await db.exec("truncate checkout_rooms,checkout_defects,checkout_photos,checkout_history cascade");
+    await expect(db.exec(expandedMigration)).resolves.toBeDefined();
+  });
+});
+
 describe("cleaning-only checkout routing", () => {
-  it("recognises only the five complete dirty descriptions and safe nonblank source lines", async () => {
-    for (const description of ["Fan dirty", " TOILET   DIRTY. ", "Floor dirty", "WC dirty!", "Sink dirty"]) {
+  it("recognises only the eight complete dirty descriptions and safe nonblank source lines", async () => {
+    for (const description of ["Fan dirty", " TOILET   DIRTY. ", "Floor dirty", "WC dirty!", "Sink dirty", "Curtain dirty", " FLOOR   TRAP DIRTY. ", "Table dirty"]) {
       expect((await db.query("select checkout_is_cleaning_only_defect($1) cleaning,checkout_is_repair_defect($1) repair", [description])).rows[0]).toEqual({cleaning:true,repair:false});
     }
-    for (const description of [null,""," ","Unknown","Fan dirty and broken","Floor dirty and moldy","Sink clogged","Toilet leaking","Wall stain","Ceiling moldy","Fan dirty B812","Fan dirty\nWindow broken"]) {
+    for (const description of [null,""," ","Unknown","Fan dirty and broken","Floor dirty and moldy","Sink clogged","Toilet leaking","Wall stain","Ceiling moldy","Wall dirty","Ceiling dirty","Floor trap clogged","Table broken","Curtain moldy","Curtains dirty","Bed dirty","Door dirty","Fan dirty B812","Fan dirty\nWindow broken"]) {
       expect((await db.query("select checkout_is_cleaning_only_defect($1) cleaning,checkout_is_repair_defect($1) repair", [description])).rows[0]).toEqual({cleaning:false,repair:true});
     }
     expect((await db.query("select checkout_is_nonrepair_source(E'\n Fan dirty\nTOILET DIRTY.\r\n') safe,checkout_is_cleaning_only_source(E'No Defect\nFan dirty') cleaning,checkout_is_repair_defect('No Defect') repair")).rows[0]).toEqual({safe:true,cleaning:true,repair:false});
@@ -98,6 +198,8 @@ describe("cleaning-only checkout routing", () => {
       expect((await db.query<{safe:boolean}>("select checkout_is_nonrepair_source($1) safe", [source])).rows[0].safe).toBe(false);
     }
     expect((await db.query("select provolatile,prosecdef,proconfig from pg_proc where oid='public.checkout_is_repair_defect(text)'::regprocedure")).rows[0]).toEqual({provolatile:"i",prosecdef:false,proconfig:['search_path=""']});
+    expect((await db.query("select provolatile,prosecdef,proconfig from pg_proc where oid='public.checkout_is_cleaning_only_defect(text)'::regprocedure")).rows[0]).toEqual({provolatile:"i",prosecdef:false,proconfig:['search_path=""']});
+    expect((await db.query("select has_function_privilege('anon','public.checkout_is_cleaning_only_defect(text)','execute') anon,has_function_privilege('authenticated','public.checkout_is_cleaning_only_defect(text)','execute') authenticated")).rows[0]).toEqual({anon:false,authenticated:true});
     expect((await db.query("select has_function_privilege('anon','public.complete_checkout_cleaning(uuid,text)','execute') anon,has_function_privilege('authenticated','public.complete_checkout_cleaning(uuid,text)','execute') authenticated")).rows[0]).toEqual({anon:false,authenticated:true});
   });
 

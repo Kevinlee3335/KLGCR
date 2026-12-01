@@ -66,6 +66,47 @@ it("shows a review without creating any room or uploading any evidence", async (
   expect(state.prepare).not.toHaveBeenCalled(); expect(state.finish).not.toHaveBeenCalled(); expect(state.upload).not.toHaveBeenCalled();
 });
 
+it.each([
+  ["Ceiling dirty", "Ceiling moldy", "Kebersihan Siling"],
+  ["Wall dirty", "Wall stain", "Kebersihan Dinding"],
+])("shows the confirmed wording after finishing a %s edit and saves it with the original evidence", async (description, expected, originalItem) => {
+  const source = report(); source.rooms[0].defects[0].originalItem = originalItem;
+  source.rooms[0].defects[0].originalFinding = "Kotor";
+  state.read.mockResolvedValue(source);
+  render(<CheckoutPdfImport blocks={[{ id: 1, code: "A" }]} />); choose();
+  const field = await screen.findByRole("textbox", { name: "English defect description DF-2026-0072" });
+  fireEvent.change(field, { target: { value: description } }); fireEvent.blur(field);
+  expect(field).toHaveValue(expected);
+  expect(screen.getByRole("textbox", { name: "Defect title DF-2026-0072" })).toHaveValue(`${expected} A103`);
+  fireEvent.click(screen.getByRole("button", { name: "Create Defect Forms (1 room)" }));
+  await waitFor(() => expect(state.finish).toHaveBeenCalledTimes(1));
+  expect(state.prepare.mock.calls[0][0].defects[0]).toMatchObject({ description: expected, title: `${expected} A103`, originalItem, originalFinding: "Kotor" });
+  expect(state.upload).toHaveBeenCalledTimes(1);
+});
+
+it("does not interrupt typing a compound finding or overwrite an explicit custom title", async () => {
+  await preview();
+  const field = screen.getByRole("textbox", { name: "English defect description DF-2026-0072" });
+  fireEvent.change(field, { target: { value: "Wall dirty" } });
+  expect(field).toHaveValue("Wall dirty");
+  fireEvent.change(field, { target: { value: "Wall dirty and paint peeling" } }); fireEvent.blur(field);
+  expect(field).toHaveValue("Wall dirty and paint peeling");
+  const title = screen.getByRole("textbox", { name: "Defect title DF-2026-0072" });
+  fireEvent.change(title, { target: { value: "Inspect above the bed A103" } });
+  fireEvent.change(field, { target: { value: "Ceiling dirty" } }); fireEvent.blur(field);
+  expect(field).toHaveValue("Ceiling moldy");
+  expect(title).toHaveValue("Inspect above the bed A103");
+});
+
+it("canonicalizes an exact dirty edit on save even when no blur event ran", async () => {
+  await preview();
+  fireEvent.change(screen.getByRole("textbox", { name: "English defect description DF-2026-0072" }), { target: { value: "Wall dirty" } });
+  fireEvent.click(screen.getByRole("button", { name: "Create Defect Forms (1 room)" }));
+  await waitFor(() => expect(state.finish).toHaveBeenCalledTimes(1));
+  expect(state.prepare.mock.calls[0][0].defects[0]).toMatchObject({ description: "Wall stain", title: "Wall stain A103" });
+  expect(state.finish.mock.calls[0][0].defects[0]).toMatchObject({ description: "Wall stain", title: "Wall stain A103" });
+});
+
 it("shows room-specific furniture ownership from the source item and keeps the import decision with Admin", async () => {
   const source = report();
   source.rooms = [

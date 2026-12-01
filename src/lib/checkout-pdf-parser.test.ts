@@ -272,6 +272,41 @@ describe("independent room-report completeness reconciliation", () => {
 
 describe("conservative Malay finding translation", () => {
   it.each([
+    ["Kebersihan Siling", "Kotor", "Ceiling moldy"],
+    ["Siling", "DIRTY", "Ceiling moldy"],
+    ["Ceiling", "ceiling dirty", "Ceiling moldy"],
+    ["Kebersihan Siling", "siling kotor", "Ceiling moldy"],
+    ["Kebersihan Dinding", "KOTOR", "Wall stain"],
+    ["Dinding", "dirty", "Wall stain"],
+    ["Wall", "wall dirty", "Wall stain"],
+    ["Kebersihan Dinding", "dinding kotor", "Wall stain"],
+    ["Langsir", "Kotor", "Curtain dirty"],
+    ["Floor trap", "Kotor", "Floor trap dirty"],
+    ["Meja", "Meja kotor", "Table dirty"],
+  ])("uses the confirmed December wording for %s / %s", (item, finding, description) => {
+    expect(translateCheckoutPdfFinding(item, finding, "B510")).toEqual({ description, title: `${description} B510`, needsReview: false });
+  });
+
+  it("retains original Kotor findings while displaying wall stain and ceiling moldy as maintenance work", () => {
+    const result = parseCheckoutPdfPages([page(1, [
+      ...detail("DF-2026-0001", "B510", "Kebersihan Dinding", "Kotor"),
+      ...detail("DF-2026-0002", "B510", "Kebersihan Siling", "Kotor"),
+    ])]);
+    expect(result.rooms[0].defects.map(defect => ({ item: defect.originalItem, finding: defect.originalFinding, description: defect.description }))).toEqual([
+      { item: "Kebersihan Dinding", finding: "Kotor", description: "Wall stain" },
+      { item: "Kebersihan Siling", finding: "Kotor", description: "Ceiling moldy" },
+    ]);
+  });
+
+  it("does not collapse compound or mismatched findings into a single dirty category", () => {
+    expect(translateCheckoutPdfFinding("Kebersihan Dinding", "Kotor dan kulat", "B510").description).toBe("Wall dirty and moldy");
+    expect(translateCheckoutPdfFinding("Kebersihan Siling", "Kotor dan kulat", "B510").description).toBe("Ceiling dirty and moldy");
+    for (const [item, finding] of [["Kebersihan Dinding", "Siling kotor"], ["Kebersihan Siling", "Dinding kotor"], ["Curtain", "Meja kotor"], ["Wall", "Dirty and leaking"]]) {
+      expect(translateCheckoutPdfFinding(item, finding, "B510")).toMatchObject({ description: "", needsReview: true });
+    }
+  });
+
+  it.each([
     ["Kebersihan Dinding", "bersihkan", "Wall stain"],
     ["  KEBERSIHAN\u00a0 DINDING ", " BERSIHKAN. ", "Wall stain"],
     ["Kebersihan Siling", "bersihkan", "Ceiling moldy"],

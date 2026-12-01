@@ -45,13 +45,18 @@ export const checkoutPdfRoomSchema = z.object({
   }
 }).transform(room => ({
   ...room,
-  // Also cover submissions from browser tabs opened before the editor fix.
-  defects: room.defects.map(defect => ({
-    ...defect,
-    title: isCheckoutPdfPlaceholderTitle(defect.title)
-      ? checkoutPdfGeneratedTitle(defect.description, canonicalCheckoutPdfRoom(room.roomNo, room.blockCode))
-      : defect.title,
-  })),
+  // Also cover old browser tabs and direct JSON submissions at the server boundary.
+  defects: room.defects.map(defect => {
+    const roomNo = canonicalCheckoutPdfRoom(room.roomNo, room.blockCode);
+    const description = canonicalCheckoutPdfDescription(defect.description);
+    const originalAutoTitle = checkoutPdfGeneratedTitle(defect.description, roomNo);
+    const sameTitle = (value: string) => value.trim().replace(/\s+/g, " ").toLowerCase();
+    const regenerateTitle = isCheckoutPdfPlaceholderTitle(defect.title)
+      || (description !== defect.description && sameTitle(defect.title) === sameTitle(originalAutoTitle));
+    return { ...defect, description,
+      title: regenerateTitle ? checkoutPdfGeneratedTitle(description, roomNo) : defect.title,
+    };
+  }),
 }));
 
 export type CheckoutPdfRoomInput = z.infer<typeof checkoutPdfRoomSchema>;
@@ -61,6 +66,14 @@ export type CheckoutPdfUploadedPhoto = { path: string; sourceId: string; photoIn
 export function canonicalCheckoutPdfRoom(value: string, blockCode: string) {
   const normalized = value.toUpperCase().replace(/[^A-Z0-9]/g, "");
   return normalized.startsWith(blockCode) ? normalized : blockCode + normalized;
+}
+
+/** Only Kevin's two exact English wording corrections; custom details stay intact. */
+export function canonicalCheckoutPdfDescription(description: string) {
+  const wording = description.trim().replace(/\s+/g, " ");
+  if (/^ceiling dirty[.!]?$/i.test(wording)) return "Ceiling moldy";
+  if (/^wall dirty[.!]?$/i.test(wording)) return "Wall stain";
+  return description;
 }
 
 /** Parser-generated review text is not a defect title, including in older imports. */
