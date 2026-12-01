@@ -149,3 +149,10 @@ it('links only rooms waiting for materials to their own request details', () => 
   expect(pending).toHaveAttribute('href', '/admin/checkouts/pending-material?room=3');
   expect(screen.getByRole('cell', { name: 'Rectification in Progress' })).toBeInTheDocument();
 });
+
+it.each(['assigned','in_progress'])('blocks cleaner selection while General Worker painting is %s',status=>{
+ const pending={...rows[0],room_no:'B121',painting:[{status}]};
+ render(<CheckoutProgressTable rows={[pending]} cleaners={[{id:'c1',full_name:'Cleaner'}]} isAdmin canAssignCleaner/>);
+ expect(screen.getByLabelText('Select room B121')).toBeDisabled();
+ expect(screen.getByRole('cell',{name:'Awaiting General Worker · Painting Not Completed'})).toBeInTheDocument();
+});

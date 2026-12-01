@@ -1,4 +1,5 @@
 "use client";
+import { hasUnfinishedPainting } from "@/lib/checkout-progress";
 
 import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { useFormStatus } from "react-dom";
@@ -61,7 +62,7 @@ function prepareRoom(row: Row) {
 
   const progress = checkoutProgress(row.defects);
   const canAssignCleaner =
-    !row.cleaner_id &&
+    !row.cleaner_id && !hasUnfinishedPainting(row.painting || []) &&
     ((row.status === "verification" && progress.remaining === 0) ||
       (row.status === "second_inspection" &&
         progress.total === 0 &&
@@ -107,6 +108,7 @@ function paintingBadge(status: CheckoutProgressRow["painting_status"]) {
 }
 
 function displayStatus(row: LegacyCheckoutProgressRow, canAssignCleaner: boolean, defectCount: number, paintingOnly: boolean) {
+  if (row.status === "verification" && !row.cleaner_id && hasUnfinishedPainting(row.painting || [])) return checkoutProgressStatuses.awaiting_painting;
   if (row.status === "ready_for_occupancy") return { label: "Ready for Occupancy", tone: "ready" };
   if (row.status === "cleaning") return { label: "Cleaning", tone: "painting" };
   if (canAssignCleaner && defectCount === 0 && row.defects.some(isHousekeepingDefect)) return checkoutProgressStatuses.cleaning_only_cleaner;

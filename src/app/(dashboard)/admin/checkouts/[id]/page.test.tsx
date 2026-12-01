@@ -2,19 +2,19 @@ import { render, cleanup, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import Page from "./page";
 
-const state=vi.hoisted(()=>({select:vi.fn()}));
-vi.mock("@/lib/auth",()=>({requireRole:async()=>({id:"admin",role:"admin",username:"admin"})}));
+const state=vi.hoisted(()=>({select:vi.fn(),painting:[] as {status:string}[],completed:false}));
+vi.mock("@/lib/auth",()=>({requireRole:async()=>({id:"admin",role:"admin",username:"mary"})}));
 vi.mock("@/components/app-shell",()=>({AppShell:({children}:{children:React.ReactNode})=><main>{children}</main>}));
 vi.mock("../pdf-actions",()=>({assignImportedCheckout:vi.fn()}));
 vi.mock("../actions",()=>({assignCleanerReportedCheckout:vi.fn(),completeInspection:vi.fn(),handToCleaning:vi.fn(),markReady:vi.fn(),updateOccupancyPax:vi.fn(),transferCheckoutTask:vi.fn(),transferCheckoutCleanerTask:vi.fn()}));
 vi.mock("@/app/(dashboard)/admin/super-admin/actions",()=>({manageCheckoutAsSuperAdmin:vi.fn()}));
 vi.mock("@/lib/supabase/server",()=>({createClient:async()=>({
  from:(table:string)=>{
-  const room={id:"room",reference_no:"CO-B317",room_no:"B317",utmspace_defects:"Wardrobe moldy\nWardrobe dirty\nTable moldy",status:"rectification",assigned_to:"tech",cleaner_id:null,block:{code:"B"}};
+  const room={id:"room",reference_no:"CO-B317",room_no:"B317",utmspace_defects:"Wardrobe moldy\nWardrobe dirty\nTable moldy",painting:state.painting,status:state.completed?"verification":"rectification",assigned_to:"tech",cleaner_id:null,block:{code:"B"}};
   const data=table==="checkout_rooms"?[room]:table==="checkout_defects"?[
    {id:"external",description:"Wardrobe moldy",status:"open",source:"utmspace",work_scope:"utmspace_reference",utmspace_pdf_source:{sourceId:"DF-external",title:"Wardrobe moldy B317",originalItem:"Almari",originalFinding:"berkulat"}},
    {id:"dirty",description:"Wardrobe dirty",status:"open",source:"utmspace",work_scope:"housekeeping"},
-   {id:"review",description:"Table moldy",status:"open",source:"utmspace",work_scope:"maintenance"},
+   {id:"review",description:"Table moldy",status:state.completed?"rectified":"open",source:"utmspace",work_scope:"maintenance"},
   ]:table==="checkout_photos"?[
    {id:"source-photo",defect_id:"external",kind:"inspection",storage_path:"utm-wardrobe.jpg",utmspace_pdf_source:{sourceId:"DF-external",title:"Wardrobe moldy B317"}},
    {id:"work-photo",defect_id:"review",kind:"inspection",storage_path:"table.jpg"},
@@ -24,7 +24,7 @@ vi.mock("@/lib/supabase/server",()=>({createClient:async()=>({
  },
  storage:{from:()=>({createSignedUrls:async(paths:string[])=>({data:paths.map(path=>({path,signedUrl:`https://photos.example/${path}`})),error:null})})},
 })}));
-afterEach(cleanup);
+afterEach(()=>{cleanup();state.painting=[];state.completed=false;});
 it("separates external furniture into source reference without removing originals, cleaner findings or unknown repairs",async()=>{
  const {container}=render(await Page({params:Promise.resolve({id:"room"}),searchParams:Promise.resolve({})}));
  const register=container.querySelector(".defect-list")!;
@@ -42,4 +42,11 @@ it("separates external furniture into source reference without removing original
  expect(workPhotos.querySelector('img[src="https://photos.example/utm-wardrobe.jpg"]')).toBeNull();
  expect(container.querySelectorAll("img")).toHaveLength(2);
  expect(state.select).toHaveBeenCalledWith("checkout_defects",expect.stringContaining("work_scope"));
+});
+
+it.each(['assigned','in_progress','completed'])('shows cleaner assignment only after painting %s is complete',async status=>{
+ state.completed=true;state.painting=[{status}];
+ render(await Page({params:Promise.resolve({id:"room"}),searchParams:Promise.resolve({})}));
+ if(status==='completed') expect(screen.getByRole('button',{name:'Assign Cleaner'})).toBeInTheDocument();
+ else {expect(screen.queryByRole('button',{name:'Assign Cleaner'})).not.toBeInTheDocument();expect(screen.getByText(/General Worker painting is not completed/)).toBeInTheDocument();}
 });

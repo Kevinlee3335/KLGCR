@@ -2,6 +2,7 @@ import type { CheckoutRoom, CheckoutStatus } from "./checkouts";
 
 export const checkoutProgressStatuses = {
   painting_only: { label: "Awaiting Maintenance · Painting Work Only", tone: "painting" },
+  awaiting_painting: { label: "Awaiting General Worker · Painting Not Completed", tone: "awaiting" },
   awaiting_maintenance: { label: "Awaiting Maintenance", tone: "awaiting" },
   rectification: { label: "Rectification in Progress", tone: "repairing" },
   no_defect_cleaner: { label: "No Defect · Assign Cleaner", tone: "noDefect" },
@@ -64,4 +65,8 @@ export function checkoutProgressHref({ block, status, room }: CheckoutProgressFi
   if (page > 1) params.set("page", String(page));
   const query = params.toString();
   return query ? `/admin/checkouts?${query}` : "/admin/checkouts";
+}
+
+export function hasUnfinishedPainting(tasks: { status: string }[]) {
+  return tasks.some(task => task.status === "assigned" || task.status === "in_progress");
 }
