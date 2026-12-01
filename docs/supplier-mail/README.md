@@ -34,3 +34,10 @@ The review reuses compliance_cycle_documents, the review notification outbox and
 James approval queues the original, hash-verified PDF for the original sender's registered supplier address. Existing company Gmail delivery supplies the shared black/gold email template. Quotations do not copy invoice recipients. The existing delivery key prevents sending the same approved quotation PDF twice to the same recipient across retries or service links. The quotation-only cron checks pending and expired in-flight deliveries every 15 minutes. Sent, blocked, failed and uncertain states remain distinct; James can explicitly check/retry blocked or failed delivery using the same key. An uncertain gateway result is not reported as sent.
 
 Migration: 20261201053000_supplier_quotation_single_verification.sql. Only service-role server actions can advance reviews; management keeps read-only access under existing RLS. The migration does not verify or approve any unreviewed historical supplier PDF. No real supplier approval or email is created for tests.
+
+
+## Inline quotation preview
+
+The supplier source-email page automatically embeds each issue-free archived Quotation PDF using the same iframe and preview styling as Rental Payment verification. The original PDF appears beside the unchanged review controls on wide screens and above them at narrower widths. The existing Open PDF/original controls remain available. Other document types retain their existing layout.
+
+The same-origin preview GET validates the active management session, PDF ID and exact source-email attachment, Quotation folder and matching supplier before returning a short-lived private signed URL. It neither creates a review nor changes verification, approval, mail delivery or original files. Responses use private no-store and no-referrer; no public bucket or access-policy change is required. Native PDF display follows the browser's existing support, with an original-file fallback.

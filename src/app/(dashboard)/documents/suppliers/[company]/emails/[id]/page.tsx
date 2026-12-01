@@ -10,6 +10,7 @@ import { requireRole } from '@/lib/auth';
 import { getSupplierCompany } from '@/lib/supplier-mail/queries';
 import { createClient } from '@/lib/supabase/server';
 import { mailbox } from '@/lib/supplier-mail/rules';
+import paymentStyles from '@/components/payment-mail.module.css';
 export default async function SupplierEmail({params}:{params:Promise<{company:string;id:string}>}) {
   const profile=await requireRole(['admin','management_viewer']);
   const {company,id}=await params;
@@ -47,12 +48,27 @@ async function Attachments({ db, id, isAdmin, userId }: { db: Awaited<ReturnType
   const links=supplierComplianceLinks(db,[...new Set((attachments.data??[]).flatMap(file=>file.document_id?[file.document_id]:[]))]);
   return attachments.error?<p role="alert">Unable to load attachments.</p>:<>
           {!attachments.data?.length&&<p>No archived PDF attachments yet. Synchronization may still be processing this email.</p>}
-          {attachments.data?.map((file,i)=><article className="supplier-file-row" key={i}>
-            <strong>{file.file_name}</strong>
-            {file.document_id?<div className="supplier-file-actions">
+          {attachments.data?.map((file,i)=>{
+            const document=Array.isArray(file.supplier_mail_documents)?file.supplier_mail_documents[0]:file.supplier_mail_documents;
+            const isQuotation=Boolean(file.document_id && document?.folder==='Quotation');
+            const actions=file.document_id?<div className="supplier-file-actions">
               <SupplierDocumentButton id={file.document_id}/>
-              <SupplierComplianceLinks id={file.document_id} sourceMessageId={id} isAdmin={isAdmin} userId={userId} isQuotation={(Array.isArray(file.supplier_mail_documents)?file.supplier_mail_documents[0]:file.supplier_mail_documents)?.folder==='Quotation'} links={links}/>
-            </div>:<span>{file.issue || 'Awaiting download'}</span>}
-          </article>)}
+              <SupplierComplianceLinks id={file.document_id} sourceMessageId={id} isAdmin={isAdmin} userId={userId} isQuotation={isQuotation} links={links}/>
+            </div>:<span>{file.issue || 'Awaiting download'}</span>;
+            if(isQuotation){
+              const previewUrl=`/api/supplier-mail/documents/${file.document_id}?${new URLSearchParams({messageId:id})}`;
+              return <article className="supplier-quotation-attachment" key={`${file.document_id}-${i}`}>
+                <h3>{file.file_name}</h3>
+                <div className="supplier-quotation-preview-grid">
+                  <div className={paymentStyles.preview}>
+                    <iframe src={previewUrl} title={`Quotation preview: ${file.file_name}`} loading={i===0?'eager':'lazy'} referrerPolicy="no-referrer"/>
+                    <div className={paymentStyles.previewLink}><span>Original quotation PDF</span><a className={paymentStyles.link} href={previewUrl} target="_blank" rel="noopener noreferrer">Open original</a></div>
+                  </div>
+                  <aside aria-label={`Review quotation: ${file.file_name}`}>{actions}</aside>
+                </div>
+              </article>;
+            }
+            return <article className="supplier-file-row" key={i}><strong>{file.file_name}</strong>{actions}</article>;
+          })}
         </>;
 }

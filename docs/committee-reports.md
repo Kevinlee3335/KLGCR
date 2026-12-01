@@ -7,9 +7,9 @@ Confirmed by Kevin on 1 December 2026 (Malaysia).
 - Preserve the saved collection/payable, member/payment history and existing approval workflow. Round the first November share to cents and give the second recipient the remainder so both payments always balance with the saved payable.
 - HTML previews, saved-report printing and actual review/approved email PDFs use `committeePayments` for the same recipient, bank and disbursement data. Monthly payment-list output is separate and unchanged.
 
-## Private configuration required before release
+## Private configuration
 
-Salim Nura's designated bank is RHB Bank. Set both server-only environment variables in Preview and Production before deploying this change:
+Salim Nura's designated bank is RHB Bank. Both server-only environment variables were saved as Secrets in Preview and Production on 1 December 2026 before release:
 
 - `KLGCR_COMMITTEE_SALIM_PASSPORT`
 - `KLGCR_COMMITTEE_SALIM_ACCOUNT`
@@ -18,4 +18,4 @@ Use the exact passport and bank-account values from the confirmed remittance let
 
 ## Validation and release state
 
-Development and local checks completed; this change is not a production release. Focused tests cover month boundaries, cent balancing, absent configuration, HTML rows, actual PDF pagination/text/signatures, payment-list output and existing report/approval database behavior. Local Chromium A4 checks cover 0, 1, 24, 25, 30, 36, 37, 60 and 100 members in November and December. The two 30-member reports fit one page; larger lists continue naturally without losing names or padding empty rows. A signed-in production check is still required after a separately authorized release.
+Kevin authorized release on 1 December 2026. The final source includes the latest supplier quotation preview release from main. TypeScript, 49 focused tests and the production build passed after integration. Checks cover month boundaries, cent balancing, absent configuration, HTML rows, actual PDF pagination/text/signatures, payment-list output and existing report/approval database behavior. Local Chromium A4 checks cover 0, 1, 24, 25, 30, 36, 37, 60 and 100 members in November and December. The two 30-member reports fit one page; larger lists continue naturally without losing names or padding empty rows. Deployment identities and the extent of actual production verification are recorded in the private project baseline after release.
