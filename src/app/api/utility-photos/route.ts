@@ -47,7 +47,14 @@ async function readAndSaveSuggestion(db: AdminClient, input: PhotoInput, saved: 
  const meter = saved.meter;
  const suggestion = await readMeterPhoto({
   photo: input.photo, unit: meter.unit, serial: meter.serial, meterId: meter.id, readingDigits: meter.readingDigits,
- }, userId, options).catch(() => null);
+ }, userId, options).catch((error: unknown) => {
+  // Only fixed reason codes enter logs; never log the photo or provider text.
+  const detail = error && typeof error === "object" && "detailCode" in error ? error.detailCode : null;
+  console.warn("Automatic utility meter reading unavailable", {
+   reason: typeof detail === "string" && /^[a-zA-Z0-9_]{1,100}$/.test(detail) ? detail : "reading_failed",
+  });
+  return null;
+ });
  const status = !suggestion ? "unavailable" : suggestion.reading === null || suggestion.confidence === "low" ? "manual" : "read";
  return finishReading(db, input, saved, userId, status, suggestion?.reading ?? null);
 }
