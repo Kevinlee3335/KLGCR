@@ -17,7 +17,7 @@ export default async function Page({searchParams}:{searchParams:Promise<{blocks?
  const importedReports:ImportedCheckoutReport[]=[];
  let loadError=false;
  for(let offset=0;;offset+=500){
-  const {data,error}=await db.from("checkout_rooms").select("id,status,room_no,inspection_checklist,utmspace_pdf_source,created_at,blocks!inner(code),checkout_defects(id,description,status,utmspace_source_id,utmspace_pdf_source)").is("deleted_at",null).is("batch_archived_at",null).in("blocks.code", blocks.split("")).order("created_at",{ascending:false}).order("id",{ascending:false}).range(offset,offset+499);
+  const {data,error}=await db.from("checkout_rooms").select("id,status,room_no,inspection_checklist,utmspace_pdf_source,created_at,blocks!inner(code),checkout_defects(id,description,status,work_scope,utmspace_source_id,utmspace_pdf_source)").is("deleted_at",null).is("batch_archived_at",null).in("blocks.code", blocks.split("")).order("created_at",{ascending:false}).order("id",{ascending:false}).range(offset,offset+499);
   if(error){loadError=true;break;}
   for(const row of data||[]){
    if(isSavedCheckoutChecklist(row.inspection_checklist))inspections.push({checklist:row.inspection_checklist,created_at:row.created_at,checkoutId:row.id,roomStatus:row.status,repair:checkoutProgress(row.checkout_defects||[]),rectifiedItems:inspectionRepairKeys(row.inspection_checklist,row.checkout_defects||[])});

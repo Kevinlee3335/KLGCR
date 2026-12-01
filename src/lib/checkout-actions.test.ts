@@ -17,6 +17,38 @@ function form(values:Record<string,string|string[]>={},photo=false){const f=new 
 const room=()=>state.tables.checkout_rooms[0];
 beforeEach(()=>{state.actor={id:"admin",role:"admin",username:"mary"};state.notifications.mockClear();state.objects=[];state.tables={checkout_rooms:[{id:"room",reference_no:"TEST",room_no:"TEST",deleted_at:null,status:"rectification",assigned_to:"tech",cleaner_id:null}],checkout_defects:[{id:"a",checkout_room_id:"room",description:"Fan",status:"open"},{id:"b",checkout_room_id:"room",description:"Tap",status:"open"}],profiles:[{id:"cleaner",role:"cleaner",is_active:true}],checkout_history:[],checkout_photos:[]}});
 describe("check-out server action flow (isolated database)",()=>{
+ it("completes only our repair while preserving an open UTM furniture reference",async()=>{
+  state.actor={id:"tech",role:"maintenance_staff"};
+  state.tables.checkout_defects=[
+   {id:"ours",checkout_room_id:"room",description:"Window broken",status:"open",work_scope:"maintenance"},
+   {id:"reference",checkout_room_id:"room",description:"Wardrobe moldy",status:"open",work_scope:"utmspace_reference"},
+  ];
+  await expect(completeRectification("room",form({rectifiedDefects:["reference"]},true))).rejects.toThrow("Select%20at%20least%20one%20open%20defect");
+  expect(state.tables.checkout_photos).toEqual([]);
+  expect(state.tables.checkout_history).toEqual([]);
+  await expect(completeRectification("room",form({rectifiedDefects:["ours","reference"],notes:"Window repaired"},true))).rejects.toThrow("/staff/checkouts/room");
+  expect(room().status).toBe("verification");
+  expect(state.tables.checkout_defects.find(d=>d.id==="reference")).toMatchObject({status:"open",work_scope:"utmspace_reference"});
+  expect(state.tables.checkout_photos[0].defect_id).toBe("ours");
+  expect(checkoutProgress(state.tables.checkout_defects)).toEqual({total:1,completed:1,remaining:0,percent:100});
+ });
+ it("does not assign a reference-only room to maintenance from a direct admin submission",async()=>{
+  Object.assign(room(),{status:"second_inspection",assigned_to:null,utmspace_defects:"Wardrobe moldy"});
+  state.tables.profiles.push({id:"tech",role:"maintenance_staff",is_active:true,deleted_at:null});
+  state.tables.checkout_defects=[{id:"reference",checkout_room_id:"room",description:"Wardrobe moldy",status:"open",work_scope:"utmspace_reference"}];
+  await expect(completeInspection("room",form({assignee:"tech"}))).rejects.toThrow("no%20KLG%20repair%20work");
+  expect(room()).toMatchObject({status:"second_inspection",assigned_to:null});
+  expect(state.tables.checkout_history).toEqual([]);
+  expect(state.notifications).not.toHaveBeenCalled();
+ });
+ it("allows source-reference-only rooms to be assigned a cleaner without marking the reference repaired",async()=>{
+  Object.assign(room(),{status:"second_inspection",assigned_to:null,utmspace_defects:"Wardrobe moldy"});
+  state.tables.checkout_defects=[{id:"reference",checkout_room_id:"room",description:"Wardrobe moldy",status:"open",work_scope:"utmspace_reference"}];
+  const original=structuredClone(state.tables.checkout_defects);
+  await expect(handToCleaning("room",form({cleaner:"cleaner"}))).rejects.toThrow("/admin/checkouts/room");
+  expect(room()).toMatchObject({status:"cleaning",cleaner_id:"cleaner"});
+  expect(state.tables.checkout_defects).toEqual(original);
+ });
  it("persists partial repairs, assigns cleaning and marks the room ready after cleaning",async()=>{
  state.actor={id:"tech",role:"maintenance_staff"};
  await expect(completeRectification("room",form({rectifiedDefects:["a"],notes:"Fan fixed"},true))).rejects.toThrow("/staff/checkouts/room");

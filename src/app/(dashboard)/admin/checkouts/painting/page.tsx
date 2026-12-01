@@ -11,7 +11,7 @@ import {createClient} from '@/lib/supabase/server';
 import {malaysiaDate} from '@/lib/checkout-occupancy-report';
 import {assignPainting} from './actions';
 import {PaintingTaskTable} from '@/components/painting-task-table';
-type Room={id:string;reference_no:string;room_no:string;status:string;created_at:string;block:{code:string}|null;defects:{description:string;status:string}[]};
+type Room={id:string;reference_no:string;room_no:string;status:string;created_at:string;block:{code:string}|null;defects:{description:string;status:string;work_scope?:string|null}[]};
 type Task={id:string;area:string;reasons:string[];worker_name:string;work_date:string;notes:string|null;status:string;updated_at:string;room:Room|null};
 function comparePaintingRooms(a:Room|null,b:Room|null){
  const block=(r:Room|null)=>r?.block?.code.trim().toUpperCase()||'\uffff';
@@ -20,7 +20,7 @@ function comparePaintingRooms(a:Room|null,b:Room|null){
 }
 export default async function Page({searchParams}:{searchParams:Promise<{worker?:string;status?:string;area?:string;error?:string;success?:string}>}){
  const profile=await requireRole(['admin','management_viewer','maintenance_staff']);if(profile.role==='maintenance_staff'&&profile.username!=='abdullah')redirect('/staff');const q=await searchParams;const db=profile.role==='maintenance_staff'?createAdminClient():await createClient();
- async function loadRooms(){const rows:unknown[]=[];for(let start=0;;start+=1000){const {data,error}=await db.from('checkout_rooms').select('id,reference_no,room_no,status,created_at,block:blocks!block_id(code),defects:checkout_defects(description,status)').is('deleted_at',null).is('batch_archived_at',null).order('room_no').order('id').range(start,start+999);if(error)return {data:rows,error};rows.push(...(data||[]));if(!data||data.length<1000)return {data:rows,error:null};}}
+ async function loadRooms(){const rows:unknown[]=[];for(let start=0;;start+=1000){const {data,error}=await db.from('checkout_rooms').select('id,reference_no,room_no,status,created_at,block:blocks!block_id(code),defects:checkout_defects(description,status,work_scope)').is('deleted_at',null).is('batch_archived_at',null).order('room_no').order('id').range(start,start+999);if(error)return {data:rows,error};rows.push(...(data||[]));if(!data||data.length<1000)return {data:rows,error:null};}}
  async function loadTasks(){const rows:unknown[]=[];for(let start=0;;start+=1000){const {data,error}=await db.from('checkout_paint_tasks').select('id,area,reasons,worker_name,work_date,notes,status,updated_at,room:checkout_rooms!checkout_room_id(id,reference_no,room_no,status,deleted_at,batch_archived_at,block:blocks!block_id(code))').order('work_date',{ascending:false}).order('worker_name').order('id').range(start,start+999);if(error)return {data:rows,error};rows.push(...(data||[]));if(!data||data.length<1000)return {data:rows,error:null};}}
  const [{data:roomData,error:roomError},{data:taskData,error:taskError}]=await Promise.all([loadRooms(),loadTasks()]);
  const rooms=(roomData||[]) as unknown as Room[];

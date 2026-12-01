@@ -7,8 +7,9 @@ import { useRouter } from "next/navigation";
 import { ClipboardList, Search, X } from "lucide-react";
 import { bulkAssignCheckouts } from "@/app/(dashboard)/admin/checkouts/actions";
 import { assignPainting } from "@/app/(dashboard)/admin/checkouts/painting/actions";
-import { checkoutProgress, checkoutStatusLabel, hasOnlyHousekeepingNotes, isHousekeepingDefect, isRepairDefect } from "@/lib/checkouts";
+import { checkoutProgress, checkoutStatusLabel, isHousekeepingDefect, isRepairDefect } from "@/lib/checkouts";
 import { checkoutProgressHref, checkoutProgressStatuses, type CheckoutProgressFilters, type CheckoutProgressPagination, type CheckoutProgressRow, type LegacyCheckoutProgressRow } from "@/lib/checkout-progress";
+import { hasOnlyNonRepairCheckoutNotes } from "@/lib/checkout-work-scope";
 import { isPaintingDefect } from "@/lib/painting-eligibility";
 import styles from "./checkout-progress-controls.module.css";
 import followUp from "./monitoring-follow-up.module.css";
@@ -64,7 +65,7 @@ function prepareRoom(row: Row) {
     ((row.status === "verification" && progress.remaining === 0) ||
       (row.status === "second_inspection" &&
         progress.total === 0 &&
-        hasOnlyHousekeepingNotes(row.utmspace_defects)));
+        hasOnlyNonRepairCheckoutNotes(row.utmspace_defects, row.defects)));
   const canAssignMaintenance = row.status === "second_inspection" && !row.assigned_to && progress.total > 0;
   const openDefects = canAssignMaintenance
     ? row.defects.filter((defect) => defect.status !== "rectified" && isRepairDefect(defect))

@@ -2,21 +2,27 @@ export const checkoutStatuses = ["second_inspection", "rectification", "cleaning
 export type CheckoutStatus = typeof checkoutStatuses[number];
 export const checkoutStatusLabel: Record<CheckoutStatus,string> = {second_inspection:"Second inspection",rectification:"Rectification",cleaning:"Cleaning",verification:"Admin verification",ready_for_occupancy:"Ready for Occupancy"};
 export type CheckoutRoom = {id:string;reference_no:string;room_no:string;utmspace_defects:string;inspection_notes:string|null;status:CheckoutStatus;assigned_to:string|null;cleaner_id:string|null;created_at:string;ready_at:string|null;occupancy_pax?:number|null;block:{code:string}|null;assignee:{full_name:string}|null;cleaner:{full_name:string}|null};
+export type CheckoutDefectWorkScope = "maintenance" | "housekeeping" | "utmspace_reference" | "none";
+
+/** Derived by the database; source findings and evidence are retained for Admin. */
+export function isUtmspaceReferenceDefect(defect: {work_scope?:unknown}) {
+ return defect.work_scope==="utmspace_reference";
+}
 
 /** Kevin's eleven cleaning-only items, confirmed 1 December 2026. Extra faults stay repairs. */
 export function isHousekeepingDefect(defect: {description:string}) {
  return /^(?:fan|toilet|floor|wc|sink|curtain|floor trap|table|door|wardrobe|bed) dirty[.!]?$/i.test(defect.description.trim().replace(/\s+/g," "));
 }
 // Original No Defect and cleaning-only entries remain in the register for audit.
-export function isRepairDefect(defect: {description:string}) {
- return !/^no defects?[.!]?$/i.test(defect.description.trim())&&!isHousekeepingDefect(defect);
+export function isRepairDefect(defect: {description:string;work_scope?:unknown}) {
+ return !isUtmspaceReferenceDefect(defect)&&!/^no defects?[.!]?$/i.test(defect.description.trim())&&!isHousekeepingDefect(defect);
 }
 /** Source room notes contain one description per line. Unknown/blank notes fail closed. */
 export function hasOnlyHousekeepingNotes(notes:string) {
  const lines=notes.split(/\r?\n/).map(description=>description.trim()).filter(Boolean);
  return lines.length>0&&lines.every(description=>!isRepairDefect({description}));
 }
-export function checkoutProgress(defects: {description:string;status:string}[]) {
+export function checkoutProgress(defects: {description:string;status:string;work_scope?:unknown}[]) {
  const repairs=defects.filter(isRepairDefect);
  const completed=repairs.filter(d=>d.status==="rectified").length;
  return {total:repairs.length,completed,remaining:repairs.length-completed,percent:repairs.length?Math.round(completed/repairs.length*100):100};

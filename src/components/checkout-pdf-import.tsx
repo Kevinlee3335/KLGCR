@@ -10,6 +10,7 @@ import { MAX_CHECKOUT_PDF_BYTES, MAX_CHECKOUT_PDF_MB } from "@/lib/checkout-pdf-
 import { CHECKOUT_PHOTO_UPLOAD_CONCURRENCY, mapCheckoutPhotos } from "@/lib/checkout-photo-uploads";
 import { createClient } from "@/lib/supabase/client";
 import { isHousekeepingDefect, isRepairDefect } from "@/lib/checkouts";
+import { getCheckoutDefectResponsibility } from "@/lib/checkout-defect-responsibility";
 import { CheckoutFurnitureOwner } from "./checkout-furniture-owner";
 import styles from "./checkout-pdf-import.module.css";
 
@@ -18,6 +19,9 @@ type Outcome = { created: boolean; roomId?: string; reason?: string };
 const roomKey = (room: Pick<Room, "blockCode" | "roomNo">) => `${room.blockCode}:${room.roomNo}`;
 const defectKey = (room: Room, sourceId: string) => `${roomKey(room)}:${sourceId}`;
 const onlyCleaning = (defects: Room["defects"]) => defects.some(isHousekeepingDefect) && defects.every(defect => !isRepairDefect(defect));
+const scopeDefects = (room: Room, defects = room.defects) => defects.map(defect => ({
+  ...defect, work_scope: getCheckoutDefectResponsibility(room.blockCode, room.roomNo, defect).scope,
+}));
 const sourcePhotoLabel = (photo: CheckoutPdfPhoto) => ({ before: "Source Before photo", after: "Source After photo", recheck: "Source recheck photo" })[photo.label];
 function photoType(type: string): "image/jpeg" | "image/png" | "image/webp" {
   if (type === "image/jpeg" || type === "image/png" || type === "image/webp") return type;
@@ -75,11 +79,12 @@ export function CheckoutPdfImport({ blocks }: { blocks: { id: number; code: stri
   const blockIds = useMemo(() => new Map(blocks.map(block => [block.code.replace(/^block\s*/i, "").trim().toUpperCase(), block.id])), [blocks]);
 
   useEffect(() => () => readController.current?.abort(), []);
-  const importableRooms = parsed?.rooms.map(room => ({ ...room, defects: room.defects.filter(defect => !excludedDefects.has(defectKey(room, defect.sourceId))) })).filter(room => room.defects.length > 0) || [];
+  const importableRooms = parsed?.rooms.map(room => ({ ...room, defects: scopeDefects(room).filter(defect => !excludedDefects.has(defectKey(room, defect.sourceId))) })).filter(room => room.defects.length > 0) || [];
   const chosen = importableRooms.filter(room => selected.has(roomKey(room)));
   const pending = chosen.filter(room => !outcomes[roomKey(room)]);
   const photoCount = chosen.reduce((sum, room) => sum + room.defects.reduce((count, defect) => count + defect.photos.length, 0), 0);
-  const defectCount = chosen.reduce((sum, room) => sum + room.defects.length, 0);
+  const defectCount = chosen.reduce((sum, room) => sum + room.defects.filter(defect => defect.work_scope !== "utmspace_reference").length, 0);
+  const referenceCount = chosen.reduce((sum, room) => sum + room.defects.filter(defect => defect.work_scope === "utmspace_reference").length, 0);
   const reviewNeeded = pending.some(room => room.defects.some(defect => defect.needsReview && !checkedEnglish.has(defectKey(room, defect.sourceId))));
   const invalidEnglish = pending.some(room => room.defects.some(defect => !defect.description.trim() || !defect.title.trim()));
   const oversizedRooms = pending.filter(room => room.defects.length > 50 || room.defects.reduce((count, defect) => count + defect.photos.length, 0) > 20);
@@ -263,26 +268,31 @@ export function CheckoutPdfImport({ blocks }: { blocks: { id: number; code: stri
       <div className={styles.reportName}><FileText size={18}/><strong>{parsed.sourceFileName}</strong><span>{blockingErrors.length ? "Check required" : "Preview"}</span></div>
       {blockingErrors.length > 0 && <div className={styles.error} role="alert"><strong>This PDF cannot be imported.</strong><ul>{blockingErrors.map((message, index) => <li key={index}>{message}</li>)}</ul><p>Upload the complete original report after these source details have been checked.</p></div>}
       <div className={styles.metrics} aria-label="Selected report totals"><div><strong>{chosen.length}</strong><span>rooms selected</span></div><div><strong>{defectCount}</strong><span>defect items</span></div><div><strong>{photoCount}</strong><span>source photos</span></div></div>
-      <p className={styles.hint}>Review furniture ownership beside each report, then decide which work to keep. Delete report excludes that item and its photos; Undo restores them. The original PDF stays unchanged. An After photo does not mark a defect completed.</p>
+      <p className={styles.hint}>Known UTM SPACE furniture repairs are kept as source references and excluded from KLG work. Mixed or unrecorded ownership stays for review; the eleven cleaning categories still go to housekeeping. Delete report excludes an item and its photos; Undo restores them. An After photo does not mark a defect completed.</p>
+      {referenceCount > 0 && <p className={styles.saved} role="status">{referenceCount} UTM SPACE furniture report{referenceCount === 1 ? "" : "s"} kept as source reference{referenceCount === 1 ? "" : "s"}, outside KLG Defect Forms. All corresponding source photos are retained.</p>}
       {parsed.warnings.length > 0 && <div className={styles.notice}><strong>Report notes</strong><ul>{parsed.warnings.map((warning, index) => <li key={index}>{warning}</li>)}</ul></div>}
       <div className={styles.selectionTools}><label><input type="checkbox" checked={importableRooms.length > 0 && importableRooms.every(room => selected.has(roomKey(room)))} disabled={saving || !importableRooms.length} onChange={event => setSelected(new Set(event.target.checked ? importableRooms.map(roomKey) : []))}/>Select all rooms</label><span>Review the English wording before creating forms.</span></div>
       <div className={styles.roomList}>{parsed.rooms.map(room => {
         const key = roomKey(room), outcome = outcomes[key];
-        const includedDefects = room.defects.filter(defect => !excludedDefects.has(defectKey(room, defect.sourceId)));
+        const includedDefects = scopeDefects(room).filter(defect => !excludedDefects.has(defectKey(room, defect.sourceId)));
         const cleaningOnly = onlyCleaning(includedDefects);
+        const roomReferences = includedDefects.filter(defect => defect.work_scope === "utmspace_reference").length;
+        const roomWorkCount = includedDefects.length - roomReferences;
+        const referencesOnly = roomReferences > 0 && roomWorkCount === 0;
         const needsReviewCount = outcome ? 0 : includedDefects.filter(defect => defect.needsReview && !checkedEnglish.has(defectKey(room, defect.sourceId))).length;
         return <details key={key} className={styles.room} open={expandedRooms.has(key)} onToggle={event => { if (event.target === event.currentTarget) toggleRoom(room, event.currentTarget.open); }}>
-          <summary><span className={styles.roomName}>Block {room.blockCode} · {room.roomNo}</span><span>{includedDefects.length} defect{includedDefects.length === 1 ? "" : "s"}</span>{cleaningOnly && <span className={styles.outcome}>Cleaning Only · Assign Cleaner</span>}{needsReviewCount > 0 && <span className={styles.outcome} aria-label={`Needs review: ${needsReviewCount} defect${needsReviewCount === 1 ? "" : "s"} in ${room.roomNo}`}>Needs review · {needsReviewCount}</span>}{outcome && <span className={styles.outcome}>{outcome.created ? "Created" : "Skipped"}</span>}</summary>
+          <summary><span className={styles.roomName}>Block {room.blockCode} · {room.roomNo}</span><span>{roomWorkCount} defect{roomWorkCount === 1 ? "" : "s"}</span>{roomReferences > 0 && <span className={styles.outcome}>{roomReferences} UTM SPACE reference{roomReferences === 1 ? "" : "s"}</span>}{cleaningOnly && <span className={styles.outcome}>Cleaning Only · Assign Cleaner</span>}{needsReviewCount > 0 && <span className={styles.outcome} aria-label={`Needs review: ${needsReviewCount} defect${needsReviewCount === 1 ? "" : "s"} in ${room.roomNo}`}>Needs review · {needsReviewCount}</span>}{outcome && <span className={styles.outcome}>{outcome.created ? "Created" : "Skipped"}</span>}</summary>
           {expandedRooms.has(key) && <div className={styles.roomBody}>
             <label className={styles.roomCheck}><input type="checkbox" checked={includedDefects.length > 0 && selected.has(key)} disabled={saving || Boolean(outcome) || !includedDefects.length} onChange={event => setSelected(current => { const next = new Set(current); if (event.target.checked) next.add(key); else next.delete(key); return next; })}/>Include {room.roomNo}</label>
             {!includedDefects.length && <p className={styles.saved}>All reports removed. This room will not create a Defect Form. Undo an item to include it again.</p>}
-            {outcome && <p className={styles.saved}>{outcome.created ? cleaningOnly ? "Defect Form created. Ready to assign a cleaner." : "Defect Form created. Ready to assign maintenance staff." : outcome.reason || "This room already exists and was skipped."}{outcome.roomId && <> <a href={`/admin/checkouts/${outcome.roomId}`}>Open room</a></>}</p>}
+            {outcome && <p className={styles.saved}>{outcome.created ? referencesOnly ? "Room source references saved. No KLG maintenance defects were created." : cleaningOnly ? "Defect Form created. Ready to assign a cleaner." : "Defect Form created. Ready to assign maintenance staff." : outcome.reason || "This room already exists and was skipped."}{outcome.roomId && <> <a href={`/admin/checkouts/${outcome.roomId}`}>Open room</a></>}</p>}
             {room.defects.map(defect => excludedDefects.has(defectKey(room, defect.sourceId)) ? <article key={defect.sourceId} className={styles.removed}>
               <div><strong>{defect.sourceId}</strong><p>Removed from import · {defect.title}</p></div>
               <button type="button" className="button secondary" disabled={saving || Boolean(outcome)} aria-label={`Undo delete report ${defect.sourceId} in ${room.roomNo}`} onClick={() => toggleDefect(room, defect.sourceId)}><Undo2 size={16}/>Undo</button>
             </article> : <article key={defect.sourceId} className={styles.defect}>
               <div className={styles.defectHead}><strong>{defect.sourceId}</strong><span>PDF page {defect.pageNumber}</span><button type="button" className="button secondary" disabled={saving || Boolean(outcome)} aria-label={`Delete report ${defect.sourceId} in ${room.roomNo}`} onClick={() => toggleDefect(room, defect.sourceId)}><Trash2 size={16}/>Delete report</button></div>
               <CheckoutFurnitureOwner blockCode={room.blockCode} roomNo={room.roomNo} originalItem={defect.originalItem} conflictingItems={defect.conflictingDetails?.map(detail => detail.originalItem)}/>
+              {getCheckoutDefectResponsibility(room.blockCode, room.roomNo, defect).scope === "utmspace_reference" && <p className={styles.saved} aria-label={`UTM SPACE source reference ${defect.sourceId} in ${room.roomNo}`}><strong>UTM SPACE · Source reference only.</strong> This furniture repair or replacement is excluded from KLG Defect Forms. The source finding and photos are retained.</p>}
               <label className={styles.englishField}>Defect title<input aria-label={`Defect title ${defect.sourceId}`} value={defect.title} maxLength={240} disabled={saving || Boolean(outcome)} onChange={event => updateEnglish(key, defect.sourceId, "title", event.target.value)}/></label>
               <label className={styles.englishField}>English defect description<textarea aria-label={`English defect description ${defect.sourceId}`} value={defect.description} maxLength={2000} rows={2} disabled={saving || Boolean(outcome)} onChange={event => updateEnglish(key, defect.sourceId, "description", event.target.value)} onBlur={event => finishEnglishDescription(key, defect.sourceId, event.target.value)}/></label>
               {defect.needsReview && <>{defect.reviewReason && <p className={styles.reviewReason}>{defect.reviewReason}</p>}<label className={styles.reviewCheck}><input type="checkbox" checked={checkedEnglish.has(defectKey(room, defect.sourceId))} disabled={saving || Boolean(outcome)} onChange={event => setCheckedEnglish(current => { const next = new Set(current), reviewKey = defectKey(room, defect.sourceId); if (event.target.checked) next.add(reviewKey); else next.delete(reviewKey); return next; })}/><span>Check and confirm the English wording for this item.</span></label></>}

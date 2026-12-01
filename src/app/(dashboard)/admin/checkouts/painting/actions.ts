@@ -14,7 +14,7 @@ export async function assignPainting(form:FormData){
  const notes=String(form.get('notes')||'').trim();
  if(!rooms.length||rooms.length>100||!worker||worker.length>100||!reportDate(date)||!reasons.length||reasons.some(r=>!['Moldy','Wall stain','Dirty','Peeling paint','Other'].includes(r))||notes.length>2000)fail('Select rooms, a reason, work date and worker name.');
  if(reasons.includes('Other')&&!notes)fail('Enter notes for Other.');
- const {data:valid,error:readError}=await db.from('checkout_rooms').select('id,status,defects:checkout_defects(description,status)').in('id',rooms).is('deleted_at',null);
+ const {data:valid,error:readError}=await db.from('checkout_rooms').select('id,status,defects:checkout_defects(description,status,work_scope)').in('id',rooms).is('deleted_at',null);
  if(readError||valid?.length!==rooms.length)fail('Some rooms are unavailable. Refresh and select again.');
  if(valid?.some(r=>!r.defects.some(isPaintingDefect)))fail('A selected room has no open painting defect. Refresh the list.');
  if(valid?.some(r=>r.status==='ready_for_occupancy'))fail('A selected room is already Ready for Occupancy. Review its readiness before assigning new work.');

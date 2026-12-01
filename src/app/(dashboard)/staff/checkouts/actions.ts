@@ -10,7 +10,7 @@ export async function completeRectification(id:string,data:FormData){
  const actor=await requireRole(["maintenance_staff"]);const db=await createClient();
  const {data:room}=await db.from("checkout_rooms").select("id,reference_no,room_no").is("deleted_at",null).is("deleted_at",null).eq("id",id).eq("assigned_to",actor.id).eq("status","rectification").maybeSingle();
  if(!room)go(id,"This room is not assigned to you for rectification.");
- const {data:defects,error:readError}=await db.from("checkout_defects").select("id,description,status").eq("checkout_room_id",id);
+ const {data:defects,error:readError}=await db.from("checkout_defects").select("id,description,status,work_scope").eq("checkout_room_id",id);
  if(readError)go(id,readError.message);
  const selected=new Set(data.getAll("rectifiedDefects").map(String));
  const open=(defects||[]).filter(d=>d.status==="open"&&isRepairDefect(d));
@@ -19,7 +19,7 @@ export async function completeRectification(id:string,data:FormData){
  try{await saveCheckoutEvidence(db,id,actor.id,data,"completion",ids.length===1?ids[0]:undefined);}catch(e){go(id,e instanceof Error?e.message:"Upload failed");}
  const {error:d}=await db.from("checkout_defects").update({status:"rectified",rectified_by:actor.id,rectified_at:new Date().toISOString()}).eq("checkout_room_id",id).eq("status","open").in("id",ids);
  if(d)go(id,d.message);
- const {data:current,error:currentError}=await db.from("checkout_defects").select("description,status").eq("checkout_room_id",id);
+ const {data:current,error:currentError}=await db.from("checkout_defects").select("description,status,work_scope").eq("checkout_room_id",id);
  if(currentError)go(id,currentError.message);
  const remaining=checkoutProgress(current||[]).remaining;
  if(!remaining){const u=await db.from("checkout_rooms").update({status:"verification"}).is("deleted_at",null).eq("id",id).eq("assigned_to",actor.id).eq("status","rectification").select("id").maybeSingle();if(u.error||!u.data)go(id,u.error?.message||"Room stage changed. Refresh to see current progress.");}

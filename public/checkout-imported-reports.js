@@ -17,7 +17,7 @@
         createdAt:text(row.createdAt), reportedDate:text(row.reportedDate), filename:text(row.filename),
         defects:row.defects.filter(d => d && typeof d.description === 'string').map(d => ({
           id:text(d.id), description:d.description, sourceId:text(d.sourceId),
-          originalItem:text(d.originalItem), status:text(d.status),
+          originalItem:text(d.originalItem), status:text(d.status), work_scope:text(d.work_scope),
         }))}];
     });
   }
@@ -48,7 +48,7 @@
     if (!rows.length || saved && !newerThanManual(rows, saved)) return original;
     const latestTime = Math.max(...rows.map(row => Date.parse(row.createdAt) || 0));
     const current = rows.filter(row => (Date.parse(row.createdAt) || 0) === latestTime);
-    const matches = current.flatMap(row => row.defects).filter(defect => fields(defect).includes(name));
+    const matches = current.flatMap(row => row.defects).filter(defect => defect.work_scope !== "utmspace_reference" && fields(defect).includes(name));
     if (!matches.length) return '—';
     if (matches.some(defect => defect.status !== 'rectified')) return '❌';
     return '✅';
@@ -74,7 +74,7 @@
             + (source.filename ? '<p class="note">' + escape(source.filename) + '</p>' : '')
             + '<a class="imported-defect-link" target="_top" href="/' + (new URLSearchParams(location.search).get('lang') === 'ms' ? 'staff' : 'admin') + '/checkouts/' + source.checkoutId + '">Open ' + room + ' Defect Form &amp; photos</a>'
             + '<ol>' + source.defects.map(defect => '<li><strong>' + escape(defect.description) + '</strong><span>'
-              + (defect.status === 'rectified' ? '✅ Repaired' : '❌ Reported finding') + '</span>'
+              + (defect.work_scope === 'utmspace_reference' ? 'UTM SPACE · Reference only' : defect.work_scope === 'housekeeping' ? 'Cleaner work' : defect.status === 'rectified' ? '✅ Repaired' : '❌ Reported finding') + '</span>'
               + (defect.sourceId ? '<small>' + escape(defect.sourceId) + '</small>' : '') + '</li>').join('') + '</ol></div>').join('') + '</details>';
       }).join('') + '</section>';
   }

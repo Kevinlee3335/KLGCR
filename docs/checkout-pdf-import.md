@@ -36,15 +36,21 @@ Verification for title synchronization: 89 focused tests across the shared forma
 
 **Confirmed 30 November 2026 (Malaysia):** Show ownership next to each furniture report before Admin decides whether to keep it for maintenance or use **Delete report**. The reference is the supplied **BLOCK A - UTMSPACE ROOM INVENTORY (AUGUST 2025) Revised (1).pdf** and **BLOCK B - UTMSPACE ROOM INVENTORY (AUGUST 2025) (1).pdf**, already used by the approved A/B inspection checklist. The 424 room entries cover Divan, Mattress, Chair, Wardrobe and Bookshelf separately, with quantities for each owner. The imported reference matches every room and quantity in both source PDFs and `public/checkout-ab-inspection.html`.
 
-| Reference for this room and item | Preview label |
-| --- | --- |
-| KLG quantity only | Under KLG |
-| UTM SPACE quantity only | Under UTM SPACE |
-| Both owners have this item type | KLG & UTM SPACE, with each owner's reference quantity |
-| Missing room/reference or an unlisted furniture type such as Table | Ownership not recorded |
-| Conflicting source entries identify different furniture/item types | Ownership needs review |
+| Reference for this room and item | Preview label | Repair responsibility |
+| --- | --- | --- |
+| KLG quantity only | Under KLG | Keep in KLG work |
+| UTM SPACE quantity only | Under UTM SPACE | Original source reference; exclude from KLG work |
+| Both owners have this item type | KLG & UTM SPACE, with each owner's reference quantity | Keep for review |
+| Missing room/reference or an unlisted furniture type such as Table | Ownership not recorded | Keep for review |
+| Conflicting source entries identify different furniture/item types | Ownership needs review | Keep for review |
 
-Use the original source item, block and room, not an edited English description or a whole-room ownership assumption. For example, B317 Wardrobe is UTM SPACE and B816 Wardrobe is KLG, whereas A103 Bookshelf has one reference item under each owner. Mixed ownership does not identify which physical item is damaged. The UI labels quantities as the 2025 inventory reference; they are not a new physical stock count. Non-furniture defects receive no furniture label. This is advisory: UTM SPACE findings remain included until Admin chooses to exclude them. Existing Delete/Undo, translation edits, source evidence, assignment rules and import validation remain in force. This change adds preview guidance without rewriting saved records or historical ownership.
+Use the original source item, block and room, not an edited English description or a whole-room ownership assumption. For example, B317 Wardrobe is UTM SPACE and B816 Wardrobe is KLG, whereas A103 Bookshelf has one reference item under each owner. Mixed ownership does not identify which physical item is damaged. The UI labels quantities as the 2025 inventory reference; they are not a new physical stock count. Non-furniture defects receive no furniture label.
+
+**Confirmed 1 December 2026 (Malaysia):** Proven UTM SPACE-owned furniture repair/replacement findings, including moldy or missing furniture, must not appear as KLG Defect Form work. This supersedes the earlier advisory-only ownership rule. The server derives `work_scope` from the trusted room/item reference, or an exact verified native A/B checklist owner slot. Client-supplied ownership and scope cannot override that decision. The eleven approved dirty findings are checked first and remain Cleaner work regardless of furniture owner. KLG, mixed, conflicting and unknown ownership remain operational or require review; Table is not covered by the supplied inventory.
+
+Original findings, English/Malay source, photos and history remain saved. Admin has a separate original-source disclosure, while KLG operational registers, staff pages/evidence, maintenance/painting assignment, repair progress, material-room selection and operational batch totals exclude `utmspace_reference` findings. AB/CD imported-source panels retain the full source counts and labelled reference entries without turning external furniture into a KLG repair symbol. Archived snapshots retain the responsibility recorded at the time; old snapshots without a scope keep their original interpretation.
+
+A future room containing only reference findings can use the existing no-KLG-repair / Assign Cleaner path. Unknown source notes, real KLG repairs, painting and normal completion safeguards still apply. Excluding third-party work never marks a finding repaired or a room Ready. The current 50-room audit identifies eight unambiguous UTM furniture findings in seven rooms; all seven retain other KLG repairs and painting, so their assignments and stages do not change. B609's missing Chair remains KLG work; Table findings stay unresolved by ownership. Existing Delete/Undo, translation edits and source validation remain in force.
 
 ## Cleaning-only rooms
 
@@ -83,6 +89,10 @@ Only expanded preview rooms mount their defect editors and photo elements; colla
 Apply the immutable `20261127095849_checkout_pdf_report_import.sql` migration before releasing pages which select the provenance columns. No historical reports are automatically imported during migration or deployment. The user creates the chosen forms explicitly from the preview.
 
 ## Verification
+
+### UTM SPACE furniture responsibility — 1 December 2026
+
+The broad checkout/staff/material/painting suite passed 533 tests across 59 files. Final database checks passed 32 tests, including actual native-inspection quantity strings, all 2120 owner/item quantities, scope/provenance spoof protection, source-note ambiguity, participant access, reference-only cleaner handover, actual painting updates, batch source preservation and the exact 50-room activation. TypeScript and the production build passed. The additive stage leaves existing findings unchanged except the new logical default; workflow and current-batch activation are applied together after the field-reading application is ready. Activation is guarded and idempotent, adds eight finding audits and seven room-history entries, and preserves every original finding, room assignment/state, photo and source note. No task completion or message is created for testing. Signed-in production rendering and physical-phone appearance remain separate checks.
 
 ### Cleaner visibility and confirmed wording — 1 December 2026
 

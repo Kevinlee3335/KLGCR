@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { getCheckoutDefectResponsibility } from "./checkout-defect-responsibility";
 
 export const checkoutPdfPhotoSchema = z.object({
   label: z.enum(["before", "after", "recheck"]),
@@ -53,13 +54,16 @@ export const checkoutPdfRoomSchema = z.object({
     const sameTitle = (value: string) => value.trim().replace(/\s+/g, " ").toLowerCase();
     const regenerateTitle = isCheckoutPdfPlaceholderTitle(defect.title)
       || (description !== defect.description && sameTitle(defect.title) === sameTitle(originalAutoTitle));
+    const responsibility = getCheckoutDefectResponsibility(room.blockCode, roomNo, { ...defect, description });
     return { ...defect, description,
       title: regenerateTitle ? checkoutPdfGeneratedTitle(description, roomNo) : defect.title,
+      work_scope: responsibility.scope,
+      ownership_snapshot: responsibility.ownership,
     };
   }),
 }));
 
-export type CheckoutPdfRoomInput = z.infer<typeof checkoutPdfRoomSchema>;
+export type CheckoutPdfRoomInput = z.input<typeof checkoutPdfRoomSchema>;
 export type CheckoutPdfUploadedPhoto = { path: string; sourceId: string; photoIndex: number };
 
 /** Compare A103, A-103 and 103 without treating A103 as a Block B room. */

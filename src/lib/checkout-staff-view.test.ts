@@ -14,7 +14,7 @@ describe("check-out staff visibility", () => {
   it("projects the exact eleven cleaner findings without changing source records", () => {
     const original = JSON.stringify(defects);
     expect(checkoutStaffDefects(defects, "maintenance_staff").map(d => d.id)).toEqual(["repair", "ceiling", "wall", "window"]);
-    expect(checkoutStaffDefects(defects, "cleaner")).toBe(defects);
+    expect(checkoutStaffDefects(defects, "cleaner")).toEqual(defects);
     expect(JSON.stringify(defects)).toBe(original);
   });
   it("removes cleaner lines from room notes but preserves unknown maintenance notes and compound faults", () => {
@@ -45,7 +45,7 @@ describe("check-out staff visibility", () => {
       { id: "conflicting-link", kind: "completion", defect_id: "repair", utmspace_pdf_source: { sourceId: "DF-0" } },
     ];
     expect(checkoutStaffPhotos(photos, defects, "maintenance_staff").map(p => p.id)).toEqual(["repair", "legacy-repair", "generic-completion"]);
-    expect(checkoutStaffPhotos(photos, defects, "cleaner")).toBe(photos);
+    expect(checkoutStaffPhotos(photos, defects, "cleaner")).toEqual(photos);
     expect(checkoutStaffPhotos([{ kind: "inspection" }], [{ description: "Tap leaking" }], "maintenance_staff")).toHaveLength(1);
     expect(checkoutStaffPhotos([{ kind: "inspection" }], [], "maintenance_staff", "- Fan dirty")).toHaveLength(0);
     expect(checkoutStaffPhotos([{ kind: "inspection" }], [], "maintenance_staff", null, false)).toHaveLength(0);
@@ -60,5 +60,32 @@ describe("check-out staff visibility", () => {
       expect(checkoutStaffPhotos([{ kind: "inspection", defect_id: "compound" }], [{ id: "compound", description }], "maintenance_staff")).toHaveLength(1);
     }
     expect(hasCheckoutMaintenanceFindings([{ description: "Fan dirty" }], "Fan dirty\nWindow broken")).toBe(true);
+  });
+});
+
+
+describe("UTM SPACE reference work remains outside staff forms", () => {
+  const findings = [
+    { id: "external", description: "Wardrobe moldy", work_scope: "utmspace_reference", utmspace_pdf_source: {sourceId:"DF-external"} },
+    { id: "local", description: "Chair missing", work_scope: "maintenance" },
+    { id: "unknown", description: "Table moldy" },
+    { id: "mixed", description: "Bookshelf broken", work_scope: "maintenance" },
+    { id: "cleaning", description: "Wardrobe dirty", work_scope: "housekeeping" },
+  ];
+  it("retains local, unknown and mixed repairs and all eleven dirty cleaner work", () => {
+    expect(checkoutStaffDefects(findings, "maintenance_staff").map(d=>d.id)).toEqual(["local","unknown","mixed"]);
+    expect(checkoutStaffDefects(findings, "cleaner").map(d=>d.id)).toEqual(["local","unknown","mixed","cleaning"]);
+    expect(hasCheckoutMaintenanceFindings([findings[0]], "Wardrobe moldy")).toBe(false);
+    expect(hasCheckoutMaintenanceFindings([findings[0]], "Wardrobe moldy\nTable moldy")).toBe(true);
+  });
+  it("removes only exact source-note references and keeps operational duplicates", () => {
+    const notes = "Wardrobe moldy\nChair missing\nTable moldy\nWardrobe dirty";
+    expect(checkoutStaffNotes(notes, "maintenance_staff", findings)).toBe("Chair missing\nTable moldy");
+    expect(checkoutStaffNotes(notes, "cleaner", findings)).toBe("Chair missing\nTable moldy\nWardrobe dirty");
+    expect(checkoutStaffNotes("Wardrobe moldy", "maintenance_staff", [...findings,{description:"Wardrobe moldy",work_scope:"maintenance"}])).toBe("Wardrobe moldy");
+  });
+  it("hides direct and legacy-source reference photos before signing for either staff role", () => {
+    const photos = [{id:"direct",kind:"inspection",defect_id:"external"},{id:"legacy",kind:"inspection",utmspace_pdf_source:{sourceId:"DF-external"}},{id:"local",kind:"inspection",defect_id:"local"},{id:"unknown-photo",kind:"inspection"},{id:"done",kind:"completion"}];
+    for (const role of ["maintenance_staff","cleaner"] as const) expect(checkoutStaffPhotos(photos,findings,role).map(p=>p.id)).toEqual(["local","done"]);
   });
 });

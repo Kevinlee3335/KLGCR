@@ -3,7 +3,7 @@ import {PDFDocument,rgb,type PDFFont,type PDFPage} from 'pdf-lib';
 import fontkit from '@pdf-lib/fontkit';
 import {readFile} from 'node:fs/promises';
 import {join} from 'node:path';
-import {batchDate,batchMaterialTotals,batchMovements,batchQuantity,batchRoomLabel,batchSummary,type BatchSnapshot,type SnapshotRow} from './checkout-batches';
+import {batchDate,batchMaterialTotals,batchMovements,batchQuantity,batchRoomLabel,batchRoomDefectGroups,batchSummary,type BatchSnapshot,type SnapshotRow} from './checkout-batches';
 import {CD_CATEGORIES} from './checkout-cd-inspection';
 const A4:[number,number]=[595.28,841.89],margin=35,width=A4[0]-margin*2;
 const ink=rgb(.10,.11,.12),gold=rgb(.66,.47,.13),gray=rgb(.38,.40,.42),line=rgb(.86,.85,.82),pale=rgb(.975,.965,.935);
@@ -70,7 +70,7 @@ export async function checkoutBatchPdf(snapshot:BatchSnapshot,kind:'summary'|'de
    const decisions=snapshot.decisions.filter(d=>d.request_id===request.id);if(decisions.length)table(['Action / actor / date','Reason','Before / after'],decisions.map(d=>[s(d.action)+' | '+s(d.actor_name)+'\n'+batchDate(d.created_at),s(d.reason),s(d.old_values)+'\n'+s(d.new_values)]),[155,135,width-290],7.5);
   }
   for(const room of snapshot.rooms){
-   start(batchRoomLabel(room)+' | Room details');paragraph(room.reference_no+' | '+room.status+(room.deleted_at?' | Removed: '+batchDate(room.deleted_at):'')+'\nCreated: '+batchDate(room.created_at)+' | By: '+s(room.created_by_name)+'\nMaintenance: '+s(room.maintenance_name)+' | Cleaner: '+s(room.cleaner_name)+'\nReady: '+batchDate(room.ready_at)+' | Pax: '+s(room.occupancy_pax)+'\nUTMSPACE defects: '+s(room.utmspace_defects)+'\nInspection notes: '+s(room.inspection_notes||'None')+(room.deletion_reason?'\nRemoval reason: '+s(room.deletion_reason):''));
+   start(batchRoomLabel(room)+' | Room details');paragraph(room.reference_no+' | '+room.status+(room.deleted_at?' | Removed: '+batchDate(room.deleted_at):'')+'\nCreated: '+batchDate(room.created_at)+' | By: '+s(room.created_by_name)+'\nMaintenance: '+s(room.maintenance_name)+' | Cleaner: '+s(room.cleaner_name)+'\nReady: '+batchDate(room.ready_at)+' | Pax: '+s(room.occupancy_pax)+'\nInspection notes: '+s(room.inspection_notes||'None')+(room.deletion_reason?'\nRemoval reason: '+s(room.deletion_reason):''));
    section('Inspection checklist');
    const checklist=room.inspection_checklist;
    if(!checklist)paragraph('No digital checklist was recorded for this historical room. The defect register and original history follow.');
@@ -81,15 +81,22 @@ export async function checkoutBatchPdf(snapshot:BatchSnapshot,kind:'summary'|'de
     if(checklist.it&&typeof checklist.it==='object')for(const [key,qty]of Object.entries(checklist.it)){const [ci,si]=key.split('.').map(Number),detail=(checklist.dt as Record<string,unknown>|undefined)?.[key];checkRows.push([CD_CATEGORIES[ci]?.[0]+' / '+(CD_CATEGORIES[ci]?.[1]?.[si]?.[0]||key),Number(qty)>0?'Defect':'Checked / normal',qty,s(detail||((checklist.nt as Record<string,unknown>|undefined)?.[ci])||'')]);}
     if(checkRows.length)table(['Checked item','Original result','Qty','Remark / finding'],checkRows,[155,95,40,width-290]);
    }
-   section('Defect register');table(['Defect / source','Status','Rectified by / at'],snapshot.defects.filter(d=>d.checkout_room_id===room.id).map(d=>[checkoutPdfDefectTitle({description:d.description,utmspace_pdf_source:d.utmspace_pdf_source})+'\n'+s(d.source),s(d.status),s(d.rectified_by_name)+'\n'+batchDate(d.rectified_at)]),[width-220,80,140]);
+   const findings=batchRoomDefectGroups(snapshot,room.id);
+   section('Defect register');table(['Defect / source','Status','Rectified by / at'],findings.operational.map(d=>[checkoutPdfDefectTitle({description:d.description,utmspace_pdf_source:d.utmspace_pdf_source})+'\n'+s(d.source),s(d.status),s(d.rectified_by_name)+'\n'+batchDate(d.rectified_at)]),[width-220,80,140]);
+   if(findings.utmspaceReference.length){
+    section('Original UTMSPACE reference findings');
+    paragraph('UTM SPACE furniture findings are retained as original source records and are excluded from KLG maintenance work and repair totals.');
+    table(['Original finding / source','Original status','Source reference'],findings.utmspaceReference.map(d=>{const source=d.utmspace_pdf_source&&typeof d.utmspace_pdf_source==='object'?d.utmspace_pdf_source as Record<string,unknown>:{};return [checkoutPdfDefectTitle({description:d.description,utmspace_pdf_source:d.utmspace_pdf_source})+'\n'+s(source.originalItem||d.source)+'\n'+s(source.originalFinding||''),s(d.status),s(source.sourceId||'Not recorded')+'\nPDF page '+s(source.pageNumber||'Not recorded')];}),[width-220,80,140]);
+   }
+   if(room.utmspace_defects){section('Original UTMSPACE source notes');paragraph(room.utmspace_defects);}
    section('Complete work history');table(['Date / person','Action / status change','Notes / action taken'],snapshot.history.filter(h=>h.checkout_room_id===room.id).map(h=>[batchDate(h.created_at)+'\n'+s(h.actor_name),s(h.action)+'\n'+s(h.from_status||'')+' > '+s(h.to_status||''),s(h.notes||'No note recorded')]),[125,140,width-265]);
    const tasks=snapshot.painting.filter(p=>p.checkout_room_id===room.id);if(tasks.length){section('General worker / painting');table(['Worker / dates','Area / reason','Status / notes'],tasks.map(t=>[s(t.worker_name)+'\n'+s(t.work_date)+'\nCompleted: '+batchDate(t.completed_at),s(t.area)+'\n'+s(t.reasons),s(t.status)+'\n'+s(t.notes||'')]),[150,150,width-300]);}
    section('Materials issued for this room');const rm=moves.filter(m=>m.roomId===room.id);table(['Material','Issued / returned / net','Recipient / date'],rm.map(m=>[m.code+' | '+m.name,batchQuantity(m.quantity)+' / '+batchQuantity(m.returned)+' / '+batchQuantity(m.net)+' '+m.unit,m.recipient+'\n'+batchDate(m.date)]),[200,150,width-350]);
    paragraph('Batch stock-outs are listed in the material movement ledger. No room allocation is inferred when the original issue did not specify a room.');
    const photos=snapshot.photos.filter(p=>p.checkout_room_id===room.id);
-   if(!photos.length){section('Photo evidence');paragraph('No photos recorded for this room.');}
+   if(!photos.length){section('Original photo evidence');paragraph('No photos recorded for this room.');}
    else {
-    start(batchRoomLabel(room)+' | Photo evidence');
+    start(batchRoomLabel(room)+' | Original photo evidence');
     for(let offset=0;offset<photos.length;offset+=4){if(offset>0)start(batchRoomLabel(room)+' | Photos continued');const group=photos.slice(offset,offset+4);const bytes=await Promise.all(group.map(p=>{if(!loadPhoto)throw new Error('A photo loader is required for complete reports');return loadPhoto(p);}));
      for(let i=0;i<group.length;i++){const photo=group[i],image=await pdf.embedJpg(bytes[i]),x=margin+(i%2)*(width+12)/2,top=190+Math.floor(i/2)*290,w=(width-12)/2,h=222,scale=Math.min(w/image.width,h/image.height);rect(x,top,w,h,pale);page.drawImage(image,{x:x+(w-image.width*scale)/2,y:A4[1]-top-h+(h-image.height*scale)/2,width:image.width*scale,height:image.height*scale});txt(s(photo.kind).replaceAll('_',' ')+' | '+batchDate(photo.created_at),x,top+h+7,7);const caption=wrap('By '+s(photo.uploaded_by_name)+' | Photo '+s(photo.id),w,7);caption.forEach((v,n)=>txt(v,x,top+h+20+n*9,7));}
     }

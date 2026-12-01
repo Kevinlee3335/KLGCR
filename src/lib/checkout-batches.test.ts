@@ -2,7 +2,7 @@
 import {expect,it} from 'vitest';
 import {PDFDocument} from 'pdf-lib';
 import sharp from 'sharp';
-import {batchMaterialTotals,batchMovements,batchSummary,type BatchSnapshot} from './checkout-batches';
+import {batchMaterialTotals,batchMovements,batchSummary,batchRoomDefectGroups,type BatchSnapshot} from './checkout-batches';
 import {checkoutBatchPdf} from './checkout-batch-pdf';
 import {writeFileSync,mkdirSync,readFileSync,existsSync} from 'node:fs';
 const empty=():BatchSnapshot=>({version:1,batch:{id:'batch',batch_no:'COB-2026-0001',name:'QA',state:'closed',started_at:'2026-10-28T04:00:00Z',closed_at:'2026-11-23T08:00:00Z',closed_by_name:'Test Admin',summary_document_id:'s',details_document_id:'d'},rooms:[],defects:[],history:[],photos:[],painting:[],requests:[],request_items:[],decisions:[],issues:[],stockouts:[],returns:[]});
@@ -19,6 +19,48 @@ it('counts actual issues and direct stock-outs once, keeps units separate, and u
  const s=empty();s.issues=[{id:1,inventory_item_id:'i',description:'Cleaner',unit:'L',inventory_group:'cleaner',qty:.3}];s.stockouts=[{id:2,inventory_item_id:'i',description:'Cleaner',unit:'L',inventory_group:'cleaner',qty:.1},{id:3,inventory_item_id:'i',description:'Cleaner',unit:'bottle',inventory_group:'cleaner',qty:1}];s.returns=[{id:'r',issue_id:1,qty:.1}];s.request_items=[{id:'not-issued',requested_qty:99,approved_qty:99}];
  expect(batchMovements(s).map(m=>m.net)).toEqual([.2,.1,1]);const totals=batchMaterialTotals(s);expect(totals.find(t=>t.unit==='L')).toMatchObject({quantity:.4,returned:.1,net:.3});expect(totals).toHaveLength(2);
 });
+it('uses saved responsibility for repair totals and keeps historical or unknown furniture work conservative',()=>{
+ const s=empty();
+ const room={reference_no:'COR',room_no:'101',block:'B',status:'rectification',deleted_at:null,created_at:s.batch.started_at,ready_at:null,maintenance_name:null,cleaner_name:null,inspection_checklist:null};
+ s.rooms=[{...room,id:'external'},{...room,id:'local'},{...room,id:'legacy'},{...room,id:'removed',deleted_at:s.batch.closed_at}];
+ s.defects=[
+  {id:'utm',checkout_room_id:'external',description:'Wardrobe moldy',status:'open',work_scope:'utmspace_reference'},
+  {id:'utm-rectified',checkout_room_id:'external',description:'Chair missing',status:'rectified',work_scope:'utmspace_reference'},
+  {id:'dirty',checkout_room_id:'external',description:'Wardrobe dirty',status:'open',work_scope:'housekeeping'},
+  {id:'klg',checkout_room_id:'local',description:'Chair missing',status:'open',work_scope:'maintenance'},
+  {id:'unknown',checkout_room_id:'local',description:'Table moldy',status:'open',work_scope:'unrecognised'},
+  {id:'legacy',checkout_room_id:'legacy',description:'Wardrobe moldy',status:'open',utmspace_pdf_source:{work_scope:'utmspace_reference'}},
+  {id:'removed-utm',checkout_room_id:'removed',description:'Mattress moldy',status:'open',work_scope:'utmspace_reference'},
+ ];
+ const original=JSON.stringify(s);
+ expect(batchSummary(s)).toEqual({total:3,ready:0,repairRooms:2,defects:3,cleaned:0,removed:1});
+ expect(batchRoomDefectGroups(s,'external')).toEqual({operational:[s.defects[2]],utmspaceReference:s.defects.slice(0,2)});
+ expect(batchRoomDefectGroups(s,'legacy')).toEqual({operational:[s.defects[5]],utmspaceReference:[]});
+ expect(JSON.stringify(s)).toBe(original);
+});
+it('separates original UTM furniture findings in the details PDF and retains their evidence and source wording',async()=>{
+ const s=empty();s.rooms=[{id:'r',reference_no:'COR-REFERENCE-QA',room_no:'101',block:'B',status:'rectification',deleted_at:null,created_at:s.batch.started_at,ready_at:null,maintenance_name:'Test Maintenance',cleaner_name:null,inspection_checklist:null,utmspace_defects:'Wall stain\nWardrobe moldy'}];
+ s.defects=[{id:'ours',checkout_room_id:'r',description:'Wall stain',source:'utmspace',status:'open',work_scope:'maintenance'},
+  {id:'utm',checkout_room_id:'r',description:'Wardrobe moldy',source:'utmspace',status:'open',work_scope:'utmspace_reference',utmspace_pdf_source:{title:'Reference wardrobe finding B101',sourceId:'DF-2026-0001',originalItem:'Almari',originalFinding:'kulat',pageNumber:2}}];
+ s.photos=[{id:'utm-photo',checkout_room_id:'r',defect_id:'utm',kind:'inspection',storage_path:'original-reference.jpg',created_at:s.batch.started_at}];
+ const original=JSON.stringify(s),loaded:string[]=[];
+ const jpg=await sharp({create:{width:80,height:60,channels:3,background:'#c8b07c'}}).jpeg().toBuffer();
+ const bytes=await checkoutBatchPdf(s,'details',async photo=>{loaded.push(String(photo.id));return jpg;});
+ const {getDocument}=await import('pdfjs-dist/legacy/build/pdf.mjs');
+ const task=getDocument({data:new Uint8Array(bytes),isEvalSupported:false,useSystemFonts:true});
+ try{
+  const doc=await task.promise;let content='';
+  for(let page=1;page<=doc.numPages;page++)content+=' '+(await (await doc.getPage(page)).getTextContent()).items.flatMap(item=>'str' in item?[item.str]:[]).join(' ');
+  const register=content.indexOf('Defect register'),reference=content.indexOf('Original UTMSPACE reference findings');
+  expect(register).toBeGreaterThan(-1);expect(reference).toBeGreaterThan(register);
+  expect(content.slice(register,reference)).toContain('Wall stain');
+  expect(content.slice(register,reference)).not.toContain('Reference wardrobe finding');
+  expect(content.slice(reference)).toContain('Reference wardrobe finding B101');
+  expect(content).toContain('Almari');expect(content).toContain('kulat');expect(content).toContain('DF-2026-0001');
+  expect(content).toContain('Original UTMSPACE source notes');expect(content).toContain('Original photo evidence');
+ }finally{await task.destroy();}
+ expect(loaded).toEqual(['utm-photo']);expect(JSON.stringify(s)).toBe(original);
+},30_000);
 it('produces one A4 summary with 33 distinct materials and a complete paginated report including all photos',async()=>{
  const s=empty();s.rooms=[{id:'r',reference_no:'COR-QA',room_no:'101',block:'A',status:'ready_for_occupancy',deleted_at:null,created_at:s.batch.started_at,ready_at:s.batch.closed_at,maintenance_name:'Test Maintenance',cleaner_name:'Test Cleaner',inspection_checklist:null}];
  s.issues=Array.from({length:33},(_,i)=>({id:i+1,inventory_item_id:'i'+i,description:i===0?'PVC Joint 20 mm (Grey Pipe)':'Window Handle Material '+i,unit:i===32?'L':'pcs',inventory_group:i>=30?'cleaner':'building',qty:i+1,checkout_room_id:'r',issued_at:s.batch.started_at,staff_name:'Test Worker',issued_by_name:'Admin'}));

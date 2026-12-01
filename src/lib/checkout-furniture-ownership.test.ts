@@ -40,6 +40,7 @@ describe("checkout furniture ownership reference", () => {
   it("accepts original inventory headings and formatting without using edited English", () => {
     expect(getCheckoutFurnitureOwnership(" block a ", " 103 ", "  INVENTORI :  ALMARI\u00a0PAKAIAN  ")).toMatchObject({ item: "Wardrobe", roomNo: "A103", status: "utmspace" });
     expect(getCheckoutFurnitureOwnership("B", "b 106", "Inventori: Katil divan")).toMatchObject({ item: "Divan", roomNo: "B106", status: "klg" });
+    expect(getCheckoutFurnitureOwnership("A", "a-103", "Almari")).toMatchObject({ item: "Wardrobe", roomNo: "A103", status: "utmspace" });
     expect(getCheckoutFurnitureOwnership("A", "A103", "Wardrobe broken")).toBeNull();
   });
 

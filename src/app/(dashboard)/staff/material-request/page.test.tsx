@@ -39,9 +39,15 @@ it("streams the staff heading and active job form while stock and personal histo
     expect(requests.get("material_requests")?.searchParams.get("requested_by")).toBe("eq.staff-id");
 
     pending.get("maintenance_jobs")!([{ id: "job-1", job_no: "JOB-01", room_no: "204", block: { code: "A" } }]);
-    pending.get("checkout_rooms")!([]);
+    pending.get("checkout_rooms")!([
+      {id:"external",reference_no:"UTM-ONLY",room_no:"B317",block:{code:"B"},utmspace_defects:"Wardrobe moldy",defects:[{description:"Wardrobe moldy",status:"open",work_scope:"utmspace_reference"}]},
+      {id:"review",reference_no:"REVIEW-TABLE",room_no:"B318",block:{code:"B"},utmspace_defects:"Table moldy",defects:[{description:"Table moldy",status:"open",work_scope:"maintenance"}]},
+    ]);
     await vi.waitFor(() => expect(html).toContain("JOB-01"));
     expect(html).toContain("Search inventory item");
+    expect(html).toContain("REVIEW-TABLE");
+    expect(html).not.toContain("UTM-ONLY");
+    expect(requests.get("checkout_rooms")?.searchParams.get("select")).toContain("work_scope");
     expect(html).not.toContain("No recent material requests yet.");
     pending.get("material_requests")!([]);
     pending.get("inventory_items")!([]);

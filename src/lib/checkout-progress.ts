@@ -23,7 +23,7 @@ export type CheckoutProgressPagination = {
 };
 
 export type LegacyCheckoutProgressRow = CheckoutRoom & {
-  defects: { description: string; status: string }[];
+  defects: { description: string; status: string; work_scope?: string | null }[];
   painting: { status: string }[];
 };
 

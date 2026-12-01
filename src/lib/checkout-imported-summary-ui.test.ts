@@ -16,7 +16,7 @@ function source(roomNo = "B101", n = 1, index = 1) {
   return { checkoutId: `00000000-0000-4000-8000-${String(index).padStart(12,"0")}`, roomNo, block: roomNo[0],
     createdAt: "2026-11-30T03:00:00Z", reportedDate: "2026-11-27", filename: "Original report.pdf",
     defects: Array.from({ length: n }, (_, i) => ({ id: `defect-${i}`, description: i === 0 ? "Fan dirty" : `Floor stain ${i}`,
-      sourceId: `DF-2026-${String(i + 1).padStart(4,"0")}`, originalItem: i === 0 ? "Kipas" : "Kebersihan Lantai", status: "pending" })) };
+      sourceId: `DF-2026-${String(i + 1).padStart(4,"0")}`, originalItem: i === 0 ? "Kipas" : "Kebersihan Lantai", status: "pending", work_scope: undefined as string | undefined })) };
 }
 function render(w: ReturnType<typeof setup>["w"], blocks: string, rows: unknown[], imported: unknown[], query = "") {
   w.eval(`mergeSubmitted(${JSON.stringify(rows)},${JSON.stringify(imported)});${blocks === "AB" ? `block='B';tab='sum';query=${JSON.stringify(query)};` : `S.blk='C';S.tab='sum';S.query=${JSON.stringify(query)};`}render();`);
@@ -115,4 +115,28 @@ it("shows the same independent PDF data in CD desktop/mobile views and uses staf
     render(w, "CD", [], []);
     expect(w.document.querySelector('.imported-reports')).toBeNull();
   } finally { dom.window.close(); }
+});
+
+it("keeps UTM SPACE source history without marking its furniture as our outstanding or completed repair", () => {
+  for (const blocks of ["AB","CD"]) {
+    const {dom,w}=setup(blocks);
+    try {
+      const room=blocks==="AB"?"B101":"C101";
+      const imported={...source(room),defects:[
+        {id:"external",description:"Wardrobe moldy",originalItem:"Almari",sourceId:"DF-external",status:"open",work_scope:"utmspace_reference"},
+        {id:"external-chair",description:"Chair missing",originalItem:"Kerusi",sourceId:"DF-chair",status:"rectified",work_scope:"utmspace_reference"},
+        {id:"cleaner",description:"Wardrobe dirty",originalItem:"Almari",status:"open",work_scope:"housekeeping"},
+      ]};
+      render(w,blocks,[],[imported]);
+      expect(w.document.querySelectorAll('.imported-report-source li')).toHaveLength(3);
+      const panel=w.document.querySelector('.imported-reports').textContent;
+      expect(panel).toContain("Wardrobe moldy");expect(panel).toContain("Chair missing");
+      expect(panel).toContain("UTM SPACE · Reference only");expect(panel).toContain("Cleaner work");
+      expect(w.KLGImportedReports.symbol([imported],"Chair","—",null)).toBe("—");
+      expect(w.KLGImportedReports.symbol([imported],"Wardrobe","—",null)).toBe("❌");
+      imported.defects=imported.defects.filter(d=>d.id!=="cleaner");
+      expect(w.KLGImportedReports.symbol([imported],"Wardrobe","—",null)).toBe("—");
+      expect(w.KLGImportedReports.counts([imported]).reports).toBe(2);
+    } finally {dom.window.close();}
+  }
 });
