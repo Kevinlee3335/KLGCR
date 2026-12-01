@@ -18,6 +18,7 @@ const archiveDocument = { id: "doc-1", file_name: "Service report.pdf", folder: 
   supplier_mail_attachments: [{ message_id: id, supplier_emails: { subject: "Annual inspection", received_at: "2026-10-12T02:00:00Z" } }] };
 const email = { id, company, subject: "Annual inspection", sender: "supplier@example.com", received_at: "2026-10-12T02:00:00Z",
   body_text: "Please check the enclosed inspection report." };
+let quotationReview: Record<string, unknown> | null = null;
 const requests: URL[] = [];
 const gates = new Map<string, Promise<void>>();
 function pause(table: string) {
@@ -28,7 +29,7 @@ function pause(table: string) {
 function reads(table: string) { return requests.filter(url => url.pathname.endsWith("/" + table)); }
 
 beforeEach(() => {
-  gates.clear(); requests.length = 0;
+  gates.clear(); requests.length = 0; quotationReview=null; archiveDocument.folder="Service Report";
   mocks.role.mockReset().mockResolvedValue({ role: "admin" });
   mocks.db.mockReset().mockResolvedValue(createClient("https://archive.example", "test-key", {
     auth: { persistSession: false, autoRefreshToken: false },
@@ -47,7 +48,7 @@ beforeEach(() => {
         case "supplier_mail_attachments":
           return Response.json([{ file_name: archiveDocument.file_name, document_id: archiveDocument.id, issue: null }]);
         case "compliance_cycle_documents":
-          return Response.json([{ id: "existing-link", supplier_document_id: archiveDocument.id,
+          return Response.json(quotationReview ? [quotationReview] : [{ id: "existing-link", supplier_document_id: archiveDocument.id,
             cycle: { id: "cycle-1", due_date: null, record: { id: "record-1", title: "Lift verification" } } }]);
         default: throw new Error("Unexpected table " + table);
       }
@@ -124,4 +125,23 @@ it("stops before any data query if the management role check fails", async () =>
   await expect(SupplierEmail({ params: Promise.resolve({ company, id }) })).rejects.toThrow("Access denied");
   await expect(CompanyArchive({ params: Promise.resolve({ company }), searchParams: Promise.resolve({}) })).rejects.toThrow("Access denied");
   expect(mocks.db).not.toHaveBeenCalled();
+});
+
+
+it('shows Verify only to Kevin/Fikri on an unverified quotation and keeps viewers read-only',async()=>{
+ archiveDocument.folder='Quotation';
+ mocks.role.mockResolvedValue({id:'7a40e00f-2e95-4c27-83d9-0f7dba788b77',role:'admin'});
+ const page=()=>CompanyArchive({params:Promise.resolve({company}),searchParams:Promise.resolve({folder:'Quotation'})});
+ const html=await stream(page(),()=>{});
+ expect(html).toContain('Awaiting Kevin or Fikri Verify');expect(html).toContain('>Verify</button>');
+ mocks.role.mockResolvedValue({id:'eeab5f04-30c3-42bd-a095-58e56c814358',role:'management_viewer'});
+ const viewer=await stream(page(),()=>{});expect(viewer).not.toContain('>Verify</button>');expect(viewer).not.toContain('>Approve</button>');
+});
+it('shows James Approve for a standalone quotation without fabricating a certificate cycle link',async()=>{
+ archiveDocument.folder='Quotation';
+ mocks.role.mockResolvedValue({id:'eeab5f04-30c3-42bd-a095-58e56c814358',role:'admin'});
+ quotationReview={id:'review',supplier_document_id:archiveDocument.id,source_message_id:id,kind:'quotation',source:'supplier_email',review_stage:'james',cycle:null,
+ kevin_verified_at:'2026-12-01T05:00:00Z',fikri_verified_at:null,james_approved_at:null,compliance_document_delivery:null};
+ const html=await stream(CompanyArchive({params:Promise.resolve({company}),searchParams:Promise.resolve({folder:'Quotation'})}),()=>{});
+ expect(html).toContain('Awaiting James Approve');expect(html.replace(/<!--.*?-->/g,'')).toContain('Verified by Kevin');expect(html).toContain('>Approve</button>');expect(html).not.toContain('/records/undefined');
 });

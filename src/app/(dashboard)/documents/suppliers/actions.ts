@@ -44,3 +44,38 @@ export async function classifySupplierDocument(id: string, folder: string) {
   const {revalidatePath}=await import('next/cache');
   revalidatePath('/documents/suppliers','layout');
 }
+
+
+export async function reviewSupplierQuotation(documentId: string, sourceMessageId: string, action: 'verify' | 'approve') {
+  const actor = await requireRole(['admin']);
+  const { documentReviewerStage } = await import('@/lib/document-review-status');
+  const reviewer = documentReviewerStage(actor.id);
+  if (!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(documentId)
+      || !/^[a-f0-9]{10,40}$/.test(sourceMessageId)
+      || !reviewer || !['verify','approve'].includes(action)
+      || (action === 'approve' ? reviewer !== 'james' : reviewer === 'james')) throw Error('This action is for the assigned reviewer.');
+  const db = createAdminClient();
+  const result = await db.rpc('review_supplier_quotation', {
+    p_actor_id:actor.id,p_supplier_document_id:documentId,p_source_message_id:sourceMessageId,p_action:action,
+  });
+  if (result.error || !result.data) throw Error('Unable to save this review. Refresh and check the quotation and original email.');
+  const { after } = await import('next/server');
+  const { dispatchComplianceApprovalEmail } = await import('@/lib/compliance-approval-delivery');
+  const { dispatchDocumentReviewPushes } = await import('@/lib/document-review-notifications');
+  after(async()=>{if(action==='approve')await dispatchComplianceApprovalEmail(result.data);else await dispatchDocumentReviewPushes(result.data);});
+  const { revalidatePath } = await import('next/cache');
+  revalidatePath('/documents/suppliers','layout');revalidatePath('/admin');revalidatePath('/admin/cert-servicing','layout');
+}
+
+export async function retrySupplierQuotationMail(documentId: string) {
+  const actor=await requireRole(['admin']);
+  const {documentReviewerStage}=await import('@/lib/document-review-status');
+  if(documentReviewerStage(actor.id)!=='james')throw Error('Only James can retry an approved quotation email.');
+  if(!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(documentId))throw Error('Invalid quotation.');
+  const {data,error}=await createAdminClient().from('compliance_cycle_documents').select('id')
+    .eq('id',documentId).eq('kind','quotation').eq('source','supplier_email').eq('review_stage','approved').maybeSingle();
+  if(error||!data)throw Error('James must approve this quotation before delivery.');
+  const {dispatchComplianceApprovalEmail}=await import('@/lib/compliance-approval-delivery');
+  await dispatchComplianceApprovalEmail(documentId);
+  const {revalidatePath}=await import('next/cache');revalidatePath('/documents/suppliers','layout');
+}

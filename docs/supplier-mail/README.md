@@ -23,3 +23,14 @@ File classification uses the attachment filename and may also use the subject if
 Database tests exercise management/staff isolation, private PDFs, per-user read status, and server-only credential storage. API tests cover missing/revoked tokens, mailbox/sender/date scope, retry-safe email insertion, content deduplication and corrupt PDF rejection. Apps Script tests cover Gmail scopes, bounded supplier/date searches, trigger setup and cursor retention on failure.
 
 Still requires live acceptance after Google authorization: import actual historic emails and PDF content, verify folder/attachment counts, open the signed PDFs, and confirm a later supplier email is ingested. Mocked tests cannot establish that account consent, quotas and live upload behavior work.
+
+
+## Supplier quotation approval (1 December 2026)
+
+Incoming PDFs filed as Quotation expose review controls on both the company folder and source email page. Receiving or viewing a quotation never verifies it. Kevin or Fikri explicitly confirms agreement with the price; either single verification sends it to James. Only James can approve. An unchanged or unacceptable price can remain unverified while a revised PDF arrives; versions and original emails remain separate.
+
+The review reuses compliance_cycle_documents, the review notification outbox and compliance_document_delivery. cycle_id is optional only for supplier-email quotations, so a quotation does not require a fabricated certificate/service record. Existing linked supplier quotations use the same single-verifier rule; uploads, invoices and service reports retain their prior verification requirements. New standalone reviews are created atomically on Verify, bind an actual PDF attachment to its selected source email, and serialize on that PDF row. The original verifying person/time remain visible; the other person's signature is never fabricated. Dashboard pending approvals for standalone quotations are shown to James.
+
+James approval queues the original, hash-verified PDF for the original sender's registered supplier address. Existing company Gmail delivery supplies the shared black/gold email template. Quotations do not copy invoice recipients. The existing delivery key prevents sending the same approved quotation PDF twice to the same recipient across retries or service links. The quotation-only cron checks pending and expired in-flight deliveries every 15 minutes. Sent, blocked, failed and uncertain states remain distinct; James can explicitly check/retry blocked or failed delivery using the same key. An uncertain gateway result is not reported as sent.
+
+Migration: 20261201053000_supplier_quotation_single_verification.sql. Only service-role server actions can advance reviews; management keeps read-only access under existing RLS. The migration does not verify or approve any unreviewed historical supplier PDF. No real supplier approval or email is created for tests.
