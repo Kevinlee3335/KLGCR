@@ -170,3 +170,78 @@ it('pins Flex recipients after a send is started, whether or not Gmail confirms 
   expect(post({ ...nextMonth, cc: [...nextMonth.cc].reverse() }).status).toBe('rejected');
   expect(send).toHaveBeenCalledTimes(2);
 });
+
+const gymPaymentFiles=['%PDF-1.7 approved monthly list','%PDF-1.7 embedded original receipts and uploaded proofs'].map((pdf,index)=>({
+ fileName:index?'KLGCR-Payment-Supporting-Documents-2026-11.pdf':'Monthly-Payment-List-2026-11.pdf',
+ pdfBase64:Buffer.from(pdf).toString('base64'),sha256:createHash('sha256').update(pdf).digest('hex'),
+}));
+const gymPaymentsPayload={action:'gym-payments-send',key:'membership_11111111-1111-4111-8111-111111111111',from:payload.from,to:payload.to,
+ subject:'Approved: Monthly Payment List - 2026-11',text:'Dear Joey, both PDFs are attached.',attachments:gymPaymentFiles};
+it('advertises direct-view gym payment evidence support only for the actual noreply sender',()=>{
+ expect(post({action:'gym-payments-capabilities'})).toEqual({ok:true,sender:payload.from,capabilities:['paymentEvidencePdfs','idempotency']});
+ owner='other@gmail.com';expect(post({action:'gym-payments-capabilities'})).toMatchObject({ok:false,sender:owner});
+ expect(send).not.toHaveBeenCalled();
+});
+it('attaches both actual monthly PDFs to Joey with confirmed hashes and deduplicates identical retries',()=>{
+ const request={...gymPaymentsPayload,html:'<p>Both PDFs attached.</p>'};
+ const receipt=post(request);
+ expect(receipt).toMatchObject({ok:true,status:'sent',key:request.key,sender:payload.from,to:payload.to,attachmentHashes:gymPaymentFiles.map(file=>file.sha256)});
+ expect(post(request)).toEqual(receipt);expect(send).toHaveBeenCalledOnce();
+ expect(send.mock.calls[0][0]).toMatchObject({to:payload.to,htmlBody:request.html,replyTo:'klgresidenceenquiry@gmail.com',attachments:gymPaymentFiles.map(file=>({type:'application/pdf',name:file.fileName,html:Buffer.from(file.pdfBase64,'base64')}))});
+ expect(send.mock.calls[0][0].cc).toBeUndefined();
+});
+it('rejects wrong gym recipient, sender, attachment count, names, hashes and malformed PDF input before delivery',()=>{
+ const corrupt=[{...gymPaymentFiles[0],pdfBase64:Buffer.from('%PDF-1.7 changed').toString('base64')},gymPaymentFiles[1]];
+ for(const change of [
+  {to:'other@example.com'},{from:'other@gmail.com'},{key:'membership_not-a-uuid'},{key:'receipt_11111111-1111-4111-8111-111111111111'},
+  {cc:['other@example.com']},{bcc:'other@example.com'},{subject:'Report\nBcc: other@example.com'},{text:''},{html:1},
+  {attachments:[]},{attachments:[gymPaymentFiles[0]]},{attachments:[...gymPaymentFiles,gymPaymentFiles[0]]},{attachments:corrupt},
+  {attachments:[gymPaymentFiles[0],{...gymPaymentFiles[1],fileName:'../proof.pdf'}]},
+  {attachments:[gymPaymentFiles[0],{...gymPaymentFiles[1],fileName:gymPaymentFiles[0].fileName}]},
+  {attachments:[gymPaymentFiles[0],{...gymPaymentFiles[1],sha256:'A'.repeat(64)}]},
+  {attachments:[gymPaymentFiles[0],{...gymPaymentFiles[1],pdfBase64:'not-pdf'}]},
+  {attachments:[gymPaymentFiles[0],{...gymPaymentFiles[0],fileName:'duplicate-content.pdf'}]},
+ ])expect(post({...gymPaymentsPayload,...change}).status).toBe('rejected');
+ owner='other@gmail.com';expect(post(gymPaymentsPayload).status).toBe('rejected');
+ expect(send).not.toHaveBeenCalled();
+});
+it('rejects an aggregate gym PDF payload above the existing 16 MB base64 ceiling',()=>{
+ const big=Buffer.from('%PDF-'+ 'a'.repeat(6_000_000));
+ const oversized={fileName:'big.pdf',pdfBase64:big.toString('base64'),sha256:createHash('sha256').update(big).digest('hex')};
+ expect(post({...gymPaymentsPayload,attachments:[oversized,{...oversized,fileName:'big2.pdf',sha256:'a'.repeat(64)}]}).status).toBe('rejected');
+ expect(send).not.toHaveBeenCalled();
+});
+it('never sends again after an uncertain gym delivery, and rejects a changed attachment manifest',()=>{
+ send.mockImplementationOnce(()=>{throw Error('interrupted')});
+ expect(post(gymPaymentsPayload)).toMatchObject({status:'uncertain',key:gymPaymentsPayload.key});
+ expect(post(gymPaymentsPayload)).toMatchObject({status:'uncertain',key:gymPaymentsPayload.key});
+ expect(post({...gymPaymentsPayload,attachments:[...gymPaymentFiles].reverse()}).status).toBe('rejected');
+ expect(send).toHaveBeenCalledOnce();
+});
+it('pins gym attachment names and hashes after a confirmed send',()=>{
+ expect(post(gymPaymentsPayload).status).toBe('sent');
+ expect(post({...gymPaymentsPayload,attachments:[gymPaymentFiles[0],{...gymPaymentFiles[1],fileName:'renamed.pdf'}]}).status).toBe('rejected');
+ expect(post({...gymPaymentsPayload,attachments:[...gymPaymentFiles].reverse()}).status).toBe('rejected');
+ expect(send).toHaveBeenCalledOnce();
+});
+it('does not acknowledge an older one-file gym send as two files, or resend that same delivery key',()=>{
+ const single={...financePayload,key:gymPaymentsPayload.key,to:payload.to};
+ expect(post(single).status).toBe('sent');
+ expect(post(gymPaymentsPayload).status).toBe('rejected');
+ expect(send).toHaveBeenCalledOnce();
+});
+it('keeps gym delivery uncertain for an unreadable prior receipt and does not resend',()=>{
+ properties.set('finance_delivery_'+gymPaymentsPayload.key,'broken-json');
+ expect(post(gymPaymentsPayload)).toMatchObject({status:'uncertain',key:gymPaymentsPayload.key});
+ expect(send).not.toHaveBeenCalled();
+});
+it('does not start gym delivery while the gateway lock is busy or Gmail quota is exhausted',()=>{
+ context.LockService={getScriptLock:()=>({tryLock:()=>false,releaseLock:()=>{}})};
+ expect(post(gymPaymentsPayload)).toMatchObject({status:'busy',key:gymPaymentsPayload.key});
+ expect(properties.has('finance_delivery_'+gymPaymentsPayload.key)).toBe(false);
+ context.LockService={getScriptLock:()=>({tryLock:()=>true,releaseLock:()=>{}})};
+ context.MailApp={sendEmail:send,getRemainingDailyQuota:()=>0};
+ expect(post(gymPaymentsPayload).status).toBe('rejected');
+ expect(properties.has('finance_delivery_'+gymPaymentsPayload.key)).toBe(false);
+ expect(send).not.toHaveBeenCalled();
+});
