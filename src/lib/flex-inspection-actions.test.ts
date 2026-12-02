@@ -19,6 +19,7 @@ import type { FlexSaveInput } from "@/lib/flex-inspection";
 import type { Profile } from "@/lib/types";
 
 vi.mock("@/lib/auth", () => ({ getSessionProfile: vi.fn() }));
+vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 vi.mock("next/server", () => ({ after: vi.fn() }));
 vi.mock("@/lib/ab-inspection-catalog", () => ({ loadAbInspectionGroups: vi.fn() }));
 vi.mock("@/lib/ab-inspection-pdf", () => ({ generateAbInspectionPdf: vi.fn() }));

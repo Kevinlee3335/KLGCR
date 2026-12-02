@@ -49,7 +49,7 @@ export function ComplianceExpiryRows({ records }: { records: ExpiryFollowUp[] })
           <th scope="col">Record</th><th scope="col">Location</th><th scope="col">Type</th><th scope="col">Expiry</th>
           <th scope="col"><span className={styles.srOnly}>Action</span></th>
         </tr></thead>
-        <tbody>{visibleRecords.map(record => <tr key={record.cycle_id}>
+        <tbody>{visibleRecords.map(record => <tr key={`${record.cycle_id}:${record.location ?? ""}`}>
           <td><strong className={styles.room}>{record.title}</strong></td>
           <td data-label="Location" className={record.location ? undefined : styles.emptyCell}>
             <span className={styles.staff}>{record.location || "—"}</span>

@@ -1,6 +1,10 @@
 # Monthly fire safety inspections
 
-## Confirmed requirements — 30 November 2026 (Malaysia)
+## Confirmed requirements
+
+**2 December 2026 update:** AB/CD follow-ups and completion statuses are independent by month. The internal Routine Fire Fighting Inspection for 4 Blocks is now also linked to all four checklist categories. This supersedes the older exclusion and combined-only follow-up rule below. See [current linkage requirements](fire-safety-compliance-links.md).
+
+### Earlier requirements — 30 November 2026 (Malaysia)
 
 - Restore the Block A & B checklist beside Block C & D using the original October 2026 workbook. Preserve separate monthly records and PDF archives in Documents.
 - Add Hose Reel to C & D using the supplied `HOSE REEL ROOM - CD.pdf`: C has 22, D has 23, total 45. This supersedes the earlier answer accepting C & D without Hose Reel. Existing equipment IDs and historical records stay intact.
