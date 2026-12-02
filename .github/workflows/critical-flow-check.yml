@@ -63,6 +63,9 @@ jobs:
             src/components/billing-submission.test.tsx \
             src/lib/billing-approval.database.test.ts \
             src/lib/billing-mail-gateway.test.ts \
+            src/lib/billing-mail.test.ts \
+            src/lib/billing-approved-pdf.test.ts \
+            src/app/api/billing-preview/\[id\]/approved-pdf/route.test.ts \
             src/app/api/cron/billing-mail/route.test.ts \
             src/app/api/cron/supplier-quotations/route.test.ts \
             src/lib/meeting-reminder-service-access.database.test.ts \
