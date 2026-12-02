@@ -1,5 +1,5 @@
 import {sendFinancePdf} from "./finance-mail";
-import {financialPdf} from "./official-receipt";
+import {getOfficialReceiptPdf} from "./official-receipt-archive";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { COMMON_EMAIL_FOOTER, sendTransactionalEmail } from "@/lib/email";
 import { appOrigin, escapeHtml, memberLink } from "@/lib/membership";
@@ -43,7 +43,7 @@ export async function deliverMembershipEmails(memberId?: string) {
       if(receiptResult.error) throw new Error("Unable to load official receipt");
       if(receiptResult.data){
         const receipt=receiptResult.data;
-        await sendFinancePdf({key:"membership_"+item.id,to:member.email,subject,text:text+"\nOfficial Receipt: "+receipt.receipt_no,html,pdf:await financialPdf({receipt}),fileName:receipt.receipt_no.replace("/","-")+".pdf"});
+        await sendFinancePdf({key:"membership_"+item.id,to:member.email,subject,text:text+"\nOfficial Receipt: "+receipt.receipt_no,html,pdf:await getOfficialReceiptPdf(receipt,db),fileName:receipt.receipt_no.replace("/","-")+".pdf"});
         const saved=await db.from("official_receipts").update({emailed_at:new Date().toISOString(),email_error:null}).eq("id",receipt.id);
         if(saved.error)throw Error("Unable to save receipt email status");
       }else{

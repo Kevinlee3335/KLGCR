@@ -1,3 +1,4 @@
+import {cachedPaymentEvidencePdf} from '@/lib/payment-evidence-cache';
 import { getSessionProfile } from '@/lib/auth';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { membershipEnabled } from '@/lib/membership';
@@ -30,8 +31,10 @@ export async function GET(_request: Request, { params }: { params: Promise<{ mon
       rows.push(...result.data);
       if (result.data.length < 500) break;
     }
-    const entries = await loadMembershipPaymentEvidence(month, rows, db);
-    const pdf = await membershipPaymentEvidencePdf({ month, entries });
+    const pdf = await cachedPaymentEvidencePdf({kind:'membership',month,rows,scope:'live',build:async()=>{
+      const entries=await loadMembershipPaymentEvidence(month,rows,db);
+      return membershipPaymentEvidencePdf({month,entries});
+    }},db);
     return new Response(new Uint8Array(pdf), { headers: { ...headers, 'Content-Type': 'application/pdf',
       'Content-Disposition': `inline; filename="KLGCR-Payment-Supporting-Documents-${month}.pdf"` } });
   } catch {
