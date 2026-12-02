@@ -163,3 +163,10 @@ it('fits a real-renderer 30-member month by reusing only identical original imag
   expect(images).toHaveLength(1); // exact original company letterhead, reused
   expect(await membershipPaymentEvidencePdf({ month: '2026-11', entries })).toEqual(result);
 }, 30000);
+
+it.each(['rental','utility'] as const)('reuses the approved layout for %s without gym/student labels', async category => {
+ const pages=await extract(await membershipPaymentEvidencePdf({month:'2026-12',category,entries:[entry({full_name:'Tenant Company',member_reference:'2026-11 - INV1; 2026-12 - INV2'})]}));
+ expect(pages).toHaveLength(1);expect(pages[0].text).toContain(category==='rental'?'RENTAL':'UTILITIES');
+ expect(pages[0].text).toContain('Account / Invoices');expect(pages[0].text).toContain('INV1');expect(pages[0].text).toContain('INV2');
+ expect(pages[0].text).toContain('02 PAYMENT PROOF');expect(pages[0].text).not.toContain('STUDENT');expect(pages[0].text).not.toContain('Gym');
+});

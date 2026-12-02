@@ -68,7 +68,7 @@ async function deduplicateStreams(pdf: PDFDocument) {
 }
 
 /** Inbound files only: no fetching, media URLs, management tokens or student-card photographs. */
-export async function membershipPaymentEvidencePdf(input: { month: string; entries: PaymentEvidenceEntry[] }): Promise<Buffer> {
+export async function membershipPaymentEvidencePdf(input: { month: string; entries: PaymentEvidenceEntry[]; category?: 'rental' | 'utility' }): Promise<Buffer> {
   if (!validPaymentListMonth(input.month) || !/^20\d{2}-/.test(input.month)) throw new Error('Invalid payment evidence month.');
   if (input.entries.length > paymentEvidencePdfLimits.entries) throw new Error('Split this month into smaller payment evidence batches.');
   const seen = new Set<string>();
@@ -93,7 +93,8 @@ export async function membershipPaymentEvidencePdf(input: { month: string; entri
   const documentDate = new Date(`${input.month}-01T00:00:00Z`);
   pdf.setCreationDate(documentDate);
   pdf.setModificationDate(documentDate);
-  pdf.setSubject('Official receipts and student-uploaded payment proofs for monthly accounts reconciliation');
+  pdf.setSubject(input.category ? 'Official receipts and payment proofs for monthly accounts reconciliation' : 'Official receipts and student-uploaded payment proofs for monthly accounts reconciliation');
+  const proofLabel = input.category ? 'PAYMENT PROOF' : 'STUDENT-UPLOADED PAYMENT PROOF';
   pdf.registerFontkit({ create(bytes: Uint8Array) {
     const face = fontkit.create(bytes) as ReturnType<typeof fontkit.create> & { 'CFF '?: { length: number; offSize: number } };
     const cff = face['CFF '];
@@ -153,14 +154,14 @@ export async function membershipPaymentEvidencePdf(input: { month: string; entri
     page.drawRectangle({ x: 0, y: H - 82, width: W, height: 82, color: ink });
     text(page, 'KLG CAMPUS RESIDENCE', margin, H - 28, 10, true, gold);
     text(page, 'Monthly Payment Supporting Documents', margin, H - 51, 17, true, rgb(1, 1, 1));
-    text(page, `${paymentListMonthLabel(input.month)} | ACCOUNTS COPY FOR JOEY${continued ? ' | CONTINUED' : ''}`, margin, H - 68, 8, false, rgb(.84, .83, .80));
+    text(page, `${paymentListMonthLabel(input.month)} | ${input.category === 'rental' ? 'RENTAL | ' : input.category === 'utility' ? 'UTILITIES | ' : ''}ACCOUNTS COPY FOR JOEY${continued ? ' | CONTINUED' : ''}`, margin, H - 68, 8, false, rgb(.84, .83, .80));
     if (!entry) return { page, bottom: H - 110 };
     const nameLines = wrap(entry.full_name, W - 2 * margin, 12, true);
     if (nameLines.length > 5) throw new Error('Payment evidence name is too long to fit safely.');
     let y = H - 106;
     for (const line of nameLines) { text(page, line, margin, y, 12, true); y -= 15; }
     const receiptLines = wrap(`Receipt No. ${entry.receipt_no || 'Not recorded'}`, 295, 9, true);
-    const referenceLines = wrap(`Room / Member No. ${entry.member_reference || 'Not recorded'}`, 295, 9);
+    const referenceLines = wrap(`${input.category ? 'Account / Invoices' : 'Room / Member No.'} ${entry.member_reference || 'Not recorded'}`, 295, 9);
     if (receiptLines.length > 3 || referenceLines.length > 4) throw new Error('Payment evidence details are too long to fit safely.');
     for (let n = 0; n < receiptLines.length; n++) text(page, receiptLines[n], margin, y - n * 12, 9, true);
     text(page, `Receipt date  ${paymentListDate(entry.collected_on)}`, 342, y, 9);
@@ -168,7 +169,7 @@ export async function membershipPaymentEvidencePdf(input: { month: string; entri
     for (let n = 0; n < referenceLines.length; n++) text(page, referenceLines[n], margin, y - n * 12, 9);
     text(page, entry.amount === null ? 'Amount  Not recorded' : `Amount  RM ${entry.amount.toFixed(2)}`, 342, y, 9, true);
     y -= referenceLines.length * 12 + 4;
-    const purpose = entry.kind === 'access_card_deposit' ? 'Access card deposit' : entry.kind === 'registration' ? 'Gym registration' : entry.kind === 'renewal' ? 'Gym renewal' : 'Gym membership payment';
+    const purpose = input.category === 'rental' ? 'Rental payment' : input.category === 'utility' ? 'Utilities payment' : entry.kind === 'access_card_deposit' ? 'Access card deposit' : entry.kind === 'registration' ? 'Gym registration' : entry.kind === 'renewal' ? 'Gym renewal' : 'Gym membership payment';
     text(page, `Purpose  ${purpose}`, margin, y, 9);
     y -= 12;
     page.drawLine({ start: { x: margin, y }, end: { x: W - margin, y }, thickness: .6, color: rule });
@@ -225,11 +226,11 @@ export async function membershipPaymentEvidencePdf(input: { month: string; entri
     text(page, '01  ORIGINAL RECEIPT', margin, receiptTop + 9, 10, true);
     draw(page, receipts[0], { x: margin, y: receiptTop - receiptHeight, width: W - 2 * margin, height: receiptHeight }, 'Original receipt unavailable');
     const proofTop = receiptTop - receiptHeight - 28;
-    text(page, '02  STUDENT-UPLOADED PAYMENT PROOF', margin, proofTop + 9, 10, true);
+    text(page, `02  ${proofLabel}`, margin, proofTop + 9, 10, true);
     draw(page, proofs[0], { x: margin, y: 67, width: W - 2 * margin, height: proofTop - 67 }, 'Payment proof unavailable');
     // Every additional source page is embedded visibly, never reduced to a link
     // or silently omitted. Main-page evidence remains one member/payment/page.
-    const additional = [...receipts.slice(1).map((source, index) => ({ source, label: `ORIGINAL RECEIPT - SOURCE PAGE ${index + 2} OF ${receipts.length}` })), ...proofs.slice(1).map((source, index) => ({ source, label: `STUDENT-UPLOADED PAYMENT PROOF - SOURCE PAGE ${index + 2} OF ${proofs.length}` }))];
+    const additional = [...receipts.slice(1).map((source, index) => ({ source, label: `ORIGINAL RECEIPT - SOURCE PAGE ${index + 2} OF ${receipts.length}` })), ...proofs.slice(1).map((source, index) => ({ source, label: `${proofLabel} - SOURCE PAGE ${index + 2} OF ${proofs.length}` }))];
     if (additional.length) text(page, `${additional.length} additional source page(s) follow for this receipt.`, margin, 54, 8, false, muted);
     for (const extra of additional) {
       const continued = header(entry, true);
