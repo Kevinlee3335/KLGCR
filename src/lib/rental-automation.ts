@@ -1,5 +1,5 @@
 import {createAdminClient} from './supabase/admin';
-import {configSchema,makeSnapshot,malaysiaClock,scheduleDecision,type BillingConfig} from './billing-preview';
+import {makeSnapshot,malaysiaClock,rentalConfigSchema,rentalSettingsProjection,scheduleDecision,type BillingConfig} from './billing-preview';
 import {companyHolidays} from './company-holidays';
 
 export function automaticRentalDecision(config:BillingConfig,clock:{date:string;time:string}){
@@ -12,9 +12,9 @@ export function automaticRentalDecision(config:BillingConfig,clock:{date:string;
 // The unique (kind, period) constraint makes concurrent cron/dashboard retries safe.
 export async function ensureDueRentalInvoice(clock=malaysiaClock()){
  const db=createAdminClient();
- const settings=await db.from('billing_preview_settings').select('config').eq('id',1).single();
+ const settings=await db.from('billing_preview_settings').select(rentalSettingsProjection).eq('id',1).single();
  if(settings.error)throw Error('Unable to load the rental schedule');
- const config=configSchema.parse(settings.data.config);
+ const config=rentalConfigSchema.parse(settings.data);
  const decision=automaticRentalDecision(config,clock);
  if(decision.status!=='ready')return {status:decision.status};
  const existing=await db.from('billing_preview_runs').select('id').eq('kind','rental').eq('period',decision.period).maybeSingle();

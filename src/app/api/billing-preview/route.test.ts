@@ -1,5 +1,6 @@
 vi.mock("@/lib/document-review-notifications",()=>({dispatchDocumentReviewPushes:vi.fn().mockResolvedValue(undefined)}));
 vi.mock("@/lib/utility-months",()=>({ensureUtilityMonth:vi.fn().mockResolvedValue(undefined)}));
+vi.mock("next/server",async importOriginal=>({...await importOriginal<typeof import("next/server")>(),after:(fn:()=>Promise<void>)=>void fn()}));
 import { beforeEach,describe,it,expect,vi } from "vitest";
 import { NextRequest } from "next/server";
 const mocks=vi.hoisted(()=>({profile:null as null|{id:string;role:string;full_name:string},db:vi.fn(),admin:vi.fn()}));
@@ -61,10 +62,10 @@ describe('confirmed utilities submission',()=>{
   config.utilityAccounts.forEach(a=>a.meters.forEach(m=>{m.confirmed=true}));
   let inserted:Record<string,unknown>|undefined;
   mocks.profile={id:'test',role:'admin',full_name:'Kevin'};
-  mocks.db.mockResolvedValue({from:(table:string)=>({select(){return this},eq(){return this},insert(value:Record<string,unknown>){inserted=value;return this},single:async()=>({data:table==='billing_preview_settings'?{config}:{id:'saved-pack'},error:null})})});
+  mocks.db.mockResolvedValue({from:(table:string)=>({select(){return this},eq(){return this},insert(value:Record<string,unknown>){inserted=value;return this},maybeSingle:async()=>({data:null,error:null}),single:async()=>({data:table==='billing_preview_settings'?{config}:{id:'saved-pack'},error:null})})});
   const response=await POST(new NextRequest('https://example.test/api/billing-preview',{method:'POST',headers:{origin:'https://example.test'},body:JSON.stringify({action:'submit',kind:'utility',period:config.utilityPeriod})}));
   expect(response.status).toBe(200);expect(inserted?.issue_date).toBe(malaysiaClock().date);
-  expect(await response.json()).toMatchObject({id:'saved-pack',reviewStatus:'Pending Fikri Verification'});
+  expect(await response.json()).toMatchObject({id:'saved-pack',reviewStatus:'Pending Fikri and Kevin Verification'});
   expect(dispatchDocumentReviewPushes).toHaveBeenCalledWith('saved-pack');
  });
  it('rejects unconfirmed meters before creating any invoice pack',async()=>{
@@ -72,7 +73,7 @@ describe('confirmed utilities submission',()=>{
   const config=configSchema.parse({...defaultBillingConfig,...(await import('@/lib/billing-preview-fixture.json')).default});
   config.utilityAccounts[0].meters[0].confirmed=false;
   const insert=vi.fn();mocks.profile={id:'test',role:'admin',full_name:'Kevin'};
-  mocks.db.mockResolvedValue({from:()=>({select(){return this},eq(){return this},single:async()=>({data:{config},error:null}),insert})});
+  mocks.db.mockResolvedValue({from:()=>({select(){return this},eq(){return this},maybeSingle:async()=>({data:null,error:null}),single:async()=>({data:{config},error:null}),insert})});
   const response=await POST(new NextRequest('https://example.test/api/billing-preview',{method:'POST',headers:{origin:'https://example.test'},body:JSON.stringify({action:'submit',kind:'utility',period:config.utilityPeriod})}));
   expect(response.status).toBe(400);expect((await response.json()).error).toMatch(/confirm every meter/);expect(insert).not.toHaveBeenCalled();
  });
@@ -312,4 +313,47 @@ describe("on-demand billing views", () => {
   expect(fullReads).toEqual(["config,revision"]);
   expect(from.mock.calls.every(([table]) => table === "billing_preview_settings")).toBe(true);
  });
+});
+
+describe('rental-only save and submission',()=>{
+ async function rentalConfig(){
+  mocks.profile={id:'test',role:'admin',full_name:'Kevin'};
+  const {configSchema,defaultBillingConfig}=await import('@/lib/billing-preview');
+  const config=configSchema.parse({...defaultBillingConfig,...(await import('@/lib/billing-preview-fixture.json')).default});
+  return {...config,tenants:config.tenants.map(t=>({...t,s:'2026-12-01',e:'9999-12-31'}))};
+ }
+ const post=(body:unknown)=>POST(new NextRequest('https://example.test/api/billing-preview',{method:'POST',headers:{origin:'https://example.test'},body:JSON.stringify(body)}));
+ it('validates tenancies and saves only them using the caller revision',async()=>{
+  const config=await rentalConfig();const rpc=vi.fn().mockResolvedValue({data:195,error:null});
+  const from=vi.fn();mocks.db.mockResolvedValue({rpc,from});
+  expect(await(await post({action:'save_rental',tenants:config.tenants,revision:194})).json()).toEqual({ok:true,revision:195});
+  expect(rpc).toHaveBeenCalledExactlyOnceWith('save_billing_rental_tenancies',{p_tenants:config.tenants,p_revision:194});expect(from).not.toHaveBeenCalled();
+  const invalid=await post({action:'save_rental',tenants:[{...config.tenants[0],e:'2025-01-01'}],revision:194});
+  expect(invalid.status).toBe(400);expect(rpc).toHaveBeenCalledTimes(1);
+ });
+ it('reports a stale revision without retrying or overwriting it',async()=>{
+  const config=await rentalConfig();const rpc=vi.fn().mockResolvedValue({data:null,error:null});mocks.db.mockResolvedValue({rpc});
+  const response=await post({action:'save_rental',tenants:config.tenants,revision:194});
+  expect(response.status).toBe(409);expect((await response.json()).error).toMatch(/Another user/);expect(rpc).toHaveBeenCalledTimes(1);
+ });
+ it.each([false,true])('creates rental without meter reads and opens a concurrent existing pack: %s',async duplicate=>{
+  const config=await rentalConfig();const {utilityAccounts:unused,...rentalFields}=config;void unused;
+  const selections:string[]=[];let saved:Record<string,unknown>|undefined;let checks=0;
+  mocks.db.mockResolvedValue({from:(table:string)=>({
+   select(columns:string){selections.push(columns);return this},eq(){return this},
+   insert(value:Record<string,unknown>){saved=value;return this},
+   single:async()=>table==='billing_preview_settings'?{data:rentalFields,error:null}:duplicate?{data:null,error:{code:'23505'}}:{data:{id:'december-rental'},error:null},
+   maybeSingle:async()=>({data:checks++===0?null:{id:'existing-rental'},error:null}),
+  })});
+  const response=await post({action:'submit',kind:'rental',period:'2026-12'});expect(response.status).toBe(200);
+  expect(selections[1]).not.toContain('utilityAccounts');expect(selections[1]).not.toBe('config');
+  expect(saved?.snapshot).toMatchObject({kind:'rental',period:'2026-12'});
+  const body=await response.json();expect(body).toMatchObject(duplicate?{existing:true,id:'existing-rental'}:{id:'december-rental'});
+ });
+});
+
+it('opens an existing fixed pack before loading changed current settings',async()=>{
+ mocks.profile={id:'test',role:'admin',full_name:'Kevin'};const from=vi.fn(()=>({select(){return this},eq(){return this},maybeSingle:async()=>({data:{id:'saved-original'},error:null})}));mocks.db.mockResolvedValue({from});
+ const response=await POST(new NextRequest('https://example.test/api/billing-preview',{method:'POST',headers:{origin:'https://example.test'},body:JSON.stringify({action:'submit',kind:'utility',period:'2026-12'})}));
+ expect(await response.json()).toMatchObject({existing:true,id:'saved-original'});expect(from.mock.calls).toEqual([['billing_preview_runs']]);
 });
