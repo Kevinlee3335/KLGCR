@@ -9,6 +9,7 @@ vi.mock('./archive',()=>({archivedPurchaseOrderPdf:mocks.pdf}));
 vi.mock('@/lib/email',()=>({sendTransactionalEmail:mocks.email}));
 vi.mock('@/lib/push',()=>({sendPushNotifications:vi.fn()}));
 import {dispatchApprovedPurchase} from './dispatch';
+import {PRODUCTION_APP_ORIGIN} from '@/lib/app-origin';
 const id='11111111-1111-4111-8111-111111111111';
 let order:Record<string,unknown>,event:Record<string,unknown>,updates:Record<string,unknown>[],readError:unknown;
 beforeEach(()=>{
@@ -54,6 +55,14 @@ it('does not report sent if the gateway unexpectedly adds CC',async()=>{
  await dispatchApprovedPurchase(id,1,'https://example.test');expect(updates.at(-1)).toMatchObject({status:'failed'});
 });
 it('does not resend an already claimed or sent PO',async()=>{event.status='sent';await dispatchApprovedPurchase(id,1,'https://example.test');expect(mocks.gateway).not.toHaveBeenCalled();});
+it.each(['http://localhost:3000','http://127.0.0.1:3000'])('uses a public PDF link when the PO caller origin is %s',async(origin)=>{
+ event.inventory_group='other';
+ mocks.email.mockResolvedValue({sent:true});
+ await dispatchApprovedPurchase(id,1,origin);
+ expect(mocks.email).toHaveBeenCalledWith(event.recipient,expect.objectContaining({text:expect.stringContaining(PRODUCTION_APP_ORIGIN+`/api/purchase-orders/${id}/pdf`)}),{timeoutMs:15000});
+ expect(mocks.email.mock.calls[0][1].text).not.toContain(origin);
+ expect(updates.at(-1)).toMatchObject({status:'sent'});
+});
 it('sends Office PDF with approved company wording after Mary approval',async()=>{
  event.inventory_group='office';event.recipient='khet_loong@yahoo.com';
  order.approved_by='Mary';order.approved_by_user='1767d3e4-c907-45fe-8ed0-e433c0d0dca7';
