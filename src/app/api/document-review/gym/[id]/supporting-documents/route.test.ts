@@ -1,3 +1,4 @@
+vi.mock('@/lib/payment-evidence-cache',()=>({cachedPaymentEvidencePdf:(input:{build:()=>Promise<Buffer>})=>input.build()}));
 // @vitest-environment node
 import { beforeEach, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({ profile: vi.fn(), database: vi.fn(), load: vi.fn(), pdf: vi.fn() }));

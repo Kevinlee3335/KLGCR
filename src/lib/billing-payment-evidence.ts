@@ -1,5 +1,6 @@
 import {createAdminClient} from './supabase/admin';
-import {financialPdf, type OfficialReceipt} from './official-receipt';
+import type {OfficialReceipt} from './official-receipt';
+import {getOfficialReceiptPdf} from './official-receipt-archive';
 import {paymentListRange, validPaymentListMonth} from './membership-payment-list';
 import {paymentEvidencePdfLimits, type PaymentEvidenceEntry} from './membership-payment-evidence-pdf';
 
@@ -18,7 +19,7 @@ export async function loadBillingPaymentEvidence(kind:'rental'|'utility',month:s
  for(const receipt of receipts){
   if(seen.has(receipt.id)||receipt.kind!==kind||receipt.paid_on.slice(0,7)!==month)throw Error('The billing receipt needs review.');
   seen.add(receipt.id);
-  const originalReceipt={bytes:await financialPdf({receipt}),mimeType:'application/pdf'};
+  const originalReceipt={bytes:await getOfficialReceiptPdf(receipt,db),mimeType:'application/pdf'};
   let paymentProof:PaymentEvidenceEntry['paymentProof']=null;
   if(receipt.proof_path){
    const path=receipt.proof_path;

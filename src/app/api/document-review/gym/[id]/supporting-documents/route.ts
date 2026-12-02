@@ -1,3 +1,4 @@
+import {cachedPaymentEvidencePdf} from '@/lib/payment-evidence-cache';
 import { getSessionProfile } from '@/lib/auth';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { loadMembershipPaymentEvidence } from '@/lib/membership-payment-evidence';
@@ -22,8 +23,11 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
     const month = result.data.month.slice(0, 7);
     if (!validPaymentListMonth(month) || !Array.isArray(result.data.snapshot)) throw Error('Invalid saved report');
     // Review and delivery use the approved report's exact saved rows, even after the live list changes.
-    const entries = await loadMembershipPaymentEvidence(month, result.data.snapshot as PaymentListRow[], db);
-    const pdf = await membershipPaymentEvidencePdf({ month, entries });
+    const rows=result.data.snapshot as PaymentListRow[];
+    const pdf = await cachedPaymentEvidencePdf({kind:'membership',month,rows,scope:'saved:'+id,build:async()=>{
+      const entries=await loadMembershipPaymentEvidence(month,rows,db);
+      return membershipPaymentEvidencePdf({month,entries});
+    }},db);
     return new Response(new Uint8Array(pdf), { headers: { ...headers, 'Content-Type': 'application/pdf',
       'Content-Disposition': `inline; filename="KLGCR-Payment-Supporting-Documents-${month}.pdf"` } });
   } catch {

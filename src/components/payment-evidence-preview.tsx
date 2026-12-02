@@ -108,7 +108,7 @@ function Preview({sourceUrl,fileName}:Props){
  return <section className={styles.preview} aria-label="Receipts and payment proofs preview">
   <div className={styles.toolbar}>
    <div className={styles.status} role="status" aria-live="polite">
-    {preparing?<><strong>Preparing receipts &amp; payment proofs…</strong><span>This can take 30–60 seconds for a full month. Keep this page open.</span></>:document?<strong>{document.numPages} pages · Receipts &amp; payment proofs</strong>:downloadUrl?<strong>PDF ready to download</strong>:<strong>PDF could not be prepared</strong>}
+    {preparing?<><strong>Opening receipts &amp; payment proofs…</strong><span>Updated monthly documents may need a moment to prepare.</span></>:document?<strong>{document.numPages} pages · Receipts &amp; payment proofs</strong>:downloadUrl?<strong>PDF ready to download</strong>:<strong>PDF could not be prepared</strong>}
    </div>
    {downloadUrl&&<a className="button secondary" href={downloadUrl} download={fileName}>Download PDF</a>}
   </div>

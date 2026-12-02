@@ -22,7 +22,7 @@ afterEach(()=>{cleanup();vi.useRealTimers();vi.unstubAllGlobals();vi.restoreAllM
 it('shows preparing immediately while the same-origin monthly export is still generating',async()=>{
  const pending=deferred<Response>();fetchMock.mockReturnValue(pending.promise);
  render(<PaymentEvidencePreview sourceUrl={endpoint} fileName="December.pdf"/>);
- expect(screen.getByText('Preparing receipts & payment proofs…')).toBeVisible();expect(screen.getByText(/30–60 seconds/)).toBeVisible();expect(screen.queryByRole('link',{name:'Download PDF'})).toBeNull();
+ expect(screen.getByText('Opening receipts & payment proofs…')).toBeVisible();expect(screen.getByText(/Updated monthly documents/)).toBeVisible();expect(screen.queryByRole('link',{name:'Download PDF'})).toBeNull();
  expect(fetchMock).toHaveBeenCalledWith(new URL(endpoint,window.location.href).href,expect.objectContaining({cache:'no-store',credentials:'same-origin',signal:expect.any(AbortSignal)}));
  await act(async()=>pending.resolve(response()));
  expect(await screen.findByRole('img',{name:'PDF page 1 of 24'})).toBeVisible();expect(mocks.worker.workerSrc).toBe('/pdfjs/pdf.worker.min.mjs?v=5.4.296');
@@ -54,7 +54,7 @@ it('aborts the old request and clears old report pages/downloads when the source
  const pending=deferred<Response>();const view=render(<PaymentEvidencePreview sourceUrl={endpoint} fileName="December.pdf"/>);
  await screen.findByRole('img',{name:'PDF page 1 of 24'});const oldSignal=fetchMock.mock.calls[0][1].signal as AbortSignal;
  fetchMock.mockReturnValueOnce(pending.promise);view.rerender(<PaymentEvidencePreview sourceUrl="/api/billing-payment-evidence?kind=rental&month=2026-11" fileName="Rental.pdf"/>);
- expect(oldSignal.aborted).toBe(true);expect(revokeUrl).toHaveBeenCalledWith('blob:preview-1');expect(destroy).toHaveBeenCalled();expect(screen.queryByRole('img')).toBeNull();expect(screen.queryByRole('link',{name:'Download PDF'})).toBeNull();expect(screen.getByText('Preparing receipts & payment proofs…')).toBeVisible();
+ expect(oldSignal.aborted).toBe(true);expect(revokeUrl).toHaveBeenCalledWith('blob:preview-1');expect(destroy).toHaveBeenCalled();expect(screen.queryByRole('img')).toBeNull();expect(screen.queryByRole('link',{name:'Download PDF'})).toBeNull();expect(screen.getByText('Opening receipts & payment proofs…')).toBeVisible();
  await act(async()=>pending.resolve(response()));expect(await screen.findByRole('link',{name:'Download PDF'})).toHaveAttribute('download','Rental.pdf');
 });
 it('aborts an unfinished export on unmount and never creates its blob afterwards',async()=>{

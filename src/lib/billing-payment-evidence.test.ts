@@ -1,7 +1,7 @@
 // @vitest-environment node
 import {beforeEach,expect,it,vi} from 'vitest';
 const mocks=vi.hoisted(()=>({pdf:vi.fn()}));
-vi.mock('./official-receipt',()=>({financialPdf:mocks.pdf}));
+vi.mock('./official-receipt-archive',()=>({getOfficialReceiptPdf:mocks.pdf}));
 vi.mock('./supabase/admin',()=>({createAdminClient:vi.fn()}));
 import {loadBillingPaymentEvidence} from './billing-payment-evidence';
 let query:Record<string,ReturnType<typeof vi.fn>>;
@@ -18,7 +18,7 @@ it('uses payment date and exact billing proof, retaining a multi-month receipt o
  const entries=await loadBillingPaymentEvidence('rental','2026-11',db);
  expect(entries).toHaveLength(1);expect(entries[0]).toMatchObject({full_name:'Company A',amount:200,member_reference:receipt.description});
  expect(query.eq).toHaveBeenCalledWith('kind','rental');expect(query.gte).toHaveBeenCalledWith('paid_on','2026-11-01');expect(query.lt).toHaveBeenCalledWith('paid_on','2026-12-01');
- expect(db!.storage.from).toHaveBeenCalledWith('billing-payments');expect(download).toHaveBeenCalledWith(receipt.proof_path);expect(mocks.pdf).toHaveBeenCalledWith({receipt});
+ expect(db!.storage.from).toHaveBeenCalledWith('billing-payments');expect(download).toHaveBeenCalledWith(receipt.proof_path);expect(mocks.pdf).toHaveBeenCalledWith(receipt,db);
 });
 it('blocks failed private downloads rather than omitting evidence',async()=>{
  download.mockResolvedValue({error:{message:'failure'}});await expect(loadBillingPaymentEvidence('rental','2026-11',db)).rejects.toThrow('saved payment proof');
