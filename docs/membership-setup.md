@@ -1,5 +1,18 @@
 # Membership module
 
+## Confirmed changes — 2 December 2026 (Malaysia)
+
+Kevin approved the membership Sample and requested production release. These requirements replace the cumulative, all-month Member list and the previous omission of members' own phone numbers and Non Residence student-card photographs:
+
+- The Admin Member list defaults to the current Malaysia membership month. Year/month controls retain historical access. Each month's list includes new registrations and renewals for that membership month, based on payment `period_start`, including pending verification and approved payments; it does not filter solely by the original registration date. A member appears once per month. Existing search, status filters, hidden-record exclusions and history remain.
+- Both Residence and Non Residence applicants must supply their own phone number, independently of the existing emergency contact.
+- Non Residence applicants must upload a clear photograph of their own student card. The upload example is the approved blue UTM / Alex Tan card, using fictional details and an obvious SAMPLE mark. It is guidance only.
+- Existing members must complete missing information when renewing: Residence requires a phone number; Non Residence requires both a phone number and a student-card photo. A modal prompts for the missing fields before the renewal proceeds. Once a field is saved, it is not requested again solely because another month begins. This applies to public renewal and private management-link renewal.
+- Public renewal uploads/contact details are staged for the existing Admin verification, rather than immediately overwriting a member's saved profile. Student-card photographs remain private, visible to authorized Admin through temporary media links.
+- Retain the approved pale-gold, gray and black styling, camera/upload controls, responsive layouts, existing fees, emergency contacts, deposits, payment verification, emails, permissions and numbering.
+
+Implementation and release evidence is recorded with the associated pull request. Approval does not by itself mean deployment or a completed live transaction test.
+
 This feature is prepared on a review branch. Do not enable public registration until the migration and sender configuration have been verified on the correct KLGCR project.
 
 ## Entry points

@@ -24,7 +24,7 @@ it('renews the next uncovered calendar month',()=>{
  expect(nextPeriod('2026-12-31','2026-10-16')).toBe('2027-01-01');
 });
 it('requires all registration fields and normalizes email',()=>{
- const input={full_name:' Kevin ',email:'KEVIN@example.com',member_type:'resident',id_type:'IC',identification:'123',gender:'Male',nationality:'Malaysian',room_no:'A421',student_id:'123',address:'UTM',emergency_contact:'+60123456789',emergency_relationship:'Spouse'};
+ const input={full_name:' Kevin ',email:'KEVIN@example.com',member_type:'resident',id_type:'IC',identification:'123',gender:'Male',nationality:'Malaysian',room_no:'A421',student_id:'123',address:'UTM',phone_number:'+60123456789',emergency_contact:'+60123456789',emergency_relationship:'Spouse'};
  expect(registrationSchema.parse(input).email).toBe('kevin@example.com');
  expect(registrationSchema.parse(input).nationality).toBe('Malaysia');
  expect(registrationSchema.parse({...input,id_type:'Passport',nationality:'Singapore'}).nationality).toBe('Singapore');
@@ -33,6 +33,9 @@ it('requires all registration fields and normalizes email',()=>{
  expect(registrationSchema.safeParse({...input,student_id:''}).success).toBe(false);
  expect(registrationSchema.safeParse({...input,emergency_contact:''}).success).toBe(false);
  expect(registrationSchema.safeParse({...input,emergency_relationship:''}).success).toBe(false);
+ expect(registrationSchema.safeParse({...input,phone_number:''}).success).toBe(false);
+ expect(registrationSchema.safeParse({...input,phone_number:'123'}).success).toBe(false);
+ expect(registrationSchema.parse({...input,phone_number:'+60 (12) 345-6789'}).phone_number).toBe('+60123456789');
 });
 it('does not trust image MIME labels and enforces file size',async()=>{
  await expect(receiptBytes(new File(['hello'],'fake.png',{type:'image/png'}))).rejects.toThrow('valid');

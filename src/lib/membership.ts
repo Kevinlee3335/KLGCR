@@ -1,13 +1,14 @@
 import { createHash, randomBytes } from "node:crypto";
 import { z } from "zod";
 import { MEMBERSHIP_COUNTRIES } from "./membership-countries";
+import { membershipPhoneSchema } from "./membership-profile";
 
 const required = z.string().trim().min(1, "This field is required.").max(200);
 export const registrationSchema = z.object({
   full_name: required, email: z.string().trim().toLowerCase().email().max(254),
   member_type: z.enum(["resident", "outsider"]), id_type: z.enum(["IC", "Passport"]),
   identification: required.transform(value => value.replace(/\s/g," ").toUpperCase()), gender: z.enum(["Male", "Female", "Other"]), nationality: z.string().trim().max(200),
-  room_no: required, student_id: required, address: required,
+  room_no: required, student_id: required, address: required, phone_number: membershipPhoneSchema,
   emergency_contact: z.string().trim().min(5).max(40).regex(/^[+()0-9 .-]+$/), emergency_relationship: required,
 }).superRefine((value,ctx)=>{
   if(value.id_type === "Passport" && !MEMBERSHIP_COUNTRIES.includes(value.nationality)) ctx.addIssue({code:"custom",path:["nationality"],message:"Select your country."});

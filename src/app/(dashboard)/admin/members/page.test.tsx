@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { PassThrough } from "node:stream";
 import { prerenderToNodeStream } from "react-dom/static";
 import { renderToPipeableStream } from "react-dom/server";
-import { cleanup, screen, waitFor } from "@testing-library/react";
+import { cleanup, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 const { authorize, requestDatabase } = vi.hoisted(() => ({ authorize: vi.fn(), requestDatabase: vi.fn() }));
@@ -21,7 +21,7 @@ vi.mock("./actions", () => ({
 
 import MembersPage from "./page";
 
-async function renderPage(search: { id?: string } = {}) {
+async function renderPage(search: { id?: string;month?:string;year?:string;q?:string;status?:string;page?:string;paymentPage?:string } = {}) {
   const page = await MembersPage({ searchParams: Promise.resolve(search) });
   const { prelude } = await prerenderToNodeStream(page, {progressiveChunkSize: Number.MAX_SAFE_INTEGER});
   const chunks: Buffer[] = [];
@@ -54,7 +54,8 @@ const createdAt = "2026-11-01T00:00:00.000Z";
 const member = {
   id: memberId, full_name: "Gym Member", email: "member@example.test", room_no: "A101",
   member_type: "resident", status: "active", created_at: createdAt, expires_on: "2026-11-30",
-  photo_path: "protected-portrait.jpg", access_card_path: "protected-card.jpg",
+  photo_path: "protected-portrait.jpg", access_card_path: "protected-card.jpg", phone_number:"0123456789",
+  membership_payments:[{kind:"registration",period_start:"2026-11-01",status:"approved"},{kind:"renewal",period_start:"2026-12-01",status:"approved"}],
 };
 const payment = {
   id: paymentId, member_id: memberId, period_start: "2026-11-01", amount: 40,
@@ -68,6 +69,7 @@ const request = {
 
 beforeEach(() => {
   vi.resetAllMocks();
+  vi.setSystemTime(new Date("2026-11-02T04:00:00Z"));
   vi.stubEnv("KLGCR_MEMBERSHIP_ENABLED", "true");
   vi.stubEnv("KLGCR_MEMBERSHIP_EMAIL_ENABLED", "false");
   vi.stubEnv("NEXT_PUBLIC_APP_URL", "https://app.example.test");
@@ -79,18 +81,23 @@ beforeEach(() => {
       return Response.json({ signedURL: "/object/sign/membership-photos/photo.jpg?token=fake" });
     }
     const table = pathname.split("/").at(-1);
-    const rows = table === "memberships" ? [member]
+    let rows = table === "memberships" ? [member]
       : table === "membership_payments" ? [payment]
       : table === "membership_requests" ? [request]
       : table === "membership_activity" ? [{ id: "activity", event: "payment_approved", actor_id: "actor", actor: { full_name: "Reviewer" }, created_at: createdAt, details: {} }]
       : [];
+    if(table === "memberships" && searchParams.get("select")?.includes("!inner")) {
+      const period=searchParams.get("membership_payments.period_start")?.replace(/^eq\./,"");
+      const payments=member.membership_payments.filter(payment=>payment.period_start===period && ["approved","pending_verification"].includes(payment.status));
+      rows=payments.length?[{...member,membership_payments:payments}]:[];
+    }
     // Detail's maybeSingle GET expects a JSON array. Exact counts are read from the range header.
     if (table === "memberships" && searchParams.get("id") === "eq.missing") return Response.json([]);
     return Response.json(rows, { headers: { "Content-Range": `0-${Math.max(0, rows.length-1)}/${rows.length}` } });
   });
 });
 
-afterEach(() => { cleanup(); vi.unstubAllEnvs(); });
+afterEach(() => { cleanup(); vi.unstubAllEnvs(); vi.useRealTimers(); });
 
 it("loads the overview metadata and creates protected links without signing any files", async () => {
   const { container } = await renderPage();
@@ -146,4 +153,87 @@ it("renders selected member identity and status controls before storage and hist
     expect(html()).toContain("Manage membership status");
     expect(html()).not.toContain("Management · Reviewer");
   });
+});
+
+
+it("filters membership periods at the database, so historical registration and subsequent renewal show once in their own months", async () => {
+  await renderPage({month:"2026-11"});
+  let table=screen.getByRole("table");
+  expect(within(table).getAllByRole("link",{name:member.full_name})).toHaveLength(1);
+  expect(within(table).getByText("New registration")).toBeInTheDocument();
+  expect(within(table).queryByText("Renewal")).not.toBeInTheDocument();
+  expect(screen.getByRole("link",{name:"Nov"})).toHaveAttribute("aria-current","page");
+  document.body.innerHTML="";
+  await renderPage({month:"2026-12"});
+  table=screen.getByRole("table");
+  expect(within(table).getAllByRole("link",{name:member.full_name})).toHaveLength(1);
+  expect(within(table).getByText("Renewal")).toBeInTheDocument();
+  expect(within(table).queryByText("New registration")).not.toBeInTheDocument();
+  expect(within(table).getByText(member.phone_number)).toBeInTheDocument();
+  const directoryRequests=requestDatabase.mock.calls.map(([url])=>new URL(url)).filter(url=>url.searchParams.get("select")?.includes("!inner"));
+  expect(directoryRequests.map(url=>url.searchParams.get("membership_payments.period_start"))).toEqual(["eq.2026-11-01","eq.2026-12-01"]);
+  for(const url of directoryRequests){
+    expect(url.searchParams.get("membership_payments.status")).toBe("in.(approved,pending_verification)");
+    expect(url.searchParams.get("created_at")).toBeNull();
+    expect(url.searchParams.get("expires_on")).toBeNull();
+    expect(url.searchParams.get("id")).toContain("not.in.");
+    expect(url.searchParams.get("limit")).toBe("50");
+  }
+  document.body.innerHTML="";
+  await renderPage({month:"2027-01"});
+  expect(screen.getByText("No matching members for January 2027.")).toBeInTheDocument();
+  expect(screen.getByRole("heading",{name:"Member list (0)"})).toBeInTheDocument();
+});
+
+it("preserves the selected month and filters across search, year, profile and pagination controls", async () => {
+  const original=requestDatabase.getMockImplementation()!;
+  requestDatabase.mockImplementation(async (input,init)=>{
+    const url=new URL(input);
+    const response=await original(input,init);
+    if(url.searchParams.get("select")?.includes("!inner"))return new Response(await response.text(),{headers:{"Content-Type":"application/json","Content-Range":"50-50/101"}});
+    return response;
+  });
+  await renderPage({month:"2026-12",q:"Gym",status:"active",page:"2"});
+  const table=screen.getByRole("table");
+  const href=within(table).getByRole("link",{name:member.full_name}).getAttribute("href")!;
+  const params=new URL(href,"https://app.example.test").searchParams;
+  expect(Object.fromEntries(params)).toEqual({month:"2026-12",q:"Gym",status:"active",page:"2",id:memberId});
+  for(const label of ["Previous","Next"]){
+    const link=screen.getByRole("link",{name:label});
+    const url=new URL(link.getAttribute("href")!,"https://app.example.test");
+    expect(url.searchParams.get("month")).toBe("2026-12");
+    expect(url.searchParams.get("status")).toBe("active");
+    expect(url.searchParams.get("q")).toBe("Gym");
+  }
+  const search=screen.getByRole("button",{name:"Search / Filter"}).closest("form")!;
+  expect(new FormData(search).get("month")).toBe("2026-12");
+  expect(screen.getByRole("combobox",{name:"Member list year"})).toHaveValue("2026");
+  const call=requestDatabase.mock.calls.map(([url])=>new URL(url)).find(url=>url.searchParams.get("select")?.includes("!inner"))!;
+  expect(call.searchParams.get("offset")).toBe("50");
+  expect(call.searchParams.get("limit")).toBe("50");
+  expect(call.searchParams.get("status")).toBe("eq.active");
+  expect(call.searchParams.getAll("or")).toHaveLength(2);
+});
+
+it("shows phone separately from emergency contact and opens staged and stored student cards only on demand",async()=>{
+  const original=requestDatabase.getMockImplementation()!;
+  requestDatabase.mockImplementation(async(input,init)=>{
+    const url=new URL(input);
+    const response=await original(input,init);
+    if(!["memberships","membership_requests"].includes(url.pathname.split("/").at(-1)!))return response;
+    const rows=await response.json();
+    return Response.json(rows.map((row:Record<string,unknown>)=>({...row,member_type:"outsider",phone_number:"0123456789",emergency_contact:"0198765432",student_card_path:"secret-student-card.jpg"})),{headers:{"Content-Range":"0-0/1"}});
+  });
+  await renderPage({month:"2026-12"});
+  expect(screen.getByRole("link",{name:"View submitted student card"})).toHaveAttribute("href",`/api/membership/admin-media/request-student-card/${requestId}`);
+  expect(document.body.innerHTML).not.toContain("secret-student-card.jpg");
+  document.body.innerHTML="";
+  await renderPage({id:memberId,month:"2026-12",q:"Gym",page:"2"});
+  expect(screen.getByText("Phone number")).toBeInTheDocument();
+  expect(screen.getByText("0123456789")).toBeInTheDocument();
+  expect(screen.getByText("0198765432")).toBeInTheDocument();
+  expect(screen.getByRole("link",{name:"View student card"})).toHaveAttribute("href",`/api/membership/admin-media/student-card/${memberId}`);
+  const back=new URL(screen.getByRole("link",{name:"Back to members"}).getAttribute("href")!,"https://app.example.test");
+  expect(Object.fromEntries(back.searchParams)).toEqual({month:"2026-12",q:"Gym",page:"2"});
+  expect(requestDatabase.mock.calls.map(([url])=>String(url)).join(" ")).not.toContain("sign/membership-photos/secret-student-card.jpg");
 });
