@@ -215,24 +215,32 @@ it("preserves the selected month and filters across search, year, profile and pa
   expect(call.searchParams.getAll("or")).toHaveLength(2);
 });
 
-it("shows phone separately from emergency contact and opens staged and stored student cards only on demand",async()=>{
+it("shows phone separately and displays protected student card photos inline in requests, payment review and member details",async()=>{
   const original=requestDatabase.getMockImplementation()!;
   requestDatabase.mockImplementation(async(input,init)=>{
     const url=new URL(input);
     const response=await original(input,init);
-    if(!["memberships","membership_requests"].includes(url.pathname.split("/").at(-1)!))return response;
+    const table=url.pathname.split("/").at(-1)!;
+    if(table==="membership_payments"){
+      const rows=await response.json();
+      return Response.json(rows.map((row:Record<string,unknown>)=>({...row,memberships:{...member,member_type:"outsider",student_card_path:"secret-student-card.jpg"}})),{headers:{"Content-Range":"0-0/1"}});
+    }
+    if(!["memberships","membership_requests"].includes(table))return response;
     const rows=await response.json();
     return Response.json(rows.map((row:Record<string,unknown>)=>({...row,member_type:"outsider",phone_number:"0123456789",emergency_contact:"0198765432",student_card_path:"secret-student-card.jpg"})),{headers:{"Content-Range":"0-0/1"}});
   });
   await renderPage({month:"2026-12"});
-  expect(screen.getByRole("link",{name:"View submitted student card"})).toHaveAttribute("href",`/api/membership/admin-media/request-student-card/${requestId}`);
+  expect(screen.getByRole("img",{name:"Submitted student card"})).toHaveAttribute("src",`/api/membership/admin-media/request-student-card/${requestId}`);
+  expect(screen.getByRole("img",{name:"Student card"})).toHaveAttribute("src",`/api/membership/admin-media/student-card/${memberId}`);
+  expect(screen.getByRole("link",{name:"Enlarge submitted student card"})).toHaveAttribute("href",`/api/membership/admin-media/request-student-card/${requestId}`);
   expect(document.body.innerHTML).not.toContain("secret-student-card.jpg");
   document.body.innerHTML="";
   await renderPage({id:memberId,month:"2026-12",q:"Gym",page:"2"});
   expect(screen.getByText("Phone number")).toBeInTheDocument();
   expect(screen.getByText("0123456789")).toBeInTheDocument();
   expect(screen.getByText("0198765432")).toBeInTheDocument();
-  expect(screen.getByRole("link",{name:"View student card"})).toHaveAttribute("href",`/api/membership/admin-media/student-card/${memberId}`);
+  expect(screen.getByRole("img",{name:"Student card"})).toHaveAttribute("src",`/api/membership/admin-media/student-card/${memberId}`);
+  expect(screen.getByRole("link",{name:"Enlarge student card"})).toHaveAttribute("href",`/api/membership/admin-media/student-card/${memberId}`);
   const back=new URL(screen.getByRole("link",{name:"Back to members"}).getAttribute("href")!,"https://app.example.test");
   expect(Object.fromEntries(back.searchParams)).toEqual({month:"2026-12",q:"Gym",page:"2"});
   expect(requestDatabase.mock.calls.map(([url])=>String(url)).join(" ")).not.toContain("sign/membership-photos/secret-student-card.jpg");
