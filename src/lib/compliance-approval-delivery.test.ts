@@ -4,9 +4,13 @@ import { beforeEach, expect, it, vi } from 'vitest';
 import { BILLING_MAIL_FROM, BILLING_MAIL_TO } from './billing-mail-settings';
 import { documentReviewers } from './document-review-status';
 
-const mocks = vi.hoisted(() => ({ db: vi.fn(), gateway: vi.fn() }));
+const mocks = vi.hoisted(() => ({ db: vi.fn(), gateway: vi.fn(), artifact: vi.fn() }));
 vi.mock('./supabase/admin', () => ({ createAdminClient: mocks.db }));
 vi.mock('./billing-mail', () => ({ gmailGateway: mocks.gateway }));
+vi.mock('./supplier-quotation-review-artifact', async importOriginal => ({
+  ...await importOriginal<typeof import('./supplier-quotation-review-artifact')>(),
+  ensureSupplierQuotationReviewArtifact: mocks.artifact,
+}));
 import { dispatchComplianceApprovalEmail, retryQueuedComplianceMail, retryQueuedSupplierQuotations } from './compliance-approval-delivery';
 
 const documentId = '11111111-1111-4111-8111-111111111111';
@@ -23,6 +27,17 @@ const approval = {
   source_message_id: 'supplier-message', supplier_document_id: 'supplier-document',
   storage_path: archived.storage_path, size_bytes: pdf.length, sha256: hash, file_name: 'Original.pdf',
 };
+const signature = { strokes: [[[0.1, 0.2], [0.5, 0.8]]] };
+const signedPdf = Buffer.from('%PDF-1.7 signed supplier quotation');
+const signedHash = createHash('sha256').update(signedPdf).digest('hex');
+const signedPath = 'supplier-quotations/' + documentId + '/review-fingerprint.pdf';
+const quotation = {
+  ...approval, kind: 'quotation', cycle_id: null, review_stage: 'approved',
+  fikri_verified_at: null, fikri_verified_by: null,
+  kevin_verified_at: '2026-11-10T08:00:00Z', kevin_verified_by: documentReviewers[1].id,
+  james_approved_at: '2026-11-11T08:00:00Z', james_approved_by: documentReviewers[2].id,
+  review_signatures: { kevin: signature, james: signature },
+};
 const event = { document_id: documentId, recipient: null, status: 'pending', attempted_at: null };
 const capabilities = {
   ok: true, sender: BILLING_MAIL_FROM, invoiceCc: BILLING_MAIL_TO,
@@ -38,12 +53,16 @@ type DatabaseOptions = {
   attachment?: Buffer;
   skipClaim?: boolean;
   queued?: string[];
+  historyError?: boolean;
+  originalHistory?: boolean;
+  historyReadError?: boolean;
 };
 function database(options: DatabaseOptions = {}) {
   const queries: Query[] = [];
   const data = (call: Query) => {
     switch (call.table) {
       case 'compliance_cycle_documents': return options.approval === undefined ? approval : options.approval;
+      case 'compliance_document_delivery_history': return call.write || options.originalHistory ? { document_id: documentId } : null;
       case 'compliance_document_delivery':
         if (call.filters.some(([name]) => name === 'or')) {
           return (options.queued ?? []).map(document_id => ({ document_id }));
@@ -64,10 +83,11 @@ function database(options: DatabaseOptions = {}) {
     from(table: string) {
       const call: Query = { table, filters: [] };
       queries.push(call);
-      const result = async () => ({ data: data(call), error: null });
+      const result = async () => ({ data: data(call), error: call.table === 'compliance_document_delivery_history' && (call.write ? options.historyError : options.historyReadError) ? { message: 'history unavailable' } : null });
       const q: Record<string, unknown> = {
         select: () => q,
         update: (value: unknown) => { call.write = value; return q; },
+        upsert: (value: unknown) => { call.write = value; return q; },
         single: result,
         maybeSingle: result,
         then: (resolve: (value: unknown) => void, reject: (reason: unknown) => void) => result().then(resolve, reject),
@@ -81,6 +101,7 @@ function database(options: DatabaseOptions = {}) {
 
 beforeEach(() => {
   vi.resetAllMocks();
+  mocks.artifact.mockResolvedValue({ bytes: signedPdf, sha256: signedHash, storagePath: signedPath, fileName: 'Original-Verified-Approved.pdf', fingerprint: 'review-fingerprint', placement: 'approval-page' });
   mocks.gateway.mockImplementation(async request => request.action === 'compliance-capabilities' ? capabilities : {
     ok: true, status: 'sent', sender: request.from, key: request.key, kind: request.kind, to: request.to,
     cc: request.cc, sha256: request.sha256, sentAt: '2026-11-12T08:00:00Z',
@@ -186,10 +207,10 @@ it('retains the same gateway key across an interrupted request and a second cycl
 
 
 it('sends a standalone supplier quotation to its bound original sender without a service cycle or invoice CC',async()=>{
- const {queries}=database({approval:{...approval,kind:'quotation',cycle_id:null}});
+ const {queries}=database({approval:quotation});
  expect(await dispatchComplianceApprovalEmail(documentId)).toEqual({status:'sent'});
  expect(queries.some(q=>q.table==='compliance_cycles'||q.table==='compliance_records')).toBe(false);
- expect(mocks.gateway.mock.calls[1][0]).toMatchObject({kind:'quotation',to:recipient,cc:[],sha256:hash});
+ expect(mocks.gateway.mock.calls[1][0]).toMatchObject({kind:'quotation',to:recipient,cc:[],sha256:signedHash});
 });
 it('blocks standalone uploads instead of selecting an unrelated supplier recipient',async()=>{
  database({approval:{...approval,kind:'quotation',cycle_id:null,source:'upload',supplier_document_id:null}});
@@ -199,7 +220,7 @@ it('blocks standalone uploads instead of selecting an unrelated supplier recipie
 
 
 it('limits automatic quotation retries to approved supplier email quotations',async()=>{
- const {queries}=database({approval:{...approval,kind:'quotation',cycle_id:null},queued:[documentId]});
+ const {queries}=database({approval:quotation,queued:[documentId]});
  await retryQueuedSupplierQuotations();
  const queue=queries.find(q=>q.filters.some(f=>f[0]==='or'))!;
  expect(queue.filters).toEqual(expect.arrayContaining([
@@ -215,7 +236,7 @@ it.each([
   [{ ok: false, status: 'rejected', detail: 'DO-NOT-EXPOSE-CONNECTION-SECRET' }, 'rejected its connection check'],
   [{ ...capabilities, ok: false }, 'did not confirm its sender and authorization'],
 ])('keeps an approved quotation queued with an actionable sanitized readiness reason', async (response, reason) => {
-  const { queries, download } = database({ approval: { ...approval, kind: 'quotation', cycle_id: null } });
+  const { queries, download } = database({ approval: quotation });
   mocks.gateway.mockResolvedValueOnce(response);
   const result = await dispatchComplianceApprovalEmail(documentId);
   expect(result).toMatchObject({ status: 'pending', error: expect.stringContaining(reason) });
@@ -235,7 +256,7 @@ it.each([
   ['unknown-code', 'Unable to check'],
   ['__proto__', 'Unable to check'],
 ])('safely exposes the %s readiness failure without echoing raw exceptions', async (code, reason) => {
-  const { queries } = database({ approval: { ...approval, kind: 'quotation', cycle_id: null } });
+  const { queries } = database({ approval: quotation });
   mocks.gateway.mockRejectedValueOnce(Object.assign(new Error('secret=DO-NOT-EXPOSE; https://private-gateway.example/exec'), { code }));
   const result = await dispatchComplianceApprovalEmail(documentId);
   expect(result).toMatchObject({ status: 'pending', error: expect.stringContaining(reason) });
@@ -260,5 +281,110 @@ it.each(['uncertain', 'sending'])('preserves a previous %s send attempt when a s
   expect(await dispatchComplianceApprovalEmail(documentId)).toMatchObject({ status: 'uncertain' });
   expect(queries.at(-1)?.write).toMatchObject({ status: 'uncertain', recipient, sent_at: null });
   expect(download).not.toHaveBeenCalled();
+  expect(mocks.gateway.mock.calls.map(([request]) => request.action)).toEqual(['compliance-capabilities']);
+});
+
+it('sends the actual signed quotation bytes and pins their immutable hash/path before Gmail', async () => {
+  const { queries } = database({ approval: quotation });
+  expect(await dispatchComplianceApprovalEmail(documentId)).toEqual({ status: 'sent' });
+  const request = mocks.gateway.mock.calls[1][0];
+  expect(request).toMatchObject({
+    pdfBase64: signedPdf.toString('base64'), sha256: signedHash,
+    fileName: 'Original-Verified-Approved.pdf', cc: [], subject: 'Approved supplier quotation | KLG Campus Residence',
+  });
+  expect(request.text).toContain('genuine review signatures');
+  expect(request.text).not.toContain('The original PDF is attached');
+  expect(request.key).toBe('compliance_' + createHash('sha256').update(['quotation', recipient, signedHash].join('\n')).digest('hex'));
+  expect(request.key).not.toBe('compliance_' + createHash('sha256').update(['quotation', recipient, hash].join('\n')).digest('hex'));
+  const pinned = queries.find(q => q.write && 'attachment_sha256' in (q.write as object));
+  expect(pinned?.write).toMatchObject({ recipient, attachment_sha256: signedHash, attachment_storage_path: signedPath });
+  expect(queries.find(q => q.table === 'compliance_document_delivery_history' && q.write)?.write).toMatchObject({
+    document_id: documentId, delivery_kind: 'signed', recipient, file_name: request.fileName,
+    source_sha256: hash, attachment_sha256: signedHash, attachment_storage_path: signedPath,
+    sent_at: '2026-11-12T08:00:00Z',
+  });
+});
+
+it.each([
+  { review_signatures: {} },
+  { review_signatures: { kevin: signature } },
+  { review_signatures: { kevin: { strokes: [[[0.1, 0.1], [0.1, 0.1]]] }, james: signature } },
+  { kevin_verified_by: documentReviewers[0].id },
+  { fikri_verified_at: '2026-11-09T08:00:00Z', fikri_verified_by: documentReviewers[0].id },
+  { james_approved_by: documentReviewers[1].id },
+  { james_approved_at: '2026-11-09T08:00:00Z' },
+])('blocks missing or inconsistent genuine quotation signatures before any Gmail request', async change => {
+  const { download } = database({ approval: { ...quotation, ...change } });
+  expect(await dispatchComplianceApprovalEmail(documentId)).toMatchObject({ status: 'blocked', error: expect.stringContaining('signatures') });
+  expect(mocks.gateway).not.toHaveBeenCalled();
+  expect(mocks.artifact).not.toHaveBeenCalled();
+  expect(download).not.toHaveBeenCalled();
+});
+
+it('keeps the original signed attachment and delivery key across safe retries', async () => {
+  database({ approval: quotation });
+  mocks.gateway.mockResolvedValueOnce(capabilities).mockRejectedValueOnce(Error('interrupted'));
+  expect(await dispatchComplianceApprovalEmail(documentId)).toMatchObject({ status: 'uncertain' });
+  const originalRequest = mocks.gateway.mock.calls[1][0];
+  database({ approval: quotation, event: { ...event, status: 'uncertain', recipient, attachment_sha256: signedHash, attachment_storage_path: signedPath } });
+  expect(await dispatchComplianceApprovalEmail(documentId)).toEqual({ status: 'sent' });
+  const retry = mocks.gateway.mock.calls[3][0];
+  expect(retry.key).toBe(originalRequest.key);
+  expect(retry.pdfBase64).toBe(originalRequest.pdfBase64);
+  expect(retry.sha256).toBe(signedHash);
+});
+
+it.each([
+  { attachment_sha256: hash, attachment_storage_path: signedPath },
+  { attachment_sha256: signedHash, attachment_storage_path: 'another-review.pdf' },
+])('blocks a different already-pinned signed attachment before the send call', async pin => {
+  database({ approval: quotation, event: { ...event, recipient, ...pin } });
+  expect(await dispatchComplianceApprovalEmail(documentId)).toMatchObject({ status: 'blocked', error: expect.stringContaining('already queued attachment') });
+  expect(mocks.gateway.mock.calls.map(([request]) => request.action)).toEqual(['compliance-capabilities']);
+});
+
+it('does not automatically resend a historical unsigned sent quotation or mutate its receipt', async () => {
+  const { queries } = database({ approval: { ...quotation, review_signatures: {} }, event: { ...event, status: 'sent' } });
+  expect(await dispatchComplianceApprovalEmail(documentId)).toEqual({ status: 'sent' });
+  expect(mocks.gateway).not.toHaveBeenCalled();
+  expect(mocks.artifact).not.toHaveBeenCalled();
+  expect(queries.every(q => q.write === undefined)).toBe(true);
+});
+
+it('retains an uncertain delivery when Gmail sent but its signed history receipt could not be saved', async () => {
+  const first = database({ approval: quotation, historyError: true });
+  expect(await dispatchComplianceApprovalEmail(documentId)).toMatchObject({ status: 'uncertain' });
+  expect(first.queries.at(-1)?.write).toMatchObject({ status: 'uncertain', recipient, sent_at: '2026-11-12T08:00:00Z' });
+  const sent = mocks.gateway.mock.calls[1][0];
+  database({ approval: quotation, event: { ...event, status: 'uncertain', recipient, attachment_sha256: signedHash, attachment_storage_path: signedPath } });
+  expect(await dispatchComplianceApprovalEmail(documentId)).toEqual({ status: 'sent' });
+  expect(mocks.gateway.mock.calls[3][0]).toMatchObject({ key: sent.key, sha256: sent.sha256, pdfBase64: sent.pdfBase64 });
+});
+
+it('does not send or expose storage/parser error text when the signed quotation cannot be prepared', async () => {
+  database({ approval: quotation });
+  mocks.artifact.mockRejectedValueOnce(Error('private-token=DO-NOT-EXPOSE'));
+  const result = await dispatchComplianceApprovalEmail(documentId);
+  expect(result).toMatchObject({ status: 'failed', error: 'Unable to prepare the supplier approval email.' });
+  expect(result.error).not.toContain('DO-NOT-EXPOSE');
+  expect(mocks.gateway.mock.calls.map(([request]) => request.action)).toEqual(['compliance-capabilities']);
+});
+
+it('clearly identifies a signed correction while retaining the existing approval and immutable PDF key', async () => {
+  const { queries } = database({ approval: quotation, originalHistory: true });
+  expect(await dispatchComplianceApprovalEmail(documentId)).toEqual({ status: 'sent' });
+  const request = mocks.gateway.mock.calls[1][0];
+  expect(request.subject).toBe('Corrected approved supplier quotation | KLG Campus Residence');
+  expect(request.text).toContain('Please use the attached signed quotation in place of our earlier unsigned attachment. The quotation and approval remain unchanged.');
+  expect(request).toMatchObject({ to: recipient, cc: [], sha256: signedHash, pdfBase64: signedPdf.toString('base64') });
+  expect(request.key).toBe('compliance_' + createHash('sha256').update(['quotation', recipient, signedHash].join('\n')).digest('hex'));
+  const historyRead = queries.find(q => q.table === 'compliance_document_delivery_history' && !q.write);
+  expect(historyRead?.filters).toEqual(expect.arrayContaining([['eq', 'document_id', documentId], ['eq', 'delivery_kind', 'original'], ['limit', 1]]));
+  expect(queries.some(q => q.table === 'compliance_cycle_documents' && q.write)).toBe(false);
+});
+
+it('does not send if the original-versus-correction delivery history cannot be checked safely', async () => {
+  database({ approval: quotation, historyReadError: true });
+  expect(await dispatchComplianceApprovalEmail(documentId)).toMatchObject({ status: 'failed' });
   expect(mocks.gateway.mock.calls.map(([request]) => request.action)).toEqual(['compliance-capabilities']);
 });

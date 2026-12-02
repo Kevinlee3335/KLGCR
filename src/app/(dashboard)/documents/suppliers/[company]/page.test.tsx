@@ -157,7 +157,8 @@ it('automatically embeds the exact original quotation before review status finis
   await vi.waitFor(()=>expect(emitted).toContain('title="Quotation preview: Service report.pdf"'));
   expect(emitted).toContain(`/api/supplier-mail/documents/${archiveDocument.id}?messageId=${id}`);
   expect(emitted).toContain('loading="eager"');expect(emitted).toContain('referrerPolicy="no-referrer"');
-  expect(emitted).toContain('Original quotation PDF');expect(emitted).toContain('Open original');
+  expect(emitted).toContain('Quotation PDF');expect(emitted).toContain('Open original');
+  expect(emitted).toContain(`messageId=${id}&amp;original=1`);
   expect(emitted).not.toContain('>Verify</button>');
  }finally{release();}
  expect(await done).toContain('>Verify</button>');

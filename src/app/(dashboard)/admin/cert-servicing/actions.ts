@@ -201,9 +201,9 @@ export async function linkComplianceDocument(form: FormData) {
 
 async function documentBelongsToRecord(recordId: string, documentId: string) {
   const { data, error } = await createAdminClient().from('compliance_cycle_documents')
-    .select('id,compliance_cycles!inner(record_id)').eq('id', documentId)
+    .select('id,kind,source,compliance_cycles!inner(record_id)').eq('id', documentId)
     .eq('compliance_cycles.record_id', recordId).maybeSingle();
-  return !error && Boolean(data);
+  return error ? null : data;
 }
 
 export async function reviewComplianceDocument(form: FormData) {
@@ -213,13 +213,22 @@ export async function reviewComplianceDocument(form: FormData) {
   const back = complianceRecordPath(recordId);
   const documentId = uuid.safeParse(value(form, 'documentId')).data;
   const stage = reviewStage.safeParse(value(form, 'expectedStage')).data;
-  if (!documentId || !stage || complianceReviewers[stage].id !== actor.id
-      || !await documentBelongsToRecord(recordId, documentId)) feedback(back, 'This document is awaiting its assigned reviewer.');
+  if (!documentId || !stage || complianceReviewers[stage].id !== actor.id) feedback(back, 'This document is awaiting its assigned reviewer.');
+  const document = await documentBelongsToRecord(recordId, documentId);
+  if (!document) feedback(back, 'This document is awaiting its assigned reviewer.');
 
-  const { data, error } = await createAdminClient().rpc('advance_compliance_document_review', {
+  const signedQuotation = document.kind === 'quotation' && document.source === 'supplier_email';
+  let signature;
+  if (signedQuotation) {
+    const {supplierQuotationReviewSignature} = await import('@/lib/supplier-quotation-review-signature');
+    try { signature = await supplierQuotationReviewSignature(actor.id); }
+    catch { feedback(back, 'Save your personal E-signature before reviewing this quotation.'); }
+  }
+  const { data, error } = await createAdminClient().rpc(signedQuotation ? 'advance_signed_supplier_quotation_review' : 'advance_compliance_document_review', {
     p_actor_id: actor.id,
     p_document_id: documentId,
     p_expected_stage: stage,
+    ...(signedQuotation ? {p_signature:signature} : {}),
   });
   if (error || !data) feedback(back, 'Unable to save this review. Refresh the record and check the current stage.');
   if (stage === 'james') scheduleWork(async () => { await dispatchComplianceApprovalEmail(documentId); });

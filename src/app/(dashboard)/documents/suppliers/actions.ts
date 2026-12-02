@@ -21,8 +21,15 @@ export async function revokeSupplierConnection(id: string) {
 export async function supplierDocumentUrl(id: string) {
   await requireRole(['admin','management_viewer']);
   const db = await createClient();
-  const doc = await db.from('supplier_mail_documents').select('storage_path,file_name').eq('id',id).single();
+  const doc = await db.from('supplier_mail_documents').select('storage_path,file_name,folder').eq('id',id).single();
   if (doc.error || !doc.data) throw new Error('Document not found.');
+  if (doc.data.folder === 'Quotation') {
+    const review = await db.from('compliance_cycle_documents').select('source_message_id')
+      .eq('supplier_document_id',id).eq('kind','quotation').eq('source','supplier_email')
+      .in('review_stage',['james','approved']).order('created_at').limit(1).maybeSingle();
+    if (review.error) throw new Error('Unable to read the quotation review.');
+    if (review.data?.source_message_id) return `/api/supplier-mail/documents/${id}?${new URLSearchParams({messageId:review.data.source_message_id})}`;
+  }
   const signed = await db.storage.from('supplier-mail').createSignedUrl(doc.data.storage_path,300);
   if (signed.error) throw new Error('Unable to open document.');
   return signed.data.signedUrl;
@@ -55,8 +62,11 @@ export async function reviewSupplierQuotation(documentId: string, sourceMessageI
       || !reviewer || !['verify','approve'].includes(action)
       || (action === 'approve' ? reviewer !== 'james' : reviewer === 'james')) throw Error('This action is for the assigned reviewer.');
   const db = createAdminClient();
-  const result = await db.rpc('review_supplier_quotation', {
+  const {supplierQuotationReviewSignature} = await import('@/lib/supplier-quotation-review-signature');
+  const signature = await supplierQuotationReviewSignature(actor.id);
+  const result = await db.rpc('review_signed_supplier_quotation', {
     p_actor_id:actor.id,p_supplier_document_id:documentId,p_source_message_id:sourceMessageId,p_action:action,
+    p_signature:signature,
   });
   if (result.error || !result.data) throw Error('Unable to save this review. Refresh and check the quotation and original email.');
   const { after } = await import('next/server');
