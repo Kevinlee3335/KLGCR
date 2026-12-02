@@ -42,7 +42,7 @@ it('shows original and supporting mail delivery separately and does not offer a 
  render(<MonthlyPaymentReportSend {...props}/>);
  await screen.findByText('Sent');expect(screen.getByText(/Original Payment List email/)).toBeInTheDocument();
  expect(screen.queryByRole('button',{name:'Send both PDFs to Joey'})).not.toBeInTheDocument();
- expect(screen.getByRole('link',{name:'Preview saved supporting PDF'})).toHaveAttribute('href',`/api/document-review/gym/${id}/supporting-documents`);
+ expect(screen.getByRole('link',{name:'Preview saved supporting PDF'})).toHaveAttribute('href',`/admin/document-review/gym/${id}/supporting-documents`);
 });
 it('keeps the dialog open and offers status checking if an explicit submission fails',async()=>{
  fetcher.mockResolvedValueOnce(Response.json({id:null,status:'not_sent',sent_at:null})).mockResolvedValueOnce(Response.json({error:'rejected'},{status:503}));

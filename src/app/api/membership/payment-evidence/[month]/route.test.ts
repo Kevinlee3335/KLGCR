@@ -7,7 +7,7 @@ vi.mock('@/lib/membership', () => ({ membershipEnabled: mocks.enabled }));
 vi.mock('@/lib/membership-payment-evidence', () => ({ loadMembershipPaymentEvidence: mocks.load }));
 vi.mock('@/lib/membership-payment-evidence-pdf', () => ({ membershipPaymentEvidencePdf: mocks.pdf }));
 import { GET } from './route';
-const request = new Request('https://example.test/admin/members/payment-list/2026-11/supporting-documents');
+const request = new Request('https://example.test/api/membership/payment-evidence/2026-11');
 const invoke = (month = '2026-11') => GET(request, { params: Promise.resolve({ month }) });
 let query: Record<string, ReturnType<typeof vi.fn>>;
 let db: { from: ReturnType<typeof vi.fn> };
