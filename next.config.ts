@@ -15,6 +15,8 @@ const nextConfig: NextConfig = {
   },
   serverExternalPackages: ['pdfjs-dist', 'imapflow', '@napi-rs/canvas'],
   outputFileTracingIncludes: {
+    "/admin/members/payment-list/*/supporting-documents": ["./public/billing/receipt-letterhead.png", "./src/lib/finance-fonts/*"],
+    "/api/document-review/gym/*/supporting-documents": ["./public/billing/receipt-letterhead.png", "./src/lib/finance-fonts/*"],
     "/api/checkout-pdf-worker": ["./node_modules/pdfjs-dist/legacy/build/pdf.worker.min.mjs"],
     "/api/gym-deposits": ["./public/billing/receipt-letterhead.png", "./src/lib/finance-fonts/*"],
     "/api/gym-deposits/*/*/pdf": ["./public/billing/receipt-letterhead.png", "./src/lib/finance-fonts/*"],

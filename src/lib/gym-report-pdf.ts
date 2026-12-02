@@ -19,6 +19,11 @@ type ReportInput={
 export async function gymReportPdf(input:ReportInput){
  const committee=input.kind==='committee';
  const pdf=await PDFDocument.create();
+ // Stable bytes let a retry confirm the same two-attachment payment package.
+ if(input.kind==='payments'){
+   const timestamp=new Date(input.approved_at || input.month.slice(0,7)+'-01T00:00:00Z');
+   pdf.setCreationDate(timestamp);pdf.setModificationDate(timestamp);
+ }
  pdf.registerFontkit(fontkit);
  const [regular,boldBytes,letterhead]=await Promise.all([
  readFile(join(process.cwd(),'src/lib/finance-fonts/regular.ttf')),

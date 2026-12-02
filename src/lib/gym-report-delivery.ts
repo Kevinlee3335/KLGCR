@@ -6,6 +6,10 @@ import {gymReportPdf} from './gym-report-pdf';
 import { gmailGateway } from './billing-mail';
 import { BILLING_MAIL_FROM, BILLING_MAIL_TO } from './billing-mail-settings';
 import { BILLING_APPROVER_ID } from './billing-approval';
+import {createHash} from 'node:crypto';
+import {loadMembershipPaymentEvidence} from './membership-payment-evidence';
+import {membershipPaymentEvidencePdf} from './membership-payment-evidence-pdf';
+import type {PaymentListRow} from './membership-payment-list';
 
 export async function deliverGymReport(id:string) {
  await dispatchDocumentReviewPushes(id).catch(error=>console.error('Document phone notification pending retry',error));
@@ -32,8 +36,32 @@ export async function deliverGymReport(id:string) {
  };
 
  if (approved) {
-   const sentAt = await send(BILLING_MAIL_TO, 'membership_' + r.id, 'Approved: ' + title,
-     'Dear Joey,\n\nAttached is the ' + title + ' approved by James.\n\nKLG Campus Residence');
+   let sentAt:string;
+   if(r.kind==='payments'){
+     // A legacy gateway must never silently send only the summary PDF.
+     const capability=await gmailGateway({action:'gym-payments-capabilities'},12000);
+     if(capability.ok!==true||capability.sender!==BILLING_MAIL_FROM||!Array.isArray(capability.capabilities)||
+       !['paymentEvidencePdfs','idempotency'].every(name=>capability.capabilities.includes(name)))
+       throw Error('Monthly payment email is pending: Gmail gateway needs receipt and payment-proof attachment support.');
+     const entries=await loadMembershipPaymentEvidence(r.month.slice(0,7),r.snapshot as PaymentListRow[],db);
+     const evidence=await membershipPaymentEvidencePdf({month:r.month.slice(0,7),entries});
+     const files=[{fileName:title+'.pdf',pdfBase64},
+       {fileName:'Monthly Payment Supporting Documents - '+r.month.slice(0,7)+'.pdf',pdfBase64:evidence.toString('base64')}];
+     if(files.reduce((sum,file)=>sum+file.pdfBase64.length,0)>16_000_000)
+       throw Error('Monthly payment attachments exceed the email size limit. No email was sent.');
+     const attachments=files.map(file=>({...file,sha256:createHash('sha256').update(Buffer.from(file.pdfBase64,'base64')).digest('hex')}));
+     const key='membership_'+r.id;
+     const result=await gmailGateway({action:'gym-payments-send',key,from:BILLING_MAIL_FROM,to:BILLING_MAIL_TO,
+       subject:'Approved: '+title,
+       text:'Dear Joey,\n\nAttached are the '+title+' approved by James and the corresponding receipts and student-uploaded payment proofs.\n\nThe supporting documents are sorted by receipt number. Receipts and payment proofs are displayed directly inside the PDF; no links are needed. Unavailable historical documents are clearly marked.\n\nKLG Campus Residence',attachments},25000);
+     if(result.ok!==true||result.status!=='sent'||result.key!==key||result.sender!==BILLING_MAIL_FROM||result.to!==BILLING_MAIL_TO||
+       JSON.stringify(result.attachmentHashes)!==JSON.stringify(attachments.map(file=>file.sha256))||!Number.isFinite(Date.parse(result.sentAt)))
+       throw Error('Monthly payment delivery with both attachments has not been confirmed. Retry uses the same delivery key.');
+     sentAt=result.sentAt;
+   }else{
+     sentAt = await send(BILLING_MAIL_TO, 'membership_' + r.id, 'Approved: ' + title,
+       'Dear Joey,\n\nAttached is the ' + title + ' approved by James.\n\nKLG Campus Residence');
+   }
    const saved = await db.from('gym_monthly_approvals').update({ sent_at: sentAt }).eq('id', id);
    if (saved.error) throw saved.error;
    return;
