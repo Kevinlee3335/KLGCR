@@ -62,7 +62,7 @@ async function Attachments({ db, id, isAdmin, userId }: { db: Awaited<ReturnType
                 <div className="supplier-quotation-preview-grid">
                   <div className={paymentStyles.preview}>
                     <iframe src={previewUrl} title={`Quotation preview: ${file.file_name}`} loading={i===0?'eager':'lazy'} referrerPolicy="no-referrer"/>
-                    <div className={paymentStyles.previewLink}><span>Original quotation PDF</span><a className={paymentStyles.link} href={previewUrl} target="_blank" rel="noopener noreferrer">Open original</a></div>
+                    <div className={paymentStyles.previewLink}><span>Quotation PDF</span><a className={paymentStyles.link} href={`${previewUrl}&original=1`} target="_blank" rel="noopener noreferrer">Open original</a></div>
                   </div>
                   <aside aria-label={`Review quotation: ${file.file_name}`}>{actions}</aside>
                 </div>
