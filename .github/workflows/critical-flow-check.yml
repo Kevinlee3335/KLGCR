@@ -67,6 +67,13 @@ jobs:
             src/lib/billing-approved-pdf.test.ts \
             src/app/api/billing-preview/\[id\]/approved-pdf/route.test.ts \
             src/app/api/cron/billing-mail/route.test.ts \
+            src/app/api/cron/billing-payment-evidence/route.test.ts \
+            src/app/api/billing-payment-evidence/delivery/route.test.ts \
+            src/lib/billing-payment-evidence-delivery.test.ts \
+            src/lib/billing-payment-evidence-delivery.database.test.ts \
+            src/lib/billing-payment-evidence.test.ts \
+            src/lib/billing-payment-evidence-fingerprint.database.test.ts \
+            src/components/billing-payment-evidence-status.test.tsx \
             src/app/api/cron/supplier-quotations/route.test.ts \
             src/lib/meeting-reminder-service-access.database.test.ts \
             src/lib/supplier-quotation-reviewed-pdf.test.ts \

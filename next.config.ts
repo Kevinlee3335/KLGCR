@@ -17,6 +17,8 @@ const nextConfig: NextConfig = {
   outputFileTracingIncludes: {
     "/api/billing-preview/*/approved-pdf": ["./node_modules/@sparticuz/chromium/bin/**", "./src/lib/billing-fonts/*", "./node_modules/pdfjs-dist/standard_fonts/Liberation*.ttf", "./public/billing/receipt-letterhead.png"],
     "/api/billing-payment-evidence": ["./public/billing/receipt-letterhead.png", "./src/lib/finance-fonts/*"],
+    "/api/billing-payment-evidence/delivery": ["./public/billing/receipt-letterhead.png", "./src/lib/finance-fonts/*"],
+    "/api/cron/billing-payment-evidence": ["./public/billing/receipt-letterhead.png", "./src/lib/finance-fonts/*"],
     "/api/membership/payment-report/*/send": ["./public/billing/receipt-letterhead.png", "./src/lib/finance-fonts/*"],
     "/pdfjs/pdf.worker.min.mjs": ["./node_modules/pdfjs-dist/build/pdf.worker.min.mjs"],
     "/api/membership/payment-evidence/*": ["./public/billing/receipt-letterhead.png", "./src/lib/finance-fonts/*"],
