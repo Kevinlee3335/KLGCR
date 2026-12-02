@@ -1,4 +1,5 @@
 import {deliverDueGymReports} from '@/lib/gym-report-delivery';
+import {deliverDueGymPaymentEvidenceDeliveries} from '@/lib/gym-payment-evidence-delivery';
 import { NextRequest, NextResponse } from "next/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { membershipEnabled, reminderDates } from "@/lib/membership";
@@ -37,6 +38,7 @@ export async function GET(request: NextRequest) {
    return {attempted:0,sent:0,pendingRetry:true};
   })]);
   await deliverDueGymReports();
+  await deliverDueGymPaymentEvidenceDeliveries();
   if(reportError) return NextResponse.json({error:"Committee report generation pending retry.",sent},{status:500});
   return NextResponse.json({ok:true,sent,reports,depositDocuments,date:dates.day});
  } catch (error) { console.error("Membership cron failed",error); return NextResponse.json({error:"Membership reminders could not be completed."},{status:500}); }

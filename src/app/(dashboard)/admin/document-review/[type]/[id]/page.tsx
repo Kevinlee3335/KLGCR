@@ -11,6 +11,8 @@ import type {Signature} from '@/lib/purchase-orders/signature';
 import {companySealDataUrl} from '@/lib/company-seal';
 
 import { documentReviewStatus, documentVerificationSlots, isDocumentReviewTarget, pendingDocumentReviewers } from '@/lib/document-review-status';
+import { MonthlyPaymentReportSend } from '@/components/monthly-payment-report-send';
+import { BILLING_APPROVER_ID } from '@/lib/billing-approval';
 import { DocumentDeliveryStatus } from '@/components/document-delivery-status';
 import { advanceDocumentReview } from './actions';
 
@@ -32,7 +34,7 @@ export default async function Page({params}:{params:Promise<{type:string;id:stri
  const [document,entries,billingApproval,billingEntries]=await Promise.all([
  type==='billing'
   ? db.from('billing_preview_runs').select('kind,period,total').eq('id',id).single()
-  : db.from('gym_monthly_approvals').select('kind,month,snapshot,approved_at,signature').eq('id',id).single(),
+  : db.from('gym_monthly_approvals').select('kind,month,snapshot,approved_at,signature,approver,sent_at').eq('id',id).single(),
  documentVerification(type,id),
  type==='billing'?db.from('billing_run_approvals').select('approved_at,signature').eq('run_id',id).maybeSingle():null,
  type==='billing'?loadBillingReviewEntries(id):[],
@@ -64,6 +66,7 @@ export default async function Page({params}:{params:Promise<{type:string;id:stri
  </table></div>
  {!approved&&pending.some(reviewer=>reviewer.id===user.id)&&<form action={advanceDocumentReview}><input type="hidden" name="type" value={type}/><input type="hidden" name="id" value={id}/><SubmitButton pendingText={approving?'Approving…':'Verifying…'}>{approving?'Approve & send to Accounts':'Verify'}</SubmitButton></form>}
  {approved && <DocumentDeliveryStatus key={type+':'+id} type={type} id={id} />}
+ {type==='gym'&&doc.kind==='payments'&&'approver' in doc&&doc.approver===BILLING_APPROVER_ID&&'sent_at' in doc&&doc.sent_at&&documentReviewers.some(reviewer=>reviewer.id===user.id)&&Array.isArray(gymSnapshot)&&<MonthlyPaymentReportSend reportId={id} month={period} rowCount={gymSnapshot.length} originalSentAt={doc.sent_at}/>}
  </section>
  <section className="panel"><h3>Report entries</h3><div className="table-wrap"><table className="table report-entries-grid">
  {type==='billing' ? <>

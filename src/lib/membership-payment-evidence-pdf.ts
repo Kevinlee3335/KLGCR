@@ -1,6 +1,7 @@
 import fontkit from '@pdf-lib/fontkit';
 import 'regenerator-runtime/runtime';
-import { PDFDocument, degrees, rgb, type PDFFont, type PDFImage, type PDFPage, type PDFEmbeddedPage } from 'pdf-lib';
+import { PDFArray, PDFDict, PDFDocument, PDFRawStream, PDFRef, PDFStream, degrees, rgb, type PDFFont, type PDFImage, type PDFPage, type PDFEmbeddedPage, type PDFObject } from 'pdf-lib';
+import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { brotliDecompressSync } from 'node:zlib';
@@ -30,6 +31,40 @@ export function comparePaymentEvidenceReceipts(a: Pick<PaymentEvidenceEntry, 're
   const first = clean(a.receipt_no), second = clean(b.receipt_no);
   if (!first || !second) return first ? -1 : second ? 1 : a.id.localeCompare(b.id);
   return first.localeCompare(second, 'en', { numeric: true, sensitivity: 'base' }) || a.id.localeCompare(b.id);
+}
+
+/**
+ * Each original receipt carries the same company letterhead. pdf-lib copies its
+ * compressed image/font streams again for every separate source PDF. Reuse only
+ * byte-identical streams with the exact same dictionary (including target refs),
+ * then rewrite references; keep every page's original vector content untouched.
+ */
+async function deduplicateStreams(pdf: PDFDocument) {
+  await pdf.flush();
+  const streams = new Map<string, PDFRef>(), replacements = new Map<PDFRef, PDFRef>();
+  for (const [ref, object] of pdf.context.enumerateIndirectObjects()) {
+    if (!(object instanceof PDFRawStream)) continue;
+    const key = createHash('sha256').update(object.dict.toString()).update('\0').update(object.contents).digest('hex');
+    const existing = streams.get(key);
+    if (existing) replacements.set(ref, existing);
+    else streams.set(key, ref);
+  }
+  if (!replacements.size) return;
+  const visited = new Set<PDFObject>();
+  function rewrite(object: PDFObject): PDFObject {
+    if (object instanceof PDFRef) return replacements.get(object) ?? object;
+    if (visited.has(object)) return object;
+    visited.add(object);
+    if (object instanceof PDFStream) rewrite(object.dict);
+    else if (object instanceof PDFDict) {
+      for (const [key, value] of object.entries()) object.set(key, rewrite(value));
+    } else if (object instanceof PDFArray) {
+      for (let index = 0; index < object.size(); index++) object.set(index, rewrite(object.get(index)));
+    }
+    return object;
+  }
+  for (const [, object] of pdf.context.enumerateIndirectObjects()) rewrite(object);
+  for (const ref of replacements.keys()) pdf.context.delete(ref);
 }
 
 /** Inbound files only: no fetching, media URLs, management tokens or student-card photographs. */
@@ -212,6 +247,7 @@ export async function membershipPaymentEvidencePdf(input: { month: string; entri
     text(page, 'Receipt number order | Monthly accounts supporting documents', margin, 30, 8, false, muted);
     text(page, `${index + 1} / ${pages.length}`, W - 72, 30, 8, false, muted);
   });
+  await deduplicateStreams(pdf);
   const output = Buffer.from(await pdf.save());
   if (output.byteLength > paymentEvidencePdfLimits.outputBytes) throw new Error('Split this month into smaller payment evidence batches to meet the email attachment limit.');
   return output;
