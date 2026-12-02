@@ -137,3 +137,29 @@ it('keeps final attachment hashes stable when the existing receipt generator run
     expect(first.equals(retry)).toBe(true);
   } finally { vi.useRealTimers(); }
 });
+
+it('fits a real-renderer 30-member month by reusing only identical original image/font streams while retaining every receipt and proof', async () => {
+  const proof = await document('STUDENT UPLOADED BANK PROOF');
+  const entries: PaymentEvidenceEntry[] = [];
+  for (let index = 1; index <= 30; index++) {
+    const receipt: OfficialReceipt = { id: `receipt-${index}`, receipt_no: `KLGCR/${String(2600000 + index)}`, kind: 'gym', paid_on: '2026-11-01', payer: `ORIGINAL MEMBER ${String(index).padStart(2, '0')}`, email: 'test@example.invalid', amount: 40, description: 'Gym renewal - 2026-11', bank_reference: 'SYNTHETIC', proof_path: null, emailed_at: null, email_error: null };
+    entries.push(entry({ id: receipt.id, receipt_no: receipt.receipt_no, full_name: receipt.payer, collected_on: receipt.paid_on, originalReceipt: { bytes: await financialPdf({ receipt }) }, paymentProof: { bytes: proof } }));
+  }
+  expect(entries.reduce((total, entry) => total + entry.originalReceipt!.bytes.byteLength, 0)).toBeGreaterThan(paymentEvidencePdfLimits.outputBytes);
+  const result = await membershipPaymentEvidencePdf({ month: '2026-11', entries });
+  expect(result.byteLength).toBeLessThan(2 * 1024 * 1024);
+  const pages = await extract(result);
+  expect(pages).toHaveLength(30);
+  for (const [index, page] of pages.entries()) {
+    const name = `ORIGINAL MEMBER ${String(index + 1).padStart(2, '0')}`;
+    expect(page.text.split(name)).toHaveLength(3); // page details + original receipt
+    expect(page.text).toContain(`KLGCR/${2600001 + index}`);
+    expect(page.text).toContain('STUDENT UPLOADED BANK PROOF PAGE 1');
+    expect(page.text).toContain('BANK TRANSFER');
+    expect(page.text).toContain('Authorised Signature');
+  }
+  const pdf = await PDFDocument.load(result);
+  const images = pdf.context.enumerateIndirectObjects().filter(([, object]) => object instanceof PDFRawStream && object.dict.get(PDFName.of('Subtype'))?.toString() === '/Image');
+  expect(images).toHaveLength(1); // exact original company letterhead, reused
+  expect(await membershipPaymentEvidencePdf({ month: '2026-11', entries })).toEqual(result);
+}, 30000);
