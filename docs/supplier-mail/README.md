@@ -44,6 +44,10 @@ The same-origin preview GET validates the active management session, PDF ID and 
 
 ## Quotation signature snapshots and signed attachments (2 December 2026)
 
+The approved quotation remains accessible from Documents & Reports → Suppliers → the supplier's Quotation folder → Open PDF. The list retains the source filename; Open original keeps the untouched supplier PDF. Reviewed derivatives are stored privately, not as duplicate source-document rows.
+
+Signature layout v2 enlarges the actual ink within the original MFE form's blank signature area and adds the shared K HOTEL company seal next to James only after approval. Other supplier forms put the seal on their separate approval page. A new immutable artifact version preserves the previous signed PDFs and delivery receipts. Changing the preview layout does not queue, reset or resend an already sent delivery. Kevin explicitly requested **no further MFE resend** for this layout correction (2 December 2026).
+
 Apply `20261202040742_supplier_quotation_signed_pdf.sql` with this application release. Review actions read only the acting user's personal signature under their existing owner-only authenticated session, then capture that snapshot atomically through the service-only signed quotation RPC. Existing review ink is restored only if its saved timestamp predates the genuine recorded action. Existing signatures, reviewer identities and timestamps cannot be replaced. Other document review policies are unchanged.
 
 The approved MFE form uses its safe original blank middle verifier slot and right Buyer Acceptance slot. The renderer verifies template geometry and blank placement regions, preserving all original prices, terms and supplier ink. Unknown, shifted or occupied forms keep their original pages and append a review page. No placeholder or invented second verification is used. Private derivative paths bind the original source hash and actual review snapshots; retries use the same saved bytes, with the recipient and attachment hash/path pinned before contacting Gmail.

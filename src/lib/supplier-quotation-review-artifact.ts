@@ -34,7 +34,7 @@ const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const HASH = /^[0-9a-f]{64}$/;
 const MAX_BYTES = 12_000_000;
 // Bump whenever the renderer or visible signature layout changes.
-const ARTIFACT_VERSION = 'supplier-quotation-signatures-v1';
+const ARTIFACT_VERSION = 'supplier-quotation-signatures-v2';
 const BUCKET = 'compliance-documents';
 const MISSING_SIGNATURE = 'The genuine quotation review signatures are missing or invalid.';
 

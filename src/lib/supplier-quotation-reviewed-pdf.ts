@@ -4,6 +4,7 @@ import {
 } from 'pdf-lib';
 import { PNG } from 'pdf-lib/cjs/utils/png';
 import { signaturePhotoBounds } from './signature-image-layout';
+import { companySealDataUrl } from './company-seal';
 import { signatureSchema, type Signature } from './purchase-orders/signature';
 import { smoothSignatureStroke } from './purchase-orders/signature-drawing';
 
@@ -17,8 +18,9 @@ type Box = { x: number; top: number; width: number; height: number };
 type TextMark = Box & { text: string };
 const ink = rgb(.08, .1, .12);
 const gold = rgb(.55, .47, .29);
-const verifierInk: Box = { x: 218, top: 669, width: 124, height: 28 };
-const jamesInk: Box = { x: 363, top: 677, width: 163, height: 24 };
+const verifierInk: Box = { x: 218, top: 659, width: 124, height: 44 };
+const jamesInk: Box = { x: 363, top: 661, width: 104, height: 42 };
+const companySeal: Box = { x: 478, top: 661, width: 42, height: 42 };
 
 function timestamp(value: unknown) {
   if (typeof value !== 'string') throw Error('The saved review timestamp is missing or invalid.');
@@ -132,6 +134,11 @@ async function signature(pdf: PDFDocument, page: PDFPage, value: Signature, box:
   }
 }
 
+async function seal(pdf: PDFDocument, page: PDFPage, box: Box) {
+  const image = await pdf.embedPng(companySealDataUrl);
+  page.drawImage(image, { x: box.x, y: page.getHeight() - box.top - box.height, width: box.width, height: box.height });
+}
+
 /** Only stamp the known MFE form when its anchors and every new ink area agree. */
 async function safeMfeTemplate(bytes: Uint8Array, source: PDFDocument, hasApprover: boolean) {
   if (source.getPageCount() !== 1) return false;
@@ -162,11 +169,12 @@ async function safeMfeTemplate(bytes: Uint8Array, source: PDFDocument, hasApprov
       || !anchor('Authorized Signature And Company Stamp', 374.951, 710.031, 139.539)
       || !anchor('We specialize in fire protection system installation and maintenance.', 161.28, 751.703, 268.296)) return false;
     const boxes: Box[] = [
-      // Include font ascenders/descenders around each nominal text origin.
-      { x: 214, top: 643.5, width: 132, height: 14 }, verifierInk,
-      { x: 214, top: 711.5, width: 132, height: 13 }, { x: 214, top: 727.5, width: 132, height: 12 },
-      { x: 359, top: 662.5, width: 171, height: 14 },
-      ...(hasApprover ? [jamesInk, { x: 359, top: 720.5, width: 171, height: 13 }, { x: 359, top: 732.5, width: 171, height: 12 }] : []),
+      // Include font ascenders/descenders and the measured half-point left
+      // antialiasing overhang of bold V/A at these nominal text origins.
+      { x: 213, top: 643.5, width: 133, height: 14 }, verifierInk,
+      { x: 213, top: 711.5, width: 133, height: 13 }, { x: 213, top: 727.5, width: 133, height: 12 },
+      ...(hasApprover ? [jamesInk, companySeal, { x: 358, top: 720.5, width: 172, height: 13 }, { x: 358, top: 732.5, width: 172, height: 12 }]
+        : [{ x: 358, top: 662.5, width: 172, height: 14 }]),
     ];
     if (boxes.some(box => marks.some(mark => mark.text && mark.x < box.x + box.width && mark.x + mark.width > box.x
       && mark.top < box.top + box.height && mark.top + mark.height > box.top))) return false;
@@ -209,11 +217,13 @@ export async function supplierQuotationReviewedPdf(original: Uint8Array, review:
     await signature(pdf, page, verifier.signature, verifierInk);
     text(page, regular, verifier.name, 214, 713, 8);
     text(page, regular, timeLabel(verifier.at), 214, 729, 6.5);
-    text(page, bold, approver ? 'Approved by James' : 'Pending James approval', 359, 664, 9);
     if (approver) {
       await signature(pdf, page, approver.signature, jamesInk);
-      text(page, regular, approver.name, 359, 722, 8);
+      await seal(pdf, page, companySeal);
+      text(page, bold, 'Approved by James', 359, 722, 9);
       text(page, regular, timeLabel(approver.at), 359, 734, 6.5);
+    } else {
+      text(page, bold, 'Pending James approval', 359, 664, 9);
     }
     return { bytes: await pdf.save(), placement: 'mfe-original' };
   }
@@ -229,6 +239,7 @@ export async function supplierQuotationReviewedPdf(original: Uint8Array, review:
     text(page, bold, index === 0 ? title : approver ? 'Approved by James' : 'Pending James approval', 42, top, 12);
     if (!signer) continue;
     await signature(pdf, page, signer.signature, { x: 46, top: top + 38, width: 250, height: 80 });
+    if (index === 1) await seal(pdf, page, { x: 350, top: top + 38, width: 80, height: 80 });
     page.drawLine({ start: { x: 42, y: 792 - top - 130 }, end: { x: 340, y: 792 - top - 130 }, color: gold, thickness: .6 });
     const size = Math.min(11, 528 / regular.widthOfTextAtSize(signer.name, 1));
     text(page, regular, signer.name, 42, top + 145, size);

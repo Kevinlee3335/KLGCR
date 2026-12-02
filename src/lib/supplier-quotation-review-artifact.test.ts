@@ -122,7 +122,7 @@ it('fails closed on cache access errors rather than generating a potentially dif
 it('takes the immutable winning bytes after another worker creates the same review concurrently', async () => {
   const s = storage(), fingerprint = supplierQuotationArtifactFingerprint(review);
   const winner = await PDFDocument.load(original, { updateMetadata: false });
-  winner.setSubject(`supplier-quotation-signatures-v1:${fingerprint}:approval-page`);
+  winner.setSubject(`supplier-quotation-signatures-v2:${fingerprint}:approval-page`);
   const winningBytes = await winner.save();
   s.upload.mockImplementationOnce(async path => { s.objects.set(path, winningBytes); return { error: { statusCode: '409' } } as never; });
   const artifact = await ensureSupplierQuotationReviewArtifact(s.db, review, original);
@@ -139,4 +139,36 @@ it('renders a verified-only preview without inventing James approval or reusing 
   expect(artifact.fingerprint).not.toBe(supplierQuotationArtifactFingerprint(review));
   expect(mocks.render.mock.calls[0][1].approver).toBeNull();
   expect(mocks.render.mock.calls[0][1].verifier).toMatchObject({ key: 'kevin', at: review.kevin_verified_at, signature });
+});
+
+it('creates a v2 derivative while retaining the immutable v1 artifact and original review facts', async () => {
+  const s = storage(), snapshot = structuredClone(review);
+  const canonical = { strokes: signature.strokes, imageDataUrl: null };
+  const legacyFingerprint = createHash('sha256').update(JSON.stringify({
+    version: 'supplier-quotation-signatures-v1', id: review.id, sourceSha256: review.sha256, stage: review.review_stage,
+    verifier: { key: 'kevin', userId: review.kevin_verified_by, at: review.kevin_verified_at, signature: canonical },
+    approver: { userId: review.james_approved_by, at: review.james_approved_at, signature: canonical },
+  })).digest('hex');
+  const legacy = await PDFDocument.load(original, { updateMetadata: false });
+  legacy.setSubject(`supplier-quotation-signatures-v1:${legacyFingerprint}:mfe-original`);
+  const legacyBytes = await legacy.save(), legacyPath = `supplier-quotations/${review.id}/${legacyFingerprint}.pdf`;
+  s.objects.set(legacyPath, legacyBytes);
+  const artifact = await ensureSupplierQuotationReviewArtifact(s.db, review, original);
+  expect(artifact.fingerprint).not.toBe(legacyFingerprint);
+  expect((await PDFDocument.load(artifact.bytes)).getSubject()).toBe(`supplier-quotation-signatures-v2:${artifact.fingerprint}:mfe-original`);
+  expect(s.objects.get(legacyPath)).toEqual(legacyBytes);
+  expect(s.objects.size).toBe(2);
+  expect(review).toEqual(snapshot);
+  expect(mocks.render).toHaveBeenCalledOnce();
+  expect(s.download).toHaveBeenCalledWith(artifact.storagePath);
+  expect(s.download).not.toHaveBeenCalledWith(legacyPath);
+});
+
+it('rejects a stale v1 marker misplaced at the v2 path instead of silently showing the old small signatures', async () => {
+  const s = storage(), fingerprint = supplierQuotationArtifactFingerprint(review);
+  const stale = await PDFDocument.load(original, { updateMetadata: false });
+  stale.setSubject(`supplier-quotation-signatures-v1:${fingerprint}:mfe-original`);
+  s.objects.set(`supplier-quotations/${review.id}/${fingerprint}.pdf`, await stale.save());
+  await expect(ensureSupplierQuotationReviewArtifact(s.db, review, original)).rejects.toThrow('does not match this review');
+  expect(mocks.render).not.toHaveBeenCalled(); expect(s.upload).not.toHaveBeenCalled();
 });
