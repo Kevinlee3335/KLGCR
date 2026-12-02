@@ -1,5 +1,6 @@
 "use server";
 
+import { revalidatePath } from "next/cache";
 import { after } from "next/server";
 import { z } from "zod";
 import { loadAbInspectionGroups } from "@/lib/ab-inspection-catalog";
@@ -116,6 +117,9 @@ async function saveInspection(input: FlexSaveInput, scope: "ab" | "cd"): Promise
     if (!inspection) {
       return { ok: false, code: "conflict", message: "This month's inspection has changed. Reload it before saving again." };
     }
+    revalidatePath("/admin");
+    revalidatePath("/admin/cert-servicing", "layout");
+    revalidatePath("/flex-inspections");
     if (inspection.completedAt) {
       const { period } = inspection;
       try {

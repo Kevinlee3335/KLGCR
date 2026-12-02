@@ -24,6 +24,7 @@ export function FireSafetyCheckingStatuses({ records }: { records: FireSafetyChe
     <ul>{records.map(record => <li key={record.record_id}>
       <div className={styles.record}>
         <strong>{record.title}</strong>
+        <span>Inspection month: {record.period}</span>
         {record.checked_on
           ? <span>Checking completed <time dateTime={record.checked_on}>{day(record.checked_on)}</time></span>
           : <span>{record.ab_checked_on && record.cd_checked_on ? "Checking recorded · Follow-up link pending" : "Checking in progress"}</span>}
@@ -33,7 +34,7 @@ export function FireSafetyCheckingStatuses({ records }: { records: FireSafetyChe
         const checked = scope === "ab" ? record.ab_checked_on : record.cd_checked_on;
         return <Link key={scope} href={`/flex-inspections?scope=${scope}&period=${record.period}`}>
           <b>{scope === "ab" ? "Block A & B" : "Block C & D"}</b>
-          <span>{checked ? <>Checked <time dateTime={checked}>{day(checked)}</time></> : "Checking pending"}</span>
+          <span>{checked ? <>{scope.toUpperCase()} Completed · <time dateTime={checked}>{day(checked)}</time></> : "Checking pending"}</span>
         </Link>;
       })}</div>
       <Link className={styles.history} href={`/admin/cert-servicing/records/${record.record_id}${record.completed_cycle_id ? `?focusCycle=${record.completed_cycle_id}#cycle-${record.completed_cycle_id}` : ""}`}>

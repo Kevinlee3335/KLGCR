@@ -1,3 +1,4 @@
+import { FireSafetyCheckingStatuses, type FireSafetyCheckingStatus } from "@/components/fire-safety-checking-status";
 import { ArrowLeft, CalendarDays, ChevronDown, CircleCheck, History, Pencil, Save } from "lucide-react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -110,11 +111,12 @@ export default async function ComplianceDetailPage({
   if (!isRecordUuid(id)) notFound();
   const isAdmin = profile.role === "admin";
   const db = await createClient();
-  const [recordResult, cycleResult, suppliers] = await Promise.all([
+  const [recordResult, cycleResult, suppliers, checkingResult] = await Promise.all([
     db.from("compliance_records").select(recordFields).eq("id", id).maybeSingle(),
     db.from("compliance_cycles").select("id,record_id,due_date,original_due_date,effective_date,completed_at,performed_on,next_due_date,next_effective_date,requires_invoice,required_evidence,notes,status,created_at,scheduled_on,scheduled_time,schedule_notes,schedule_history")
       .eq("record_id", id).order("created_at", { ascending: false }).order("due_date", { ascending: false, nullsFirst: false }),
     isAdmin ? listSupplierCompanies(db) : Promise.resolve([]),
+    isAdmin ? db.rpc("compliance_fire_safety_checking_status") : Promise.resolve({data: [], error: null}),
   ]);
   if (recordResult.error || cycleResult.error) return <AppShell profile={profile} title="Cert & Servicing">
     <p className="error" role="alert">Unable to load this record and its cycles. Please try again.</p>
@@ -198,6 +200,8 @@ export default async function ComplianceDetailPage({
           <div><h2>{record.title}</h2>{subtitle && <p className="subtle">{subtitle}</p>}</div>
           <span className={`${styles.status} ${styles[status.tone] ?? ""}`}>{status.label}</span>
         </header>
+        {checkingResult.error && <p className="error" role="alert">Unable to load linked checking dates. Please refresh.</p>}
+        <FireSafetyCheckingStatuses records={((checkingResult.data ?? []) as FireSafetyCheckingStatus[]).filter(item => item.record_id === id)} />
         {query.error && <p className="error" role="alert">{query.error}</p>}
         {confirmation && <p className="success" role="status">{confirmation}</p>}
         {sourceAlreadyLinked && <p className="success" role="status">This PDF is already linked to the current cycle.</p>}

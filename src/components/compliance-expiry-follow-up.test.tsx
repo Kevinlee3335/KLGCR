@@ -98,3 +98,17 @@ it("reports a checking-status read failure and preserves ordinary reminder data"
   render(await ComplianceExpiryFollowUp());
   expect(screen.getByRole("alert")).toHaveTextContent("Unable to load linked checking dates");
 });
+
+it("shows AB Completed while only CD remains in follow-up for that month", async () => {
+  rpc.mockImplementation((name: string) => Promise.resolve({error:null,data:name === "compliance_expiry_follow_ups" ? [
+    {cycle_id:"open",record_id:"exit",title:"Emergency Exit Signage (KELUAR) — CD",record_type:"servicing",location:"Block C & D",due_date:"2026-12-01",days_remaining:-1,stage:"daily"},
+  ] : [{record_id:"exit",title:"Emergency Exit Signage (KELUAR)",period:"2026-12",ab_checked_on:"2026-12-02",cd_checked_on:null,
+    checked_on:null,next_due_date:"2026-12-01",link_enabled:true,review_note:null,completed_cycle_id:null}]}));
+  render(await ComplianceExpiryFollowUp());
+  expect(screen.getByRole("link",{name:/Block A & B/})).toHaveTextContent("AB Completed");
+  expect(screen.getByRole("link",{name:/Block C & D/})).toHaveTextContent("Checking pending");
+  const pending=screen.getByRole("region",{name:"Expiry reminders"});
+  expect(within(pending).queryByText("Block A & B")).toBeNull();
+  expect(within(pending).getByText("Block C & D")).toBeInTheDocument();
+  expect(screen.getByText("Overdue").textContent).toBe("1 Overdue");
+});

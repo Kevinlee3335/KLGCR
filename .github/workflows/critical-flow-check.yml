@@ -58,6 +58,9 @@ jobs:
       - name: Check rental, approvals, email, supplier PDFs and membership
         run: |
           npm test -- --maxWorkers=2 --testTimeout=15000 \
+            src/lib/fire-safety-scope-follow-ups.database.test.ts \
+            src/components/compliance-expiry-follow-up.test.tsx \
+            src/lib/fire-safety-completion.integration.test.ts \
             src/lib/rental-automation.database.test.ts \
             src/app/api/billing-preview/route.test.ts \
             src/components/billing-submission.test.tsx \
