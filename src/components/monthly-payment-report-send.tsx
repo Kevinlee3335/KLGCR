@@ -60,7 +60,7 @@ export function MonthlyPaymentReportSend({ reportId, month, rowCount, originalSe
     <div className="actions" style={{ flexWrap: 'wrap', gap: 10 }}>
       {canSend && <button className="button secondary" type="button" disabled={busy} onClick={() => { setError(''); dialog.current?.showModal(); }}><Mail size={16} aria-hidden="true"/>Send both PDFs to Joey</button>}
       <button className="button secondary" type="button" disabled={busy} onClick={() => void checkStatus()}>Check supporting-document email</button>
-      <a className="button secondary" href={`/api/document-review/gym/${reportId}/supporting-documents`} target="_blank" rel="noopener noreferrer">Preview saved supporting PDF</a>
+      <a className="button secondary" href={`/admin/document-review/gym/${reportId}/supporting-documents`}>Preview saved supporting PDF</a>
     </div>
     <dialog ref={dialog} className="panel job-completion-dialog" role="alertdialog" aria-modal="true" aria-labelledby={title} aria-describedby={description} onCancel={event => { if (busy) event.preventDefault(); }}>
       <h2 id={title}>Send payment documents to Joey?</h2>

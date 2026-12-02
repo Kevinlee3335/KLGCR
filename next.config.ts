@@ -17,7 +17,8 @@ const nextConfig: NextConfig = {
   outputFileTracingIncludes: {
     "/api/billing-payment-evidence": ["./public/billing/receipt-letterhead.png", "./src/lib/finance-fonts/*"],
     "/api/membership/payment-report/*/send": ["./public/billing/receipt-letterhead.png", "./src/lib/finance-fonts/*"],
-    "/admin/members/payment-list/*/supporting-documents": ["./public/billing/receipt-letterhead.png", "./src/lib/finance-fonts/*"],
+    "/pdfjs/pdf.worker.min.mjs": ["./node_modules/pdfjs-dist/build/pdf.worker.min.mjs"],
+    "/api/membership/payment-evidence/*": ["./public/billing/receipt-letterhead.png", "./src/lib/finance-fonts/*"],
     "/api/document-review/gym/*/supporting-documents": ["./public/billing/receipt-letterhead.png", "./src/lib/finance-fonts/*"],
     "/api/checkout-pdf-worker": ["./node_modules/pdfjs-dist/legacy/build/pdf.worker.min.mjs"],
     "/api/gym-deposits": ["./public/billing/receipt-letterhead.png", "./src/lib/finance-fonts/*"],
