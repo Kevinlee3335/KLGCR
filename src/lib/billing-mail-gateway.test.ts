@@ -10,9 +10,9 @@ beforeEach(()=>{
  owner='klgcr.noreply@gmail.com';properties=new Map([['KLGCR_GMAIL_WEB_APP_SECRET','test-secret']]);send=vi.fn();
  context=vm.createContext({Session:{getEffectiveUser:()=>({getEmail:()=>owner})},MailApp:{sendEmail:send,getRemainingDailyQuota:()=>100},PropertiesService:{getScriptProperties:()=>({getProperty:(k:string)=>properties.get(k),setProperty:(k:string,v:string)=>properties.set(k,v)})},LockService:{getScriptLock:()=>({tryLock:()=>true,releaseLock:()=>{}})},Utilities:{DigestAlgorithm:{SHA_256:'SHA-256'},computeDigest:(_algorithm:string,value:string|Buffer)=>[...createHash('sha256').update(value).digest()],base64Decode:(s:string)=>Buffer.from(s,'base64'),newBlob:(html:string,type:string,name:string)=>({html,type,name})},ContentService:{MimeType:{JSON:'json'},createTextOutput:(value:string)=>({setMimeType:()=>value})}});vm.runInContext(source,context);post=data=>JSON.parse(context.doPost({postData:{contents:JSON.stringify({secret:'test-secret',...(data as object)})}}));
 });
-const payload={action:'billing-send',key:'11111111-1111-4111-8111-111111111111',from:'klgcr.noreply@gmail.com',to:'account1@keanlenggroup.com',cc:['klgcr.kevin@gmail.com','klgcr.fikri@gmail.com'],subject:'Approved rental',text:'Approved by James',invoiceHtml:'<html>Signed original invoice</html>',fileName:'approved.html'};
+const payload={action:'billing-send',key:'11111111-1111-4111-8111-111111111111',from:'klgcr.noreply@gmail.com',to:'account1@keanlenggroup.com',cc:['klgcr.kevin@gmail.com','klgcr.fikri@gmail.com'],subject:'Approved rental',text:'Approved by James',pdfBase64:Buffer.from('%PDF-1.7 signed original invoice').toString('base64'),sha256:createHash('sha256').update('%PDF-1.7 signed original invoice').digest('hex'),fileName:'KLGCR-rental-2026-12-approved.pdf'};
 it('checks real executor identity and CC capability without sending',()=>{expect(post({action:'billing-capabilities'})).toMatchObject({ok:true,sender:'klgcr.noreply@gmail.com'});expect(send).not.toHaveBeenCalled();owner='other@gmail.com';expect(post({action:'billing-capabilities'}).ok).toBe(false)});
-it('sends exact To and CC from the actual noreply account and attaches the original document',()=>{expect(post(payload)).toMatchObject({ok:true,status:'sent',sender:payload.from,to:payload.to,cc:payload.cc});expect(send).toHaveBeenCalledOnce();expect(send.mock.calls[0][0]).toMatchObject({to:payload.to,cc:payload.cc.join(','),attachments:[{type:'text/html',name:'approved.html'}]})});
+it('sends exact To and CC from the actual noreply account and attaches the original document',()=>{expect(post(payload)).toMatchObject({ok:true,status:'sent',sender:payload.from,to:payload.to,cc:payload.cc});expect(send).toHaveBeenCalledOnce();expect(send.mock.calls[0][0]).toMatchObject({to:payload.to,cc:payload.cc.join(','),attachments:[{type:'application/pdf',name:payload.fileName,html:Buffer.from(payload.pdfBase64,'base64')}]})});
 it('deduplicates repeated approval/retry by delivery key',()=>{const first=post(payload);expect(post(payload)).toEqual(first);expect(send).toHaveBeenCalledOnce()});
 it('rejects different senders, recipients and CC without delivery',()=>{owner='other@gmail.com';expect(post(payload).status).toBe('rejected');owner=payload.from;expect(post({...payload,cc:[]}).status).toBe('rejected');expect(post({...payload,to:'other@example.com'}).status).toBe('rejected');expect(send).not.toHaveBeenCalled()});
 it('does not blindly retry a send whose outcome is uncertain',()=>{send.mockImplementation(()=>{throw Error('interrupted')});expect(post(payload).status).toBe('uncertain');expect(post(payload).status).toBe('uncertain');expect(send).toHaveBeenCalledOnce()});
@@ -244,4 +244,14 @@ it('does not start gym delivery while the gateway lock is busy or Gmail quota is
  expect(post(gymPaymentsPayload).status).toBe('rejected');
  expect(properties.has('finance_delivery_'+gymPaymentsPayload.key)).toBe(false);
  expect(send).not.toHaveBeenCalled();
+});
+
+it.each(['rental','utility'])('blocks HTML, renamed HTML, hash mismatch or non-PDF filename for %s before sending',kind=>{
+ const request={...payload,fileName:`KLGCR-${kind}-2026-12-approved.pdf`};
+ for(const change of [{pdfBase64:undefined,invoiceHtml:'<html>code</html>'},{pdfBase64:Buffer.from('<html>code</html>').toString('base64')},{sha256:'a'.repeat(64)},{fileName:'invoice.html'}])expect(post({...request,...change}).status).toBe('rejected');
+ expect(send).not.toHaveBeenCalled();expect(post(request)).toMatchObject({status:'sent',sha256:request.sha256});
+});
+it('does not resend legacy HTML sent records as corrected PDFs',()=>{
+ properties.set('billing_delivery_'+payload.key,JSON.stringify({status:'sent',key:payload.key,sender:payload.from,to:payload.to,cc:payload.cc}));
+ expect(post(payload)).toMatchObject({status:'sent'});expect(post(payload).sha256).toBeUndefined();expect(send).not.toHaveBeenCalled();
 });

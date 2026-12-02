@@ -4,7 +4,7 @@ import {useEffect,useRef,useState} from 'react';
 import type {PDFDocumentLoadingTask,PDFDocumentProxy,PDFPageProxy,RenderTask} from 'pdfjs-dist';
 import styles from './payment-evidence-preview.module.css';
 
-type Props={sourceUrl:string;fileName:string};
+type Props={sourceUrl:string;fileName:string;title?:string;description?:string};
 const fetchTimeoutMs=240_000;
 
 /** A same-origin, locally rendered preview also works when a browser/PWA has no PDF plug-in. */
@@ -13,7 +13,7 @@ export function PaymentEvidencePreview(props:Props){
  return <Preview key={props.sourceUrl} {...props}/>;
 }
 
-function Preview({sourceUrl,fileName}:Props){
+function Preview({sourceUrl,fileName,title='Receipts & payment proofs',description}:Props){
  const [attempt,setAttempt]=useState(0),[document,setDocument]=useState<PDFDocumentProxy|null>(null);
  const [downloadUrl,setDownloadUrl]=useState(''),[preparing,setPreparing]=useState(true);
  const [error,setError]=useState(''),[pageNumber,setPageNumber]=useState(1),[pageBusy,setPageBusy]=useState(false);
@@ -61,7 +61,7 @@ function Preview({sourceUrl,fileName}:Props){
     if(!ready.numPages)throw Error();
     setDocument(ready);
    }catch{
-    if(active)setError(objectUrl?'The PDF is ready to download, but its on-screen preview could not be opened. Please download the PDF or retry.':timedOut?'Preparing the PDF took too long. Please retry.':'Unable to prepare this PDF. Please retry or check the saved receipts and payment proofs.');
+    if(active)setError(objectUrl?'The PDF is ready to download, but its on-screen preview could not be opened. Please download the PDF or retry.':timedOut?'Preparing the PDF took too long. Please retry.':`Unable to prepare this PDF. Please retry or check the saved ${title==='Receipts & payment proofs'?'receipts and payment proofs':'invoice pack'}.`);
    }finally{
     clearTimeout(timer);
     if(active)setPreparing(false);
@@ -73,7 +73,7 @@ function Preview({sourceUrl,fileName}:Props){
    if(loadingTask)void loadingTask.destroy().catch(()=>{});
    if(objectUrl)URL.revokeObjectURL(objectUrl);
   };
- },[sourceUrl,attempt]);
+ },[sourceUrl,attempt,title]);
 
  useEffect(()=>{
   if(!document||!canvas.current)return;
@@ -105,10 +105,10 @@ function Preview({sourceUrl,fileName}:Props){
   };
  },[document,pageNumber,width]);
 
- return <section className={styles.preview} aria-label="Receipts and payment proofs preview">
+ return <section className={styles.preview} aria-label={title==='Receipts & payment proofs'?'Receipts and payment proofs preview':`${title} preview`}>
   <div className={styles.toolbar}>
    <div className={styles.status} role="status" aria-live="polite">
-    {preparing?<><strong>Opening receipts &amp; payment proofs…</strong><span>Updated monthly documents may need a moment to prepare.</span></>:document?<strong>{document.numPages} pages · Receipts &amp; payment proofs</strong>:downloadUrl?<strong>PDF ready to download</strong>:<strong>PDF could not be prepared</strong>}
+    {preparing?<><strong>Opening {title==='Receipts & payment proofs'?'receipts & payment proofs':title}…</strong><span>Updated monthly documents may need a moment to prepare.</span></>:document?<strong>{document.numPages} pages · {title}</strong>:downloadUrl?<strong>PDF ready to download</strong>:<strong>PDF could not be prepared</strong>}
    </div>
    {downloadUrl&&<a className="button secondary" href={downloadUrl} download={fileName}>Download PDF</a>}
   </div>
@@ -122,6 +122,6 @@ function Preview({sourceUrl,fileName}:Props){
    {pageBusy&&<p className={styles.pageStatus} role="status">Displaying page {pageNumber}…</p>}
    {document&&<canvas ref={canvas} className={styles.canvas} role="img" aria-label={`PDF page ${pageNumber} of ${document.numPages}`}/>}
   </div>
-  <p className={styles.note}>The receipt and payment proof appear directly on each payment page. Any extra pages from an original document follow it. Previewing or downloading does not send email.</p>
+  <p className={styles.note}>{description||'The receipt and payment proof appear directly on each payment page. Any extra pages from an original document follow it. Previewing or downloading does not send email.'}</p>
  </section>;
 }
