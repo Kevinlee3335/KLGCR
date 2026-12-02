@@ -1,9 +1,7 @@
 import { Suspense } from "react";
 import { DirectPageLink } from "@/components/direct-page-link";
 import Link from "next/link";
-import { MonthlyPaymentReportSend } from "@/components/monthly-payment-report-send";
-import { documentReviewers } from "@/lib/document-review-status";
-import { BILLING_APPROVER_ID } from "@/lib/billing-approval";
+import { SavedPaymentReport } from "@/components/saved-payment-report";
 import {MembershipPaymentDelete} from "@/components/membership-payment-delete";
 import "../membership-compact.css";
 import {Printer,ArrowLeft,FileText} from "lucide-react";
@@ -68,15 +66,4 @@ async function ImportHistory({db}: {db: ReturnType<typeof createAdminClient>}) {
  return <>
  {!!imports?.length&&<section className="panel"><details><summary>Historical import record</summary>{imports.map((batch,i)=><div key={i}><p>{batch.source_file} · {batch.row_count} imported entries</p>{Array.isArray(batch.issues)&&batch.issues.length>0&&<p className="subtle">{batch.issues.length} incomplete source row(s) retained for checking; excluded from the monthly lists.</p>}{Array.isArray(batch.issues)&&batch.issues.map((issue:Record<string,unknown>,j:number)=><p className="subtle" key={j}>Excel row {String(issue.source_row)} · {String(issue.receipt_no||"")} · {String(issue.reason||"")}</p>)}</div>)}</details></section>}
  </>;
-}
-
-
-async function SavedPaymentReport({ db, month, actorId }: { db: ReturnType<typeof createAdminClient>; month: string; actorId: string }) {
- if (!documentReviewers.some(reviewer => reviewer.id === actorId)) return null;
- const result = await db.from('gym_monthly_approvals').select('id,month,snapshot,approved_at,approver,sent_at').eq('kind','payments').eq('month',month+'-01').maybeSingle();
- if (result.error) return <p className="error">Unable to load the saved payment report. Please refresh.</p>;
- const report = result.data;
- if (!report?.approved_at || report.approver !== BILLING_APPROVER_ID || !Array.isArray(report.snapshot)) return null;
- if (!report.sent_at) return <section className="panel"><h3>Payment documents to Joey</h3><p className="subtle">The James-approved report is awaiting its original email delivery.</p><DirectPageLink className="button secondary" href={'/admin/document-review/gym/'+report.id}>Open approved report</DirectPageLink></section>;
- return <MonthlyPaymentReportSend reportId={report.id} month={month} rowCount={report.snapshot.length} originalSentAt={report.sent_at}/>;
 }
