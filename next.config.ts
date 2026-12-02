@@ -15,6 +15,7 @@ const nextConfig: NextConfig = {
   },
   serverExternalPackages: ['pdfjs-dist', 'imapflow', '@napi-rs/canvas'],
   outputFileTracingIncludes: {
+    "/api/billing-payment-evidence": ["./public/billing/receipt-letterhead.png", "./src/lib/finance-fonts/*"],
     "/api/membership/payment-report/*/send": ["./public/billing/receipt-letterhead.png", "./src/lib/finance-fonts/*"],
     "/admin/members/payment-list/*/supporting-documents": ["./public/billing/receipt-letterhead.png", "./src/lib/finance-fonts/*"],
     "/api/document-review/gym/*/supporting-documents": ["./public/billing/receipt-letterhead.png", "./src/lib/finance-fonts/*"],
