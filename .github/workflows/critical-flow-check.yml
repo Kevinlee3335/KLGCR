@@ -1,0 +1,73 @@
+name: Critical flow checks
+
+on:
+  pull_request:
+    paths:
+      - 'src/lib/**'
+      - 'src/app/**'
+      - 'src/components/**'
+      - 'src/test/**'
+      - 'supabase/**'
+      - 'public/**/gateway*.gs'
+      - 'public/billing/**'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'tsconfig.json'
+      - 'next.config.*'
+      - 'next-env.d.ts'
+      - 'vitest.config.*'
+      - '.github/workflows/critical-flow-check.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'src/lib/**'
+      - 'src/app/**'
+      - 'src/components/**'
+      - 'src/test/**'
+      - 'supabase/**'
+      - 'public/**/gateway*.gs'
+      - 'public/billing/**'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'tsconfig.json'
+      - 'next.config.*'
+      - 'next-env.d.ts'
+      - 'vitest.config.*'
+      - '.github/workflows/critical-flow-check.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: critical-flows-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  critical-flows:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+      - run: npm ci
+      - name: Check TypeScript
+        run: npm run typecheck
+      - name: Check rental, approvals, email, supplier PDFs and membership
+        run: |
+          npm test -- --maxWorkers=2 --testTimeout=15000 \
+            src/lib/rental-automation.database.test.ts \
+            src/app/api/billing-preview/route.test.ts \
+            src/components/billing-submission.test.tsx \
+            src/lib/billing-approval.database.test.ts \
+            src/lib/billing-mail-gateway.test.ts \
+            src/app/api/cron/billing-mail/route.test.ts \
+            src/app/api/cron/supplier-quotations/route.test.ts \
+            src/lib/meeting-reminder-service-access.database.test.ts \
+            src/lib/supplier-quotation-reviewed-pdf.test.ts \
+            src/lib/membership-profile.database.test.ts \
+            src/components/membership-renewal-details.test.tsx
+      - name: Build production application
+        run: npm run build
