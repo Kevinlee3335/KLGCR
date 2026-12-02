@@ -1,11 +1,10 @@
 import {billingMailSummary} from './billing-mail-summary';
 import {buildEmailContent} from './email-layout';
-import {readFile} from 'node:fs/promises';
-import {join} from 'node:path';
+import {createHash} from 'node:crypto';
+import {approvedBillingPdf,validateBillingPdf} from './billing-approved-pdf';
 import {after} from 'next/server';
 import {createAdminClient} from './supabase/admin';
 import {withBillingApproval,type BillingApproval} from './billing-approval';
-import {buildBillingPrintHtml} from './billing-print-template';
 import {BILLING_MAIL_FROM,BILLING_MAIL_TO,BILLING_MAIL_CC,type BillingMailStatus} from './billing-mail-settings';
 class BillingGatewayError extends Error {
  constructor(public code:string,message:string){super(message);}
@@ -32,14 +31,16 @@ export async function gmailGateway(payload:Record<string,unknown>,timeoutMs=1500
 }
 export async function billingMailConnection(){
  const checkedAt=new Date().toISOString();
+ // Public deployment identifier only; never return the URL query or gateway secret.
+ const gatewayDeployment=process.env.KLGCR_GMAIL_WEB_APP_URL?.match(/^https:\/\/script\.google\.com\/macros\/s\/([A-Za-z0-9_-]+)\/exec(?:[?#].*)?$/)?.[1]??null;
  try{
   const result=await gmailGateway({action:'billing-capabilities'},12000);
-  if(typeof result.sender==='string'&&/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(result.sender)&&result.sender!==BILLING_MAIL_FROM)return {ready:false,code:'wrong_sender',error:`The gateway is running as ${result.sender}. Redeploy as klgcr.noreply@gmail.com.`,checkedAt};
-  if(result.error==='Unauthorized'||result.status==='rejected')return {ready:false,code:'gateway_rejected',error:'Gmail rejected the connection check. Confirm the existing shared secret matches the website and the updated version is deployed.',checkedAt};
-  if(result.version!==2)return {ready:false,code:'outdated_gateway',error:'The website is still reaching an older Gmail gateway. Deploy a New version on the existing Web App URL, then check again.',checkedAt};
-  if(result.ok!==true||result.sender!==BILLING_MAIL_FROM||!Array.isArray(result.capabilities)||!['cc','htmlAttachment','idempotency'].every(v=>result.capabilities.includes(v)))return {ready:false,code:'incomplete_gateway',error:'The Gmail gateway has not confirmed the required sender, CC and signed invoice attachment support.',checkedAt};
-  return {ready:true,sender:BILLING_MAIL_FROM,code:'connected',checkedAt};
- }catch(error){return {ready:false,code:error instanceof BillingGatewayError?error.code:'connection_failed',error:error instanceof BillingGatewayError?error.message:'Unable to verify Gmail. Please check again.',checkedAt};}
+  if(typeof result.sender==='string'&&/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(result.sender)&&result.sender!==BILLING_MAIL_FROM)return {ready:false,code:'wrong_sender',error:`The gateway is running as ${result.sender}. Redeploy as klgcr.noreply@gmail.com.`,checkedAt,gatewayDeployment};
+  if(result.error==='Unauthorized'||result.status==='rejected')return {ready:false,code:'gateway_rejected',error:'Gmail rejected the connection check. Confirm the existing shared secret matches the website and the updated version is deployed.',checkedAt,gatewayDeployment};
+  if(result.version!==3)return {ready:false,code:'outdated_gateway',error:'The website is still reaching an older Gmail gateway. Deploy a New version on the existing Web App URL, then check again.',checkedAt,gatewayDeployment};
+  if(result.ok!==true||result.sender!==BILLING_MAIL_FROM||!Array.isArray(result.capabilities)||!['cc','billingPdf','idempotency'].every(v=>result.capabilities.includes(v)))return {ready:false,code:'incomplete_gateway',error:'The Gmail gateway has not confirmed the required sender, CC and signed invoice attachment support.',checkedAt,gatewayDeployment};
+  return {ready:true,sender:BILLING_MAIL_FROM,code:'connected',checkedAt,gatewayDeployment};
+ }catch(error){return {ready:false,code:error instanceof BillingGatewayError?error.code:'connection_failed',error:error instanceof BillingGatewayError?error.message:'Unable to verify Gmail. Please check again.',checkedAt,gatewayDeployment};}
 }
 export async function dispatchBillingMail(runId:string){
  const db=createAdminClient();
@@ -63,14 +64,15 @@ export async function dispatchBillingMail(runId:string){
  if(!claim.data)return {status:'sending' as BillingMailStatus};
  let status:BillingMailStatus='failed',error:string|null=null,sentAt:string|null=null,started=false;
  try{
-  const logo=await readFile(join(process.cwd(),'public/billing/logo.jpg'));
-  const invoiceHtml=buildBillingPrintHtml(snapshot,'data:image/jpeg;base64,'+logo.toString('base64')).replace('Test preview · No automatic printer submission','Approved invoice pack · James E-signature');
+  const pdf=await approvedBillingPdf(db,runId,snapshot);
+  await validateBillingPdf(pdf,snapshot.lines.length);
+  const sha256=createHash('sha256').update(pdf).digest('hex');
   const {subject,text}=billingMailSummary(snapshot);
   started=true;
-  const result=await gmailGateway({action:'billing-send',key:event.delivery_key,from:BILLING_MAIL_FROM,to:BILLING_MAIL_TO,cc:[...BILLING_MAIL_CC],subject,text,invoiceHtml,fileName:`KLGCR-${pack.data.kind}-${pack.data.period}-approved.html`},20000);
-  if(result.ok===true&&result.status==='sent'&&result.key===event.delivery_key&&result.sender===BILLING_MAIL_FROM&&result.to===BILLING_MAIL_TO&&JSON.stringify(result.cc)===JSON.stringify([...BILLING_MAIL_CC])&&Number.isFinite(Date.parse(result.sentAt))){status='sent';sentAt=result.sentAt;}
+  const result=await gmailGateway({action:'billing-send',key:event.delivery_key,from:BILLING_MAIL_FROM,to:BILLING_MAIL_TO,cc:[...BILLING_MAIL_CC],subject,text,pdfBase64:pdf.toString('base64'),sha256,fileName:`KLGCR-${pack.data.kind}-${pack.data.period}-approved.pdf`},20000);
+  if(result.ok===true&&result.status==='sent'&&result.key===event.delivery_key&&result.sender===BILLING_MAIL_FROM&&result.to===BILLING_MAIL_TO&&result.sha256===sha256&&JSON.stringify(result.cc)===JSON.stringify([...BILLING_MAIL_CC])&&Number.isFinite(Date.parse(result.sentAt))){status='sent';sentAt=result.sentAt;}
   else{status=result.status==='rejected'?'failed':'uncertain';error=result.status==='rejected'?'Gateway rejected the message; check the mail connection.':'Delivery needs review. Retry checks the same delivery key and does not send another copy.';}
- }catch{status=started?'uncertain':'failed';error=started?'Gateway response was interrupted. Retry checks the same delivery key.':'Unable to prepare the signed invoice email.';}
+ }catch{status=started?'uncertain':'failed';error=started?'Gateway response was interrupted. Retry checks the same delivery key.':'Unable to prepare and archive the signed PDF. No email was sent.';}
  const saved=await db.from('billing_mail_dispatch').update({status,sent_at:sentAt,error}).eq('run_id',runId).eq('status','sending').eq('attempted_at',attemptedAt);
  if(saved.error)throw Error('Email status needs review before any retry.');
  return {status,error};

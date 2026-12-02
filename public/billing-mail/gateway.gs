@@ -14,7 +14,7 @@ function doPost(e){
  var props=PropertiesService.getScriptProperties(),secret=typeof WEBSITE_EMAIL_SECRET!=='undefined'?WEBSITE_EMAIL_SECRET:props.getProperty('KLGCR_GMAIL_WEB_APP_SECRET');
  if(!secret||request.secret!==secret)return klgReply({ok:false,status:'rejected'});
  var sender=Session.getEffectiveUser().getEmail().toLowerCase();
- if(request.action==='billing-capabilities')return klgReply({ok:sender===KLG_BILLING_FROM,version:2,sender:sender,capabilities:['cc','htmlAttachment','idempotency']});
+ if(request.action==='billing-capabilities')return klgReply({ok:sender===KLG_BILLING_FROM,version:3,sender:sender,capabilities:['cc','billingPdf','idempotency']});
  if(request.action==='po-capabilities')return klgReply({ok:sender===KLG_BILLING_FROM,version:2,sender:sender,capabilities:['poPdf','officePoPdf','cc','idempotency']});
  if(request.action==='gym-payments-capabilities')return klgReply({ok:sender===KLG_BILLING_FROM,sender:sender,capabilities:['paymentEvidencePdfs','idempotency']});
  if(request.action==='finance-capabilities')return klgReply({ok:sender===KLG_BILLING_FROM,version:3,sender:sender,capabilities:['financePdf','customerInvoicePdf','idempotency']});
@@ -132,18 +132,20 @@ function klgComplianceSend(request,props,sender){
 }
 
 function klgBillingSend(request,props,sender){
- if(sender!==KLG_BILLING_FROM||request.from!==KLG_BILLING_FROM||request.to!==KLG_BILLING_TO||JSON.stringify(request.cc)!==JSON.stringify(KLG_BILLING_CC)||!/^[0-9a-f-]{36}$/i.test(request.key||'')||typeof request.invoiceHtml!=='string'||request.invoiceHtml.length>16000000||!request.subject||!request.text)return klgReply({ok:false,status:'rejected'});
+ if(sender!==KLG_BILLING_FROM||request.from!==KLG_BILLING_FROM||request.to!==KLG_BILLING_TO||JSON.stringify(request.cc)!==JSON.stringify(KLG_BILLING_CC)||!/^[0-9a-f-]{36}$/i.test(request.key||'')||typeof request.pdfBase64!=='string'||request.pdfBase64.length>16000000||request.pdfBase64.length%4!==0||!/^JVBERi0[A-Za-z0-9+/]*={0,2}$/.test(request.pdfBase64)||typeof request.sha256!=='string'||!/^[0-9a-f]{64}$/.test(request.sha256)||typeof request.fileName!=='string'||!/^KLGCR-(rental|utility)-[0-9]{4}-(0[1-9]|1[0-2])-approved\.pdf$/.test(request.fileName)||!request.subject||!request.text)return klgReply({ok:false,status:'rejected'});
+ var bytes=Utilities.base64Decode(request.pdfBase64);
+ if(klgComplianceSha(bytes)!==request.sha256)return klgReply({ok:false,status:'rejected'});
  var property='billing_delivery_'+request.key,lock=LockService.getScriptLock();
  if(!lock.tryLock(10000))return klgReply({ok:false,status:'busy'});
  try{
   var prior=props.getProperty(property);
   if(prior){var receipt=JSON.parse(prior);return klgReply(receipt.status==='sent'?receipt:{ok:false,status:'uncertain',key:request.key});}
   if(MailApp.getRemainingDailyQuota()<3)return klgReply({ok:false,status:'rejected'});
-  var attachment=Utilities.newBlob(request.invoiceHtml,'text/html',String(request.fileName||'KLGCR-approved-invoices.html').replace(/[^A-Za-z0-9._-]/g,'_'));
+  var attachment=Utilities.newBlob(bytes,'application/pdf',request.fileName);
   // Write before MailApp: a stopped execution must never trigger another copy blindly.
   props.setProperty(property,JSON.stringify({status:'started',startedAt:new Date().toISOString()}));
   try{MailApp.sendEmail({to:KLG_BILLING_TO,cc:KLG_BILLING_CC.join(','),subject:String(request.subject),body:String(request.text),htmlBody:request.html||undefined,attachments:[attachment],name:'KLG Campus Residence',replyTo:KLG_REPLY_TO});}catch(error){return klgReply({ok:false,status:'uncertain',key:request.key});}
-  var receipt={ok:true,status:'sent',key:request.key,sender:sender,to:KLG_BILLING_TO,cc:KLG_BILLING_CC,sentAt:new Date().toISOString()};
+  var receipt={ok:true,status:'sent',key:request.key,sender:sender,to:KLG_BILLING_TO,cc:KLG_BILLING_CC,sha256:request.sha256,sentAt:new Date().toISOString()};
   props.setProperty(property,JSON.stringify(receipt));return klgReply(receipt);
  }finally{lock.releaseLock();}
 }

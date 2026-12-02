@@ -32,7 +32,7 @@ export function billingMailSummary(snapshot:BillingSnapshot){
   'BILLING DETAILS\n\n'+details,
   `GRAND TOTAL: ${money(snapshot.total)}`,
   `${verified?'Verified by: '+verified+'\n':''}Approved by: ${approval.approved_by}\nApproved on: ${approvedAt} MYT`,
-  'Please process the attached approved billing documents. The single attachment contains the complete set with the approval signatures. Open the HTML attachment in a browser to view or Print / Save as PDF.',
+  'Please process the attached approved billing documents. The single attachment contains the complete set with the approval signatures. Open the attached PDF to view or print.',
   'Thank you.\n\nKLG Campus Residence Management\nK HOTEL SDN BHD'
  ].join('\n\n');
  return {subject,text};
