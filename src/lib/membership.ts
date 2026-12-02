@@ -2,6 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { z } from "zod";
 import { MEMBERSHIP_COUNTRIES } from "./membership-countries";
 import { membershipPhoneSchema } from "./membership-profile";
+import { publicAppOrigin } from "./app-origin";
 
 const required = z.string().trim().min(1, "This field is required.").max(200);
 export const registrationSchema = z.object({
@@ -17,12 +18,7 @@ export function membershipToken() { return randomBytes(32).toString("hex"); }
 export function hashToken(token: string) { return createHash("sha256").update(token).digest("hex"); }
 export function validToken(token: string) { return /^[a-f0-9]{64}$/.test(token); }
 export function appOrigin() {
-  const value = process.env.VERCEL_ENV === "preview" && process.env.VERCEL_URL
-    ? `https://${process.env.VERCEL_URL}` : process.env.NEXT_PUBLIC_APP_URL;
-  if (!value) throw new Error("NEXT_PUBLIC_APP_URL is required for membership links.");
-  const url = new URL(value);
-  if (url.protocol !== "https:" && url.hostname !== "localhost") throw new Error("Membership URL must use HTTPS.");
-  return url.origin;
+  return publicAppOrigin();
 }
 export function receiptOptionalForTesting() { return process.env.VERCEL_ENV === "preview" || process.env.NODE_ENV === "development"; }
 export function membershipEnabled() {

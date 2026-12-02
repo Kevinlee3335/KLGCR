@@ -6,6 +6,7 @@ import {signatureSchema} from './signature';
 import type {PurchaseOrder} from './schema';
 import {sendPushNotifications} from '@/lib/push';
 import {createHash} from 'node:crypto';
+import {publicLinkOrigin} from '@/lib/app-origin';
 
 // Claim once. Failed/uncertain sends require review, preventing duplicate purchase emails.
 export async function dispatchApprovedPurchase(orderId:string,revision:number,origin:string){
@@ -75,7 +76,7 @@ export async function dispatchApprovedPurchase(orderId:string,revision:number,or
   }else{
    const result=await sendTransactionalEmail(destination.recipient,{
     subject:`Approved Purchase Order ${order.po_no} — KLGCR`,
-    text:`Purchase Order: ${order.po_no}\nApproved by: ${order.approved_by}\n\n${order.items.map((i:{code:string;description:string;quantity:number;unit:string})=>`${i.code} — ${i.description}: ${i.quantity} ${i.unit}`).join('\n')}\n\nApproved PDF (KLGCR sign-in required): ${origin}/api/purchase-orders/${orderId}/pdf`,
+    text:`Purchase Order: ${order.po_no}\nApproved by: ${order.approved_by}\n\n${order.items.map((i:{code:string;description:string;quantity:number;unit:string})=>`${i.code} — ${i.description}: ${i.quantity} ${i.unit}`).join('\n')}\n\nApproved PDF (KLGCR sign-in required): ${publicLinkOrigin(origin)}/api/purchase-orders/${orderId}/pdf`,
    },{timeoutMs:15000});
    sent=result.sent;error=result.sent?null:result.reason;
   }

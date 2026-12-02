@@ -5,6 +5,7 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { resolveDailyTaskCategory } from "@/lib/daily-tasks";
 import { requireRole } from "@/lib/auth";
+import { publicAppOrigin } from "@/lib/app-origin";
 
 export type UserActionState = { ok?: string; error?: string };
 
@@ -177,7 +178,7 @@ export async function sendReset(data: FormData) {
   if (targetError) throw new Error(targetError.message);
   if(target.is_super_admin&&!actor.is_super_admin)throw new Error("Only Super Admin may reset the Super Admin account.");
   const { error: resetError } = await admin.auth.resetPasswordForEmail(email, {
-    redirectTo: `${process.env.NEXT_PUBLIC_APP_URL}/login`,
+    redirectTo: `${publicAppOrigin()}/login`,
   });
   if (resetError) throw new Error(resetError.message);
   await recordAccessAudit(admin, actor.id, target.id, "password_reset_requested");
