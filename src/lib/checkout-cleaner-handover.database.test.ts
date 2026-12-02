@@ -108,6 +108,6 @@ it("corrects only the reported premature handover, preserves work/history and is
  await db.exec(correction);await db.exec(correction);
  expect(await state(room)).toMatchObject({status:'verification',cleaner_id:null,assigned_to:worker,ready_at:null});
  expect(await findings(room)).toEqual(original);
- expect((await db.query("select status from checkout_paint_tasks where checkout_room_id=$1",[room])).rows[0].status).toBe('assigned');
- expect((await db.query("select action from checkout_history order by id")).rows.map(r=>r.action)).toEqual(['bulk_assigned','premature_cleaner_handover_corrected']);
+ expect((await db.query<{status:string}>("select status from checkout_paint_tasks where checkout_room_id=$1",[room])).rows[0].status).toBe('assigned');
+ expect((await db.query<{action:string}>("select action from checkout_history order by id")).rows.map(r=>r.action)).toEqual(['bulk_assigned','premature_cleaner_handover_corrected']);
 });
