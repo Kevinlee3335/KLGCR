@@ -9,6 +9,7 @@ vi.mock('@/lib/supabase/admin',()=>({createAdminClient:mocks.database}));
 vi.mock('next/navigation',()=>({notFound:()=>{throw Error('not found');}}));
 vi.mock('@/components/app-shell',()=>({AppShell:({children}:{children:ReactNode})=><>{children}</>}));
 vi.mock('@/components/payment-evidence-preview',()=>({PaymentEvidencePreview:({sourceUrl,fileName}:{sourceUrl:string;fileName:string})=><div data-source={sourceUrl} data-file={fileName}>Preparing receipts and payment proofs</div>}));
+vi.mock('@/components/saved-payment-report',()=>({SavedPaymentReport:()=>null}));
 import Live from '@/app/(dashboard)/admin/members/payment-list/[month]/supporting-documents/page';
 import Saved from '@/app/(dashboard)/admin/document-review/gym/[id]/supporting-documents/page';
 import Billing from '@/app/(dashboard)/admin/billing/payment-evidence/page';

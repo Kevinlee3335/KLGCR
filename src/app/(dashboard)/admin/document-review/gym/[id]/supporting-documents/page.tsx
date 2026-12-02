@@ -1,3 +1,5 @@
+import {Suspense} from "react";
+import {SavedPaymentReport} from "@/components/saved-payment-report";
 import {notFound} from 'next/navigation';
 import {AppShell} from '@/components/app-shell';
 import {DirectPageLink} from '@/components/direct-page-link';
@@ -15,5 +17,5 @@ export default async function Page({params}:{params:Promise<{id:string}>}){
  if(!result.data||result.data.kind!=='payments')notFound();
  const month=result.data.month.slice(0,7);
  if(!validPaymentListMonth(month))notFound();
- return <AppShell profile={profile} title="Saved receipts & payment proofs"><div className="section-head"><div><p className="eyebrow">{paymentListMonthLabel(month)} · SAVED REPORT</p><h2>Receipts &amp; payment proofs</h2><p className="subtle">Evidence from this saved report. Viewing or downloading does not send email.</p></div><DirectPageLink className="button secondary" href={`/admin/document-review/gym/${id}`}>Back to saved report</DirectPageLink></div><PaymentEvidencePreview sourceUrl={`/api/document-review/gym/${id}/supporting-documents`} fileName={`KLGCR-Saved-Payment-Supporting-Documents-${month}.pdf`}/></AppShell>;
+ return <AppShell profile={profile} title="Saved receipts & payment proofs"><div className="section-head"><div><p className="eyebrow">{paymentListMonthLabel(month)} · SAVED REPORT</p><h2>Receipts &amp; payment proofs</h2><p className="subtle">Evidence from this saved report. Viewing or downloading does not send email.</p></div><DirectPageLink className="button secondary" href={`/admin/document-review/gym/${id}`}>Back to saved report</DirectPageLink></div><Suspense fallback={<p role="status">Loading payment email controls…</p>}><SavedPaymentReport db={createAdminClient()} month={month} actorId={profile.id} reportId={id} preview/></Suspense><PaymentEvidencePreview sourceUrl={`/api/document-review/gym/${id}/supporting-documents`} fileName={`KLGCR-Saved-Payment-Supporting-Documents-${month}.pdf`}/></AppShell>;
 }
