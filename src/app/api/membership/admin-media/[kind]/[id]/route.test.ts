@@ -31,6 +31,8 @@ beforeEach(() => {
 it.each([
   ["payment-receipt", "membership_payments", "receipt_path", "membership-receipts"],
   ["request-receipt", "membership_requests", "receipt_path", "membership-receipts"],
+  ["student-card", "memberships", "student_card_path", "membership-photos"],
+  ["request-student-card", "membership_requests", "student_card_path", "membership-photos"],
   ["member-photo", "memberships", "photo_path", "membership-photos"],
 ])("signs only the stored %s after the authenticated request", async (kind, table, column, bucket) => {
   mocks.row.mockResolvedValue({ data: { [column]: "stored/private-file" }, error: null });
@@ -69,4 +71,14 @@ it("reports a missing or inaccessible file without disclosing the storage path",
   const response = await get("payment-receipt");
   expect(response.status).toBe(503);
   expect(await response.text()).not.toContain("stored/private-file");
+});
+
+
+it.each(["student-card","request-student-card"])("keeps %s inaccessible to public and gym patrol users",async kind=>{
+  for(const profile of [null,{role:"gym_patrol"},{role:"management_viewer"}]){
+    mocks.profile.mockResolvedValue(profile);
+    expect((await get(kind)).status).toBe(403);
+  }
+  expect(mocks.database).not.toHaveBeenCalled();
+  expect(mocks.sign).not.toHaveBeenCalled();
 });

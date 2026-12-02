@@ -72,3 +72,32 @@
     min-height: 44px;
   }
 }
+
+/* Member directory uses membership periods; controls share the approved black/gold palette. */
+.member-month-controls{display:flex;flex-wrap:wrap;gap:14px;align-items:center;margin:18px 0}
+.member-year-form,.member-year-form label{display:flex;align-items:center;gap:10px}
+.admin-shell .member-year-form select{width:110px;min-height:44px;font-size:14px}
+.member-month-tabs{display:flex;flex-wrap:wrap;gap:6px;flex:1 1 520px}
+.member-month-tabs a{display:inline-flex;align-items:center;justify-content:center;min-width:52px;min-height:44px;padding:9px 12px;border:1px solid #ddd3bb;border-radius:10px;color:#715a2c;background:#fffdf8;font-size:14px;font-weight:600;text-decoration:none}
+.member-month-tabs a[aria-current=page]{background:#292820;color:#f5df96;border-color:#af944e}
+.member-month-tabs a:hover{border-color:#af944e}
+.member-list-search{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:20px}
+.member-list-search input:not([type=hidden]){flex:1 1 260px;min-width:0}
+.member-month-kind{display:block;margin-top:4px;font-size:12px;color:#746c5c}
+.admin-shell .member-list-table th:nth-child(1){width:20%}
+.admin-shell .member-list-table th:nth-child(2){width:16%}
+.admin-shell .member-list-table th:nth-child(3){width:14%}
+.admin-shell .member-list-table th:nth-child(4){width:16%}
+.admin-shell .member-list-table th:nth-child(5),.admin-shell .member-list-table th:nth-child(6){width:11%}
+.admin-shell .member-list-table th:nth-child(7){width:12%}
+@media(max-width:700px){
+ .member-month-tabs{flex-basis:100%;display:grid;grid-template-columns:repeat(4,minmax(0,1fr))}
+ .member-month-tabs a{min-width:0}
+ .member-list-search select,.member-list-search button{flex:1 1 140px;min-height:44px}
+ .admin-shell .member-list-table td:nth-child(2)::before{content:'Room / Member no.'}
+ .admin-shell .member-list-table td:nth-child(3)::before{content:'Phone number'}
+ .admin-shell .member-list-table td:nth-child(4)::before{content:'Membership month'}
+ .admin-shell .member-list-table td:nth-child(5)::before{content:'Registered'}
+ .admin-shell .member-list-table td:nth-child(6)::before{content:'Valid until'}
+ .admin-shell .member-list-table td:nth-child(7)::before{content:'Current status'}
+}
