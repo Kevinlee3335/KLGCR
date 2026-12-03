@@ -44,3 +44,10 @@ it('rejects duplicated or out-of-bounds page numbers before drafts can be create
   expect(()=>matchCustomerInvoicePages({pages:[page(1),page(1)]},2,'2026-12',[])).toThrow('page numbers');
   expect(()=>matchCustomerInvoicePages({pages:[page(3)]},2,'2026-12',[])).toThrow('page numbers');
 });
+
+it('preserves non-Latin identities and rejects punctuation-only names instead of matching empty identities', () => {
+  const approved=account('租户甲','rental');
+  expect(matchCustomerInvoicePages({pages:[page(1,'rental','租户乙')]},1,'2026-12',[approved]).groups).toEqual([]);
+  expect(matchCustomerInvoicePages({pages:[page(1,'rental','租户甲')]},1,'2026-12',[approved]).groups[0].company).toBe('租户甲');
+  expect(matchCustomerInvoicePages({pages:[page(1,'rental','!!!')]},1,'2026-12',[account('???','rental')]).groups).toEqual([]);
+});
