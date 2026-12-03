@@ -95,6 +95,9 @@ jobs:
             src/lib/checkout-cleaner-handover.database.test.ts \
             src/lib/checkout-responsibility-workflow.database.test.ts \
             src/lib/checkout-staff-view.test.ts \
-            src/lib/checkout-progress.test.ts
+            src/lib/checkout-progress.test.ts \
+            'src/app/(dashboard)/staff/checkouts/page.test.tsx' \
+            'src/app/(dashboard)/staff/checkouts/[id]/page.test.tsx' \
+            'src/app/(dashboard)/staff/checkouts/[id]/room-sections.test.tsx'
       - name: Build production application
         run: npm run build

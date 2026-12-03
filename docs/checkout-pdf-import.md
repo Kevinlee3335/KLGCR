@@ -133,3 +133,12 @@ The authorized existing-record correction includes the new **71-room Block A** s
 Kevin separately confirmed **A610 / DF-2026-1255 / Bersawang & Berlubang** must retain the hole for Maintenance and route the cobwebs to Cleaner. The existing finding becomes **Ceiling hole**; one linked open housekeeping finding uses the same original provenance and a private reference to the original photo bytes. A stable derived source key and parent link prevent duplicate splitting. Room repair/painting handover gates stay in force.
 
 Validation: 249 tests across ten affected files, TypeScript, targeted ESLint and production build. A local database copy of all 121 active rooms additionally verified 25 changed existing findings, 621 resulting findings, 272 photo references, 17 audits, unchanged original source fields and successful no-op repeat execution. Release and authenticated production evidence are recorded separately; these checks do not imply any repair completion or outgoing email.
+
+
+### Staff visibility verification follow-up — 3 December 2026
+
+Review of the actual staff list/detail/evidence/history renderers found that the new correction audit action was not covered by snapshot suppression. Both staff roles now keep the event, actor and date while the raw before/after source snapshot stays in Admin history. This matches the existing wording-audit policy and prevents obsolete cobweb descriptions from appearing in Maintenance history notes.
+
+A610's deliberate split shares one original DF between the hole and cleaning findings. Evidence filtering now resolves a consistent explicit defect ID before using the legacy source-DF fallback. Maintenance retains the hole's photo and excludes the linked cleaning photo. A source-only photograph shared by mixed scopes remains ambiguous and hidden; contradictory explicit/source links retain the existing conservative behavior. Cleaner evidence remains available only through the existing assigned-room authorization.
+
+The actual room list/detail renderer tests now assert that Cobwebs on ceiling is absent from Maintenance cards, notes and completion selectors and present for the assigned Cleaner. Split-photo and correction-history tests preserve the repair image, staff filtering and audit privacy. These tests do not create a cleaner assignment: all 11 active cobweb findings were in ten rooms without a cleaner at the time of the hosted read; A506 is eligible for explicit handover and the remaining rooms retain their repair gates.

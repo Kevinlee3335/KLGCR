@@ -25,7 +25,7 @@ describe("check-out staff visibility", () => {
   });
   it("keeps audit event labels while suppressing whole-room snapshots for both staff roles", () => {
     for (const role of ["maintenance_staff", "cleaner"] as const) {
-      for (const action of ["pdf_english_title_synchronized", "pdf_wording_corrected", "cleaning_only_reclassified"]) {
+      for (const action of ["pdf_english_title_synchronized", "pdf_wording_corrected", "cleaning_only_reclassified", "confirmed_wording_and_cleaner_scope"]) {
         expect(checkoutStaffHistoryNotes(action, '{"oldRoomNotes":"Fan dirty","newRoomNotes":"Ceiling moldy"}', role)).toBeNull();
       }
     }
@@ -87,5 +87,31 @@ describe("UTM SPACE reference work remains outside staff forms", () => {
   it("hides direct and legacy-source reference photos before signing for either staff role", () => {
     const photos = [{id:"direct",kind:"inspection",defect_id:"external"},{id:"legacy",kind:"inspection",utmspace_pdf_source:{sourceId:"DF-external"}},{id:"local",kind:"inspection",defect_id:"local"},{id:"unknown-photo",kind:"inspection"},{id:"done",kind:"completion"}];
     for (const role of ["maintenance_staff","cleaner"] as const) expect(checkoutStaffPhotos(photos,findings,role).map(p=>p.id)).toEqual(["local","done"]);
+  });
+});
+
+
+describe("split ceiling cobweb report", () => {
+  const split = [
+    {id:"hole",description:"Ceiling hole",work_scope:"maintenance",utmspace_pdf_source:{sourceId:"DF-2026-1255"}},
+    {id:"web",description:"Cobwebs on ceiling",work_scope:"housekeeping",utmspace_pdf_source:{sourceId:"DF-2026-1255",splitFromDefectId:"hole"}},
+  ];
+  it("retains the repair photo and excludes its linked cleaner reference from Maintenance", () => {
+    const photos = [
+      {id:"hole-photo",defect_id:"hole",kind:"inspection",utmspace_pdf_source:{sourceId:"DF-2026-1255"}},
+      {id:"web-photo",defect_id:"web",kind:"inspection",utmspace_pdf_source:{sourceId:"DF-2026-1255"}},
+      {id:"ambiguous-photo",kind:"inspection",utmspace_pdf_source:{sourceId:"DF-2026-1255"}},
+    ];
+    expect(checkoutStaffDefects(split,"maintenance_staff").map(d=>d.id)).toEqual(["hole"]);
+    expect(checkoutStaffNotes("Cobwebs on ceiling\nCeiling hole","maintenance_staff",split)).toBe("Ceiling hole");
+    expect(checkoutStaffPhotos(photos,split,"maintenance_staff").map(p=>p.id)).toEqual(["hole-photo"]);
+    expect(checkoutStaffPhotos(photos,split,"cleaner")).toEqual(photos);
+    expect(checkoutStaffDefects(split,"cleaner")).toEqual(split);
+  });
+  it("hides raw correction snapshots while retaining actual repair notes", () => {
+    for(const role of ["maintenance_staff","cleaner"] as const){
+      expect(checkoutStaffHistoryNotes("confirmed_wording_and_cleaner_scope",JSON.stringify({beforeRoom:{utmspace_defects:"ceiling spider net"},afterRoom:{utmspace_defects:"Cobwebs on ceiling"}}),role,split)).toBeNull();
+      expect(checkoutStaffHistoryNotes("rectification_completed","Patched ceiling hole",role,split)).toBe("Patched ceiling hole");
+    }
   });
 });

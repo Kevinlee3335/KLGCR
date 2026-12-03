@@ -28,7 +28,7 @@ export function checkoutStaffNotes(notes: string | null | undefined, role: Staff
 /** Audit snapshots contain whole-room source data. Keep the event, actor and date. */
 export function checkoutStaffHistoryNotes(action: string, notes: string | null, role: StaffRole, defects: Defect[] = []) {
   if (!notes) return notes;
-  if (["pdf_english_title_synchronized", "pdf_wording_corrected"].includes(action)) return null;
+  if (["pdf_english_title_synchronized", "pdf_wording_corrected", "confirmed_wording_and_cleaner_scope"].includes(action)) return null;
   const snapshotAction = /translation|reclassif|responsibility|work_scope/i.test(action);
   if (snapshotAction && (role === "maintenance_staff" || /^[\s]*[\[{]/.test(notes))) return null;
   if (action === "record_created" && /UTMSPACE.*(?:PDF|import)/i.test(notes)) return "UTMSPACE report imported.";
@@ -43,6 +43,13 @@ export function checkoutStaffPhotos<T extends Photo>(photos: T[], defects: Defec
   return photos.filter(photo => {
     if (role === "maintenance_staff" && photo.kind === "cleaning") return false;
     const importedId = sourceId(photo.utmspace_pdf_source);
+    // Split findings deliberately share a source DF. A consistent explicit
+    // defect link identifies the correct part; source-only legacy photos still
+    // require every possible matching finding to be visible.
+    const direct = defects.filter(defect => Boolean(photo.defect_id && defect.id === photo.defect_id));
+    if (direct.length && (!importedId || direct.every(defect => sourceId(defect.utmspace_pdf_source) === importedId))) {
+      return direct.every(defect => visibleDefects.has(defect));
+    }
     const linked = defects.filter(defect =>
       Boolean(photo.defect_id && defect.id === photo.defect_id)
       || Boolean(importedId && importedId === sourceId(defect.utmspace_pdf_source)));

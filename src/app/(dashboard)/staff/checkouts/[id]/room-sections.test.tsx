@@ -41,12 +41,12 @@ describe("staff room evidence and history", () => {
   });
   it("retains event dates and actors without exposing title audit snapshots to either staff role", async () => {
     const events = [
-      { id: "audit", action: "pdf_wording_corrected", notes: '{"oldRoomNotes":"Fan dirty","privateSnapshot":"raw report"}', created_at: "2026-12-01T08:00:00Z", actor: { full_name: "Admin" } },
+      { id: "audit", action: "confirmed_wording_and_cleaner_scope", notes: '{"oldRoomNotes":"Fan dirty","privateSnapshot":"raw report"}', created_at: "2026-12-01T08:00:00Z", actor: { full_name: "Admin" } },
       { id: "repair", action: "rectification_completed", notes: "Replaced leaking tap", created_at: "2026-12-01T08:00:00Z", actor: { full_name: "Worker" } },
     ];
     for (const role of ["maintenance_staff", "cleaner"] as const) {
       const html = renderToStaticMarkup(await RoomHistory({ db: database(events), id: "room", role }));
-      expect(html).toContain("pdf wording corrected");
+      expect(html).toContain("confirmed wording and cleaner scope");
       expect(html).toContain("Admin");
       expect(html).toContain("2026");
       expect(html).toContain("Replaced leaking tap");
