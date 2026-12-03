@@ -3,6 +3,7 @@
 import {useEffect, useState, type FormEvent} from 'react';
 import Link from 'next/link';
 import {ExternalLink, FilePlus, FileText, RefreshCw, Send, Trash2} from 'lucide-react';
+import type {AutoInvoiceGroup, AutoInvoicePlan} from '@/lib/billing-customer-auto-match';
 import type {CustomerInvoiceCatalog} from '@/lib/billing-customer-invoices';
 import {MANUALLY_SENT_CUSTOMER_INVOICE_MESSAGE, MANUALLY_SENT_CUSTOMER_INVOICE_PERIOD} from '@/lib/billing-mail-settings';
 import styles from './customer-invoice-packages.module.css';
@@ -45,6 +46,10 @@ export function CustomerInvoicePackages({initialPeriod}: {initialPeriod: string}
   const [message, setMessage] = useState('');
   const [reviewId, setReviewId] = useState<string>();
   const [confirmed, setConfirmed] = useState(false);
+  const [manual, setManual] = useState(false);
+  const [autoPlan, setAutoPlan] = useState<AutoInvoicePlan>();
+  const [batchIds, setBatchIds] = useState<string[]>([]);
+  const [batchConfirmed, setBatchConfirmed] = useState(false);
   const sourceUrl = usePdfUrl(source);
   const utilityUrl = usePdfUrl(utilitySource);
   const manuallySent = period === MANUALLY_SENT_CUSTOMER_INVOICE_PERIOD;
@@ -73,6 +78,77 @@ export function CustomerInvoicePackages({initialPeriod}: {initialPeriod: string}
   function openReview(id: string) {
     setReviewId(id);
     setConfirmed(false);
+  }
+
+  function resetAutomatic() {
+    setAutoPlan(undefined);
+    setBatchIds([]);
+    setBatchConfirmed(false);
+  }
+
+  function resolveGroup(group: AutoInvoiceGroup) {
+    const selectionFor = (value: AutoInvoiceGroup['rental']) => value
+      ? {value: `${value.runId}:${value.lineIndex}`, page: String(value.page), invoiceNo: value.invoiceNo}
+      : emptySelection;
+    setSelection({rental: selectionFor(group.rental), utility: selectionFor(group.utility)});
+    setEmail(group.email);
+    setManual(true);
+    setMessage(`Review ${group.company}: ${group.reasons.join(' ')}`);
+  }
+
+  async function prepareAutomatically() {
+    if (!source || busy || manuallySent) return;
+    setBusy(true);
+    resetAutomatic();
+    setMessage('Reading all Accounts pages. No emails will be sent.');
+    const form = new FormData();
+    form.set('source', source);
+    form.set('period', period);
+    try {
+      const plan: AutoInvoicePlan = await readResponse(await fetch(`${apiPath}/analyse`, {method: 'POST', body: form}));
+      setAutoPlan(plan);
+      const prepared: string[] = [];
+      for (let index = 0; index < plan.groups.length; index++) {
+        const group = plan.groups[index];
+        if (group.reasons.length) continue;
+        setMessage(`Preparing ${group.company} (${index + 1}/${plan.groups.length}), including previous/current meter photos…`);
+        const draft = new FormData();
+        draft.set('source', source);
+        draft.set('mapping', JSON.stringify({period, rental: group.rental, utility: group.utility, email: group.email}));
+        try {
+          const pack: Package = await readResponse(await fetch(apiPath, {method: 'POST', body: draft}));
+          prepared.push(pack.id);
+          setBatchIds([...prepared]);
+          setCatalog(current => current && ({...current, packages: [...current.packages.filter(row => row.id !== pack.id), pack]}));
+        } catch (error) {
+          group.reasons.push(error instanceof Error ? error.message : 'Could not prepare this tenant PDF. Check saved history before retrying.');
+          setAutoPlan({...plan, groups: [...plan.groups]});
+        }
+      }
+      setAutoPlan({...plan, groups: [...plan.groups]});
+      if (prepared.length) openReview(prepared[0]);
+      setMessage(`${prepared.length} tenant PDF drafts prepared. Review the PDFs and recipients before sending. No emails have been sent.`);
+      setReload(value => value + 1);
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Unable to read this PDF. No emails were sent.');
+    } finally {setBusy(false);}
+  }
+
+  async function sendPrepared() {
+    if (busy || !batchConfirmed || manuallySent) return;
+    setBusy(true);
+    setBatchConfirmed(false);
+    try {
+      const current: CustomerInvoiceCatalog = await readResponse(await fetch(`${apiPath}?period=${encodeURIComponent(period)}`, {cache: 'no-store'}));
+      const drafts = current.packages.filter(pack => batchIds.includes(pack.id) && pack.status === 'draft');
+      for (const pack of drafts) {
+        setMessage(`Sending to ${pack.company_name}…`);
+        const result: Package = await readResponse(await fetch(apiPath, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({id: pack.id, action: 'send'})}));
+        if (result.status !== 'sent') throw Error(`${pack.company_name}: delivery needs checking. Remaining drafts were not sent; check history before retrying.`);
+      }
+      setMessage(`${drafts.length} tenant emails sent. Check each delivery in Package history.`);
+    } catch (error) {setMessage(error instanceof Error ? error.message : 'Check delivery history before retrying.');}
+    finally {setReload(value => value + 1); setBusy(false);}
   }
 
   async function saveDraft(event: FormEvent<HTMLFormElement>) {
@@ -137,22 +213,26 @@ export function CustomerInvoicePackages({initialPeriod}: {initialPeriod: string}
           setEmail('');
           setMessage('');
           setReviewId(undefined);
+          resetAutomatic();
         }}/>
       </label>
       {manuallySent ? <p role="status">{MANUALLY_SENT_CUSTOMER_INVOICE_MESSAGE} Continue in <Link className={styles.action} href="/admin/payment-verification">Payment Verification</Link>.</p>
-        : <p className="subtle">Upload the official PDF from Accounts. Choose the matching approved company invoices and their PDF page numbers. You can keep the same scan open for the next company.</p>}
+        : <p className="subtle">Upload the combined Accounts PDF once. AI matches invoice pages to approved tenants and prepares separate PDFs with previous/current meter photos. Review the exact PDFs and registered recipients, then send. Unclear pages, amount differences and missing evidence need review.</p>}
       {!manuallySent && <form onSubmit={saveDraft}>
         <fieldset className={styles.formFields} disabled={busy || !catalog?.accounts.length}>
           <div className={styles.uploadGrid}>
             <div>
-              <label>Accounts PDF <input type="file" accept="application/pdf,.pdf" required onChange={event => setSource(event.target.files?.[0] || null)}/></label>
+              <label>Accounts PDF <input type="file" accept="application/pdf,.pdf" required onChange={event => {setSource(event.target.files?.[0] || null); resetAutomatic();}}/></label>
               {sourceUrl && <a className={styles.action} href={sourceUrl} target="_blank" rel="noreferrer"><ExternalLink size={16} aria-hidden="true"/> Open Accounts PDF</a>}
             </div>
-            <div>
+            {manual && <div>
               <label>Separate Accounts Utilities PDF, if supplied <input type="file" accept="application/pdf,.pdf" onChange={event => setUtilitySource(event.target.files?.[0] || null)}/></label>
               {utilityUrl && <a className={styles.action} href={utilityUrl} target="_blank" rel="noreferrer"><ExternalLink size={16} aria-hidden="true"/> Open separate Utilities PDF</a>}
-            </div>
+            </div>}
           </div>
+          <button className={`${styles.action} ${styles.primary}`} type="button" disabled={!source || busy} onClick={() => void prepareAutomatically()}><FilePlus size={16} aria-hidden="true"/>{busy ? 'Processing…' : 'Read PDF and prepare tenant drafts'}</button>
+          <button className={styles.action} type="button" onClick={() => setManual(value => !value)}>{manual ? 'Hide manual review' : 'Manual review / corrections'}</button>
+          {manual && <>
           {(['rental', 'utility'] as const).map(kind => {
             const current = selection[kind];
             const url = kind === 'utility' && utilityUrl ? utilityUrl : sourceUrl;
@@ -175,12 +255,27 @@ export function CustomerInvoicePackages({initialPeriod}: {initialPeriod: string}
             {selectedAccounts.some(account => !account.email) && <p className="subtle">Confirming the package registers this email for the selected company accounts that do not have an address yet.</p>}
           </>}
           <button className={`${styles.action} ${styles.primary}`} type="submit" disabled={!source || !selectedAccounts.length || registered.length > 1}><FilePlus size={16} aria-hidden="true"/>{busy ? 'Preparing…' : 'Prepare PDF draft'}</button>
+          </>}
         </fieldset>
       </form>}
       {!manuallySent && !catalog && period && <p className="subtle">Loading approved invoices…</p>}
       {!manuallySent && catalog && !catalog.accounts.length && <p className="subtle">No James-approved Rental or Utilities invoices are available for this month.</p>}
       {message && <p role="status">{message}</p>}
     </section>
+    {autoPlan && <section className="panel">
+      <h3>Automatic invoice review</h3>
+      {autoPlan.issues.length > 0 && <ul role="alert">{autoPlan.issues.map((issue, index) => <li key={index}>{issue}</li>)}</ul>}
+      <p>Utilities PDFs include the original Accounts invoice and the approved previous/current meter reading photos. Missing evidence blocks preparation.</p>
+      {autoPlan.groups.filter(group => group.reasons.length).map(group => <div key={group.company}>
+        <strong>{group.company} · Needs review</strong><ul>{group.reasons.map((reason, index) => <li key={index}>{reason}</li>)}</ul>
+        <button className={styles.action} type="button" disabled={busy} onClick={() => resolveGroup(group)}>Review manually</button>
+      </div>)}
+      {batchIds.length > 0 && <>
+        <p>{batchIds.length} prepared PDFs. Open each from Package history to check the invoice, photos and registered recipient.</p>
+        <label className={styles.confirmation}><input type="checkbox" checked={batchConfirmed} disabled={busy} onChange={event => setBatchConfirmed(event.target.checked)}/> I reviewed all prepared PDFs, amounts, meter photos and recipients. Send one email per tenant.</label>
+        <button className={`${styles.action} ${styles.primary}`} type="button" disabled={busy || !batchConfirmed || !catalog?.packages.some(pack => batchIds.includes(pack.id) && pack.status === 'draft')} onClick={() => void sendPrepared()}><Send size={16} aria-hidden="true"/> Send prepared tenant emails</button>
+      </>}
+    </section>}
     {review && <section className="panel">
       <h3>Review {review.company_name}</h3>
       <p>{review.period} · {review.page_count} PDF pages · <strong>{review.recipient}</strong></p>
