@@ -170,6 +170,7 @@ export async function saveCustomerInvoiceDraft(
   const selected = (rental ?? utility)!.account;
   const companyName = selected.line.name;
   const companyKey = companyIdentity(companyName);
+  if (!companyKey) throw new CustomerInvoiceError('The approved tenant name is invalid. Check the account before preparing its PDF.');
   if (rental && utility && companyIdentity(utility.account.line.name) !== companyKey) {
     throw new CustomerInvoiceError('Select Rental and Utilities accounts for the same company.');
   }
