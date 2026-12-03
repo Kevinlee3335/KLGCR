@@ -82,5 +82,18 @@ jobs:
             src/lib/supplier-quotation-reviewed-pdf.test.ts \
             src/lib/membership-profile.database.test.ts \
             src/components/membership-renewal-details.test.tsx
+      - name: Check checkout wording, cleaning and repair handover
+        run: |
+          npm test -- --maxWorkers=2 --testTimeout=15000 \
+            src/lib/checkout-cobweb-correction.database.test.ts \
+            src/lib/checkout-pdf-parser.test.ts \
+            src/lib/checkout-pdf-import.test.ts \
+            src/lib/checkout-pdf-import.database.test.ts \
+            src/lib/checkout-workflow.test.ts \
+            src/lib/checkout-cleaning-only.database.test.ts \
+            src/lib/checkout-cleaner-handover.database.test.ts \
+            src/lib/checkout-responsibility-workflow.database.test.ts \
+            src/lib/checkout-staff-view.test.ts \
+            src/lib/checkout-progress.test.ts
       - name: Build production application
         run: npm run build

@@ -310,6 +310,13 @@ describe("conservative Malay finding translation", () => {
   });
 
   it.each([
+    ["Kebersihan Lantai", "bersihkan", "Floor dirty"],
+    ["Kipas", "bersihkan", "Fan dirty"],
+    ["Kebersihan Dinding", "Dinding Basah", "Damp wall"],
+    ["Sinki", "Air slow", "Low water pressure"],
+    ["Paip Air", "Air slow", "Low water pressure"],
+    ["Kebersihan Siling", "Bersawang", "Cobwebs on ceiling"],
+    ["Kebersihan Siling", "Sawang", "Cobwebs on ceiling"],
     ["Kebersihan Dinding", "bersihkan", "Wall stain"],
     ["  KEBERSIHAN\u00a0 DINDING ", " BERSIHKAN. ", "Wall stain"],
     ["Kebersihan Siling", "bersihkan", "Ceiling moldy"],
@@ -340,8 +347,6 @@ describe("conservative Malay finding translation", () => {
   });
 
   it.each([
-    ["Kebersihan Lantai", "bersihkan"],
-    ["Kipas", "bersihkan"],
     ["Kebersihan Siling", "bersihkan dan bocor"],
     ["Tandas", "KIPAS KOTOR"],
     ["Kipas", "TANDAS KOTOR"],

@@ -27,6 +27,12 @@ describe("PDF intake validation", () => {
     }
   });
   it.each([
+    ["Ceiling spider net", "Cobwebs on ceiling"],
+    ["COBWEBS ON CEILING", "Cobwebs on ceiling"],
+    ["Ceiling cobwebs", "Cobwebs on ceiling"],
+    ["Ceiling cobwebs present", "Cobwebs on ceiling"],
+    ["Siling bersawang", "Cobwebs on ceiling"],
+    ["Air slow", "Low water pressure"],
     ["Ceiling dirty", "Ceiling moldy"],
     ["CEILING\t DIRTY!", "Ceiling moldy"],
     ["Wall dirty", "Wall stain"],

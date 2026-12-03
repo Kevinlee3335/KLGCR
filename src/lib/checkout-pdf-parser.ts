@@ -126,6 +126,12 @@ export function translateCheckoutPdfFinding(originalItem: string, originalFindin
   // "bersihkan" is scoped to the source items confirmed 30 November 2026.
   else if (key(itemText) === "kebersihan dinding" && finding === "bersihkan") description = "Wall stain";
   else if (key(itemText) === "kebersihan siling" && finding === "bersihkan") description = "Ceiling moldy";
+  // Exact contextual confirmations, 3 December 2026. Compound faults retain review.
+  else if (key(itemText) === "kebersihan lantai" && finding === "bersihkan") description = "Floor dirty";
+  else if (item === "Fan" && finding === "bersihkan") description = "Fan dirty";
+  else if (item === "Wall" && finding === "dinding basah") description = "Damp wall";
+  else if (["Sink", "Water tap", "Shower", "Toilet", "WC"].includes(item) && finding === "air slow") description = "Low water pressure";
+  else if (item === "Ceiling" && ["sawang", "bersawang", "siling bersawang", "ceiling spider net", "cobwebs on ceiling", "ceiling cobwebs", "ceiling cobwebs present"].includes(finding)) description = "Cobwebs on ceiling";
   else if (item === "Fan" && finding === "kipas kotor") description = "Fan dirty";
   else if (item === "Table" && finding === "meja kotor") description = "Table dirty";
   else if (["Toilet", "WC"].includes(item) && finding === "tandas kotor") description = `${item} dirty`;
