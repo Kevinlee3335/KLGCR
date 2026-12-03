@@ -103,11 +103,26 @@ async function counts() {
   return result;
 }
 beforeAll(async () => {
-  db = new PGlite(); await db.exec(fixture); await db.exec(migration); await db.exec(wordingBoundaryMigration); await login(ADMIN);
+  db = new PGlite(); await db.exec(fixture); await db.exec(migration); await db.exec(wordingBoundaryMigration); await db.exec(readFileSync("supabase/migrations/20261203044313_checkout_cobwebs_and_confirmed_translations.sql", "utf8")); await login(ADMIN);
 }, 30_000);
 afterAll(async () => { await db?.close(); });
 
 describe("UTMSPACE PDF import uses the existing checkout records atomically", () => {
+  it.each(["Ceiling spider net", "Ceiling cobwebs", "Ceiling cobwebs present", "Siling bersawang", "Air slow"])("normalizes %s through the direct RPC and preserves source evidence", async wording => {
+    const index = ["Ceiling spider net", "Ceiling cobwebs", "Ceiling cobwebs present", "Siling bersawang", "Air slow"].indexOf(wording);
+    const room = input(`DF-2026-${9000 + index}`, `A${900 + index}`, false);
+    room.defects[0].description = wording; room.defects[0].title = `${wording} ${room.roomNo}`;
+    const expected = wording === "Air slow" ? "Low water pressure" : "Cobwebs on ceiling";
+    const result = await call(room, []);
+    const saved = (await db.query<{description:string;utmspace_pdf_source:{title:string;originalFinding:string}}>("select description,utmspace_pdf_source from checkout_defects where checkout_room_id=$1",[result.roomId])).rows[0];
+    expect(saved).toMatchObject({description:expected,utmspace_pdf_source:{title:`${expected} ${room.roomNo}`,originalFinding:"Cat terkopek Dinding kulat"}});
+    // Keep this independent from the following atomic-import count assertions.
+    await db.exec("reset role");
+    await db.query("delete from checkout_history where checkout_room_id=$1",[result.roomId]);
+    await db.query("delete from checkout_defects where checkout_room_id=$1",[result.roomId]);
+    await db.query("delete from checkout_rooms where id=$1",[result.roomId]);
+    await login(ADMIN);
+  });
   it("creates no task if an evidence upload is missing", async () => {
     await expect(call()).rejects.toThrow("Photo upload is incomplete");
     expect(await counts()).toEqual({ rooms: 0, defects: 0, photos: 0, history: 0 });

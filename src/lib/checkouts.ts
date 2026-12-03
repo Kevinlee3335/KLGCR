@@ -9,9 +9,11 @@ export function isUtmspaceReferenceDefect(defect: {work_scope?:unknown}) {
  return defect.work_scope==="utmspace_reference";
 }
 
-/** Kevin's eleven cleaning-only items, confirmed 1 December 2026. Extra faults stay repairs. */
+/** Confirmed cleaning-only items plus ceiling cobweb aliases (3 December 2026). Extra faults stay repairs. */
 export function isHousekeepingDefect(defect: {description:string}) {
- return /^(?:fan|toilet|floor|wc|sink|curtain|floor trap|table|door|wardrobe|bed) dirty[.!]?$/i.test(defect.description.trim().replace(/\s+/g," "));
+ const wording = defect.description.trim().replace(/\s+/g," ");
+ return /^(?:fan|toilet|floor|wc|sink|curtain|floor trap|table|door|wardrobe|bed) dirty[.!]?$/i.test(wording)
+  || /^(?:ceiling spider net|cobwebs on ceiling|ceiling cobwebs(?: present)?|siling bersawang)[.!]?$/i.test(wording);
 }
 // Original No Defect and cleaning-only entries remain in the register for audit.
 export function isRepairDefect(defect: {description:string;work_scope?:unknown}) {

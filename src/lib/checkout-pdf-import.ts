@@ -72,11 +72,13 @@ export function canonicalCheckoutPdfRoom(value: string, blockCode: string) {
   return normalized.startsWith(blockCode) ? normalized : blockCode + normalized;
 }
 
-/** Only Kevin's two exact English wording corrections; custom details stay intact. */
+/** Kevin's exact confirmed wording corrections; custom/compound details stay intact. */
 export function canonicalCheckoutPdfDescription(description: string) {
   const wording = description.trim().replace(/\s+/g, " ");
   if (/^ceiling dirty[.!]?$/i.test(wording)) return "Ceiling moldy";
   if (/^wall dirty[.!]?$/i.test(wording)) return "Wall stain";
+  if (/^(?:ceiling spider net|cobwebs on ceiling|ceiling cobwebs(?: present)?|siling bersawang)[.!]?$/i.test(wording)) return "Cobwebs on ceiling";
+  if (/^(?:air slow|low water pressure)[.!]?$/i.test(wording)) return "Low water pressure";
   return description;
 }
 
