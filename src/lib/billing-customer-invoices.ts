@@ -3,7 +3,8 @@ import {PDFDocument, PDFName} from 'pdf-lib';
 import {z} from 'zod';
 import {BILLING_APPROVER_ID, withBillingApproval, type BillingApproval} from './billing-approval';
 import {monthSchema, type BillingLine, type BillingSnapshot} from './billing-preview';
-import {appendCustomerMeterPages} from './billing-customer-meter-pages';
+import {appendCustomerMeterPages, requireCustomerMeterEvidence} from './billing-customer-meter-pages';
+import {customerCompanyIdentity} from './billing-customer-auto-match';
 import {BILLING_MAIL_FROM, MANUALLY_SENT_CUSTOMER_INVOICE_MESSAGE, MANUALLY_SENT_CUSTOMER_INVOICE_PERIOD} from './billing-mail-settings';
 import {gmailGateway} from './billing-mail';
 import {sendFinancePdf} from './finance-mail';
@@ -14,6 +15,7 @@ export const maxCustomerInvoiceUpload = 4_000_000;
 const bucket = 'billing-customer-invoices';
 const packageTable = 'billing_customer_invoice_packages';
 const maxPackageBytes = 11_000_000;
+const meterEvidenceMarker = 'KLGCR meter evidence complete v1';
 
 type Kind = BillingSnapshot['kind'];
 type ApprovedLine = {id: string; kind: Kind; index: number; line: BillingLine; email: string};
@@ -62,9 +64,7 @@ function requireCustomerInvoicePeriod(period: string) {
   }
 }
 
-function companyIdentity(name: string) {
-  return name.replace(/\s+\(\d{4,}(?:-[a-z])?\)\s*$/i, '').normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
-}
+const companyIdentity = customerCompanyIdentity;
 
 function fileName(company: string, period: string) {
   const name = company.normalize('NFKD').replace(/[^a-z0-9]+/gi, '-').replace(/^-|-$/g, '').slice(0, 80);
@@ -144,7 +144,12 @@ export async function assembleCustomerInvoicePdf(
     officialPage.node.delete(PDFName.of('Annots'));
     pdf.addPage(officialPage);
   }
-  if (utility) await appendCustomerMeterPages(pdf, utility.line, utility.heading);
+  if (utility) {
+    try {requireCustomerMeterEvidence(utility.line);}
+    catch (error) {throw new CustomerInvoiceError(error instanceof Error ? error.message : 'Complete the meter evidence before preparing this PDF.');}
+    await appendCustomerMeterPages(pdf, utility.line, utility.heading);
+    pdf.setKeywords([meterEvidenceMarker]);
+  }
   pdf.setTitle(`${companyName} | ${period} | KLG Campus Residence Invoices`);
   return pdf;
 }
@@ -243,10 +248,20 @@ export async function deleteCustomerInvoiceDraft(id: string) {
 
 export async function dispatchCustomerInvoice(id: string, admin: string) {
   const db = createAdminClient();
-  const period = await db.from(packageTable).select('period').eq('id', id).maybeSingle();
+  const period = await db.from(packageTable).select('period,status,utility_run_id').eq('id', id).maybeSingle();
   if (period.error) throw new CustomerInvoiceError('Unable to check the package billing period.', 503);
   if (!period.data) throw new CustomerInvoiceError('Invoice package not found.', 404);
   requireCustomerInvoicePeriod(period.data.period);
+  // Old unconfirmed drafts may contain 'No photo on file'. Preserve sent and
+  // uncertain deliveries and their original keys; only block an initial send.
+  if (period.data.status === 'draft' && period.data.utility_run_id) {
+    const archived = await db.storage.from(bucket).download(objectPath(id));
+    if (archived.error || !archived.data) throw new CustomerInvoiceError('Unable to validate the archived Utilities PDF. No email was sent.', 503);
+    let complete = false;
+    try {complete = (await PDFDocument.load(await archived.data.arrayBuffer())).getKeywords()?.includes(meterEvidenceMarker) === true;}
+    catch { /* Unreadable PDF must never be delivered. */ }
+    if (!complete) throw new CustomerInvoiceError('This older Utilities draft has not passed the meter photo completeness check. Discard and prepare it again before sending.', 409);
+  }
 
   const claim = await db.rpc('claim_billing_customer_invoice_delivery', {p_id: id, p_admin: admin});
   if (claim.error) {
