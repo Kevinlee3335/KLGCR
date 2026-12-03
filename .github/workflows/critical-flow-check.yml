@@ -67,6 +67,9 @@ jobs:
             src/lib/billing-approval.database.test.ts \
             src/lib/billing-mail-gateway.test.ts \
             src/lib/billing-mail.test.ts \
+            src/lib/ai-assistant-budget.test.ts \
+            src/lib/ai-allowance-additional.database.test.ts \
+            src/lib/billing-customer-ai-budget.test.ts \
             src/lib/billing-customer-auto-match.test.ts \
             src/lib/billing-customer-auto-read.test.ts \
             src/lib/billing-customer-evidence.test.ts \
