@@ -85,6 +85,7 @@ jobs:
       - name: Check checkout wording, cleaning and repair handover
         run: |
           npm test -- --maxWorkers=2 --testTimeout=15000 \
+            src/lib/checkout-statistics.database.test.ts \
             src/lib/checkout-cobweb-correction.database.test.ts \
             src/lib/checkout-pdf-parser.test.ts \
             src/lib/checkout-pdf-import.test.ts \
