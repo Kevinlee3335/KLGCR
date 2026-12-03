@@ -5,11 +5,11 @@ import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
 
 const helper = readFileSync("public/checkout-imported-reports.js", "utf8");
-function setup(blocks = "AB", staff = false) {
+function setup(blocks = "AB", staff = false, summaryOnly = false) {
   let html = readFileSync(`public/checkout-${blocks.toLowerCase()}-inspection.html`, "utf8")
     .replace(/<script(?: defer)? src="\/checkout-imported-reports.js"><\/script>/, () => `<script>${helper}</script>`);
   if (blocks === "CD") html = html.replace('<script defer src="/checkout-cd-inspection.js"></script>', () => `<script>${readFileSync("public/checkout-cd-inspection.js", "utf8")}</script>`);
-  const dom = new JSDOM(html, { url: `https://example.org/checkout-${blocks.toLowerCase()}-inspection.html${staff ? "?lang=ms" : ""}`, runScripts: "dangerously", beforeParse(w: Window & typeof globalThis) { w.structuredClone = structuredClone; } });
+  const dom = new JSDOM(html, { url: `https://example.org/checkout-${blocks.toLowerCase()}-inspection.html${summaryOnly ? "?summary=1" : staff ? "?lang=ms" : ""}`, runScripts: "dangerously", beforeParse(w: Window & typeof globalThis) { w.structuredClone = structuredClone; } });
   return { dom, w: dom.window };
 }
 function source(roomNo = "B101", n = 1, index = 1) {
@@ -140,3 +140,52 @@ it("keeps UTM SPACE source history without marking its furniture as our outstand
     } finally {dom.window.close();}
   }
 });
+
+it("synchronizes report percentages, repair ticks, cleaning ticks and Ready/reopened rooms in both block pairs",()=>{
+ for(const blocks of ['AB','CD']){
+  const {dom,w}=setup(blocks);
+  try{
+   const room=blocks==='AB'?'B101':'C101';
+   const imported={...source(room),roomStatus:'cleaning',defects:[
+    {id:'repair',description:'Fan noisy',originalItem:'Kipas',status:'rectified',work_scope:'maintenance',completed:true},
+    {id:'clean',description:'Cobwebs on ceiling',originalItem:'Kebersihan Siling',status:'open',work_scope:'housekeeping',completed:false},
+    {id:'other',description:'Floor dirty',originalItem:'Kebersihan Lantai',status:'open',work_scope:'housekeeping',completed:false},
+    {id:'ref',description:'Chair missing',originalItem:'Kerusi',status:'open',work_scope:'utmspace_reference',completed:false},
+   ]};
+   render(w,blocks,[],[imported],room);
+   expect(w.KLGImportedReports.progress(w.eval('importedReports'))).toEqual({done:1,total:3,pct:33});
+   expect(w.document.querySelector('.matrix,.summary-table').textContent).toContain('33%');
+   expect(w.document.querySelector('.imported-reports').textContent).toContain('✅ Completed');
+   expect(w.KLGImportedReports.symbol(w.eval('importedReports'),blocks==='AB'?'Room Ceiling':'Ceiling','—')).toBe('❌');
+   imported.roomStatus='ready_for_occupancy';render(w,blocks,[],[imported],room);
+   expect(w.KLGImportedReports.progress(w.eval('importedReports'))).toEqual({done:3,total:3,pct:100});
+   expect(w.document.querySelector('.matrix,.summary-table').textContent).toContain('100%');
+   expect(w.document.querySelector('.imported-reports').textContent).toContain('✅ Cleaned');
+   expect(w.KLGImportedReports.symbol(w.eval('importedReports'),blocks==='AB'?'Room Ceiling':'Ceiling','—')).toBe('✅');
+   expect(w.KLGImportedReports.symbol(w.eval('importedReports'),'Chair','—')).toBe('—');
+   expect(w.KLGImportedReports.symbol(w.eval('importedReports'),'Power Socket','—')).toBe('—');
+   imported.roomStatus='cleaning';render(w,blocks,[],[imported],room);
+   expect(w.KLGImportedReports.progress(w.eval('importedReports')).pct).toBe(33);
+   expect(w.eval(blocks==='AB'?'currentInspections.length':'S.recs.length')).toBe(0);
+  }finally{dom.window.close();}
+ }
+},15000);
+
+
+it("limits the external AB/CD workspaces to the same live Summary with no inspection, cost, backup, export or private links",()=>{
+ for(const blocks of ['AB','CD']) {
+  const {dom,w}=setup(blocks,false,true);
+  try {
+   const room=blocks==='AB'?'B101':'C101';
+   const imported={...source(room),roomStatus:'ready_for_occupancy'};
+   render(w,blocks,[],[imported],room);
+   const buttons=[...w.document.querySelectorAll('button')].map(b=>b.textContent);
+   for(const forbidden of ['Inspect','Start inspection','Cost Reference','Furniture Totals','Backup','Import','Export CSV','Export PDF + Excel ZIP','Submit Inspection'])expect(buttons).not.toContain(forbidden);
+   expect(w.document.querySelector('.imported-defect-link')).toBeNull();
+   expect(w.document.querySelector('[onclick*="checkRecentInspection"],[data-a="go"],input[type="file"]')).toBeNull();
+   expect(w.document.querySelector('.matrix,.summary-table').textContent).toContain('100%');
+   expect(w.document.querySelector('.imported-reports').textContent).toContain('✅ Completed');
+   expect(w.localStorage.length).toBe(0);
+  }finally{dom.window.close();}
+ }
+},15000);

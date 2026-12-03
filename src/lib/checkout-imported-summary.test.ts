@@ -11,10 +11,10 @@ const row = ():CheckoutSummarySourceRow => ({
 
 it("projects original findings and identifiers without making a checklist, Good or completion",()=>{
  const source=row(),before=structuredClone(source);
- expect(importedCheckoutReport(source)).toEqual({checkoutId:source.id,roomNo:"B510",block:"B",createdAt:source.created_at,
+ expect(importedCheckoutReport(source)).toEqual({checkoutId:source.id,roomStatus:undefined,roomNo:"B510",block:"B",createdAt:source.created_at,
   reportedDate:"2026-11-20",filename:"report.pdf",defects:[
-   {id:"defect-1",description:"Wall stain",status:"open",sourceId:"DF-2026-0836",originalItem:"Kebersihan Dinding"},
-   {id:"defect-2",description:"Poor ventilation",status:"rectified",sourceId:"DF-2026-0838",originalItem:"Pengudaraan"},
+   {id:"defect-1",description:"Wall stain",status:"open",completed:false,sourceId:"DF-2026-0836",originalItem:"Kebersihan Dinding"},
+   {id:"defect-2",description:"Poor ventilation",status:"rectified",completed:true,sourceId:"DF-2026-0838",originalItem:"Pengudaraan"},
   ]});
  expect(source).toEqual(before);
  expect(source.inspection_checklist).toBeNull();
@@ -57,5 +57,21 @@ it("retains every original source row with authoritative work responsibility for
  expect(importedCheckoutReport(source)?.defects).toHaveLength(4);
  expect(importedCheckoutReport(source)?.defects.find(d=>d.id==="utm-furniture")).toMatchObject({description:"Wardrobe moldy",work_scope:"utmspace_reference",originalItem:"Almari"});
  expect(importedCheckoutReport(source)?.defects.find(d=>d.id==="cleaning")).toMatchObject({work_scope:"housekeeping"});
+ expect(source).toEqual(before);
+});
+
+it("follows completion and reopening without rewriting findings or counting UTM references",async()=>{
+ const {checkoutReportProgress}=await import('./checkout-imported-summary');
+ const source=row();source.status='cleaning';
+ source.checkout_defects![0].work_scope='housekeeping';
+ source.checkout_defects!.push({id:'ref',description:'Chair missing',status:'open',work_scope:'utmspace_reference'});
+ const before=structuredClone(source);
+ const pending=importedCheckoutReport(source)!;
+ expect(checkoutReportProgress(pending)).toEqual({total:2,completed:1,percent:50});
+ const ready=importedCheckoutReport({...source,status:'ready_for_occupancy'})!;
+ expect(checkoutReportProgress(ready)).toEqual({total:2,completed:2,percent:100});
+ expect(ready.defects[0].completed).toBe(true);
+ expect(ready.defects[2].completed).toBe(false);
+ expect(checkoutReportProgress(importedCheckoutReport(source)!)).toEqual({total:2,completed:1,percent:50});
  expect(source).toEqual(before);
 });

@@ -4,6 +4,7 @@ export type ImportedCheckoutReport = {
   roomNo: string;
   block: "A" | "B" | "C" | "D";
   createdAt: string;
+  roomStatus?: string;
   reportedDate: string | null;
   filename: string | null;
   defects: {
@@ -12,6 +13,7 @@ export type ImportedCheckoutReport = {
     sourceId: string | null;
     originalItem: string | null;
     status: string;
+    completed?: boolean;
     work_scope?: string | null;
   }[];
 };
@@ -19,6 +21,7 @@ export type ImportedCheckoutReport = {
 export type CheckoutSummarySourceRow = {
   id: string;
   room_no: string;
+  status?: string;
   created_at: string;
   inspection_checklist: unknown;
   utmspace_pdf_source: unknown;
@@ -74,12 +77,25 @@ export function importedCheckoutReport(row: CheckoutSummarySourceRow): ImportedC
       sourceId: text(defect.utmspace_source_id) ?? text(finding?.sourceId),
       originalItem: text(finding?.originalItem),
       status: defect.status,
+      completed: checkoutFindingComplete(row.status, defect),
       ...(defect.work_scope ? {work_scope: defect.work_scope} : {}),
     };
   });
   return {
-    checkoutId: row.id, roomNo, block: block as ImportedCheckoutReport["block"], createdAt: row.created_at,
+    checkoutId: row.id, roomStatus: row.status, roomNo, block: block as ImportedCheckoutReport["block"], createdAt: row.created_at,
     reportedDate: reportedDates.size === 1 ? [...reportedDates][0] : null,
     filename: text(source.filename), defects,
   };
+}
+
+/** Display only: retain original defect states and audit. Reopening removes Ready completion. */
+export function checkoutFindingComplete(roomStatus: string | undefined, defect: {status: string; work_scope?: string | null}) {
+  if (defect.work_scope === "utmspace_reference") return false;
+  return roomStatus === "ready_for_occupancy" || defect.status === "rectified";
+}
+
+export function checkoutReportProgress(report: ImportedCheckoutReport) {
+  const work = report.defects.filter(d => d.work_scope !== "utmspace_reference");
+  const completed = work.filter(d => d.completed ?? checkoutFindingComplete(report.roomStatus, d)).length;
+  return {total: work.length, completed, percent: work.length ? Math.round(completed / work.length * 100) : report.roomStatus === "ready_for_occupancy" ? 100 : null};
 }

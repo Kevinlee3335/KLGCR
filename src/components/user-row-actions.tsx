@@ -10,6 +10,7 @@ const roles = [
   ["cleaner", "Cleaner / Housekeeping"],
   ["management_viewer", "Management Viewer"],
   ["gym_patrol", "Gym Patrol (Read only)"],
+  ["checkout_viewer", "UTMSPACE Summary (Read only)"],
 ] as const;
 
 export function UserRowActions({ id, email, isActive, role, fullName, canResetPassword = true }: { id: string; email?: string | null; isActive: boolean; role: string; fullName: string; canResetPassword?: boolean }) {

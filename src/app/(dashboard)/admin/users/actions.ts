@@ -39,7 +39,7 @@ const schema = z.object({
   username: z.string().trim().toLowerCase().regex(/^[a-z0-9._-]{3,30}$/),
   email: z.string().trim().toLowerCase().email().or(z.literal("")),
   password: z.string().min(10),
-  role: z.enum(["admin", "maintenance_staff", "cleaner", "management_viewer", "gym_patrol"]),
+  role: z.enum(["admin", "maintenance_staff", "cleaner", "management_viewer", "gym_patrol", "checkout_viewer"]),
 });
 
 export async function createUser(
@@ -115,7 +115,7 @@ export async function createUser(
   }
 }
 
-const roleSchema = z.enum(["admin", "maintenance_staff", "cleaner", "management_viewer", "gym_patrol"]);
+const roleSchema = z.enum(["admin", "maintenance_staff", "cleaner", "management_viewer", "gym_patrol", "checkout_viewer"]);
 
 export async function updateUserRole(data: FormData) {
   const actor = await requireRole(["admin"]);

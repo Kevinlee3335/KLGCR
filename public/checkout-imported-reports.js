@@ -1,6 +1,7 @@
 /* Read-only PDF report projections. They never become full inspection records. */
 (function () {
   'use strict';
+  const summaryOnly = new URLSearchParams(location.search).get('summary') === '1';
   const escape = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const uuid = value => typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
   const text = value => typeof value === 'string' ? value : '';
@@ -14,9 +15,9 @@
         || !Array.isArray(row.defects)) return [];
       seen.add(row.checkoutId);
       return [{checkoutId:row.checkoutId, roomNo:row.roomNo, block:row.block,
-        createdAt:text(row.createdAt), reportedDate:text(row.reportedDate), filename:text(row.filename),
+        roomStatus:text(row.roomStatus), createdAt:text(row.createdAt), reportedDate:text(row.reportedDate), filename:text(row.filename),
         defects:row.defects.filter(d => d && typeof d.description === 'string').map(d => ({
-          id:text(d.id), description:d.description, sourceId:text(d.sourceId),
+          completed:d.completed === true || row.roomStatus === "ready_for_occupancy" && d.work_scope !== "utmspace_reference", id:text(d.id), description:d.description, sourceId:text(d.sourceId),
           originalItem:text(d.originalItem), status:text(d.status), work_scope:text(d.work_scope),
         }))}];
     });
@@ -50,8 +51,17 @@
     const current = rows.filter(row => (Date.parse(row.createdAt) || 0) === latestTime);
     const matches = current.flatMap(row => row.defects).filter(defect => defect.work_scope !== "utmspace_reference" && fields(defect).includes(name));
     if (!matches.length) return '—';
-    if (matches.some(defect => defect.status !== 'rectified')) return '❌';
+    if (matches.some(defect => !complete(defect))) return '❌';
     return '✅';
+  }
+  function complete(defect) { return defect.completed === true || defect.status === 'rectified'; }
+  function progress(rows, saved, scope) {
+    if (!rows.length || saved && !newerThanManual(rows, saved)) return null;
+    const latestTime = Math.max(...rows.map(row => Date.parse(row.createdAt) || 0));
+    const current = rows.filter(row => (Date.parse(row.createdAt) || 0) === latestTime);
+    const defects = current.flatMap(row => row.defects).filter(d => d.work_scope !== 'utmspace_reference' && (scope !== 'repair' || d.work_scope !== 'housekeeping'));
+    const done = defects.filter(complete).length, total = defects.length;
+    return {done,total,pct:total ? Math.round(done / total * 100) : current.every(r => r.roomStatus === 'ready_for_occupancy') ? 100 : null};
   }
   function counts(rows) {
     return {rooms:new Set(rows.map(row => row.roomNo)).size, reports:rows.reduce((sum,row) => sum+row.defects.length,0)};
@@ -66,15 +76,15 @@
     const rooms = [...new Set(rows.map(row => row.roomNo))].sort();
     const total = counts(rows);
     return '<section class="cd imported-reports" aria-label="Imported PDF reports"><h3>Imported PDF reports · ' + total.rooms + ' rooms · ' + total.reports + ' reports</h3>'
-      + '<p class="note">These are reported findings, not a complete room checklist. Unreported items remain —. All original findings are listed below; photos are available in the linked Defect Form. A reported finding is not an instruction to assign maintenance; the linked Defect Form shows its current workflow. Only a recorded rectification changes a mapped cell to repaired.</p>'
+      + '<p class="note">These are reported findings, not a complete room checklist. Unreported items remain —. All original findings are listed below; ' + (summaryOnly ? 'This view is read only.' : 'photos are available in the linked Defect Form.') + ' A reported finding is not an instruction to assign maintenance; the linked Defect Form shows its current workflow. Completed repairs and cleaning are ticked. Ready for Occupancy completes the room’s reported work. Done % counts all applicable reported findings, including findings without a matrix column.</p>'
       + rooms.map(room => {
         const sources = forRoom(rows, room), defects = sources.flatMap(row => row.defects);
         return '<details id="pdf-import-' + room + '" class="imported-report-room"><summary>' + room + ' · ' + defects.length + ' reports</summary>'
           + sources.map(source => '<div class="imported-report-source"><p><strong>PDF source</strong>' + (source.reportedDate ? ' · Reported ' + escape(source.reportedDate) : '') + '</p>'
             + (source.filename ? '<p class="note">' + escape(source.filename) + '</p>' : '')
-            + '<a class="imported-defect-link" target="_top" href="/' + (new URLSearchParams(location.search).get('lang') === 'ms' ? 'staff' : 'admin') + '/checkouts/' + source.checkoutId + '">Open ' + room + ' Defect Form &amp; photos</a>'
+            + (summaryOnly ? '' : '<a class="imported-defect-link" target="_top" href="/' + (new URLSearchParams(location.search).get('lang') === 'ms' ? 'staff' : 'admin') + '/checkouts/' + source.checkoutId + '">Open ' + room + ' Defect Form &amp; photos</a>')
             + '<ol>' + source.defects.map(defect => '<li><strong>' + escape(defect.description) + '</strong><span>'
-              + (defect.work_scope === 'utmspace_reference' ? 'UTM SPACE · Reference only' : defect.work_scope === 'housekeeping' ? 'Cleaner work' : defect.status === 'rectified' ? '✅ Repaired' : '❌ Reported finding') + '</span>'
+              + (defect.work_scope === 'utmspace_reference' ? 'UTM SPACE · Reference only' : complete(defect) ? (defect.work_scope === 'housekeeping' ? '✅ Cleaned' : '✅ Completed') : defect.work_scope === 'housekeeping' ? 'Cleaner work · Pending' : defect.status === 'rectified' ? '✅ Repaired' : '❌ Reported finding') + '</span>'
               + (defect.sourceId ? '<small>' + escape(defect.sourceId) + '</small>' : '') + '</li>').join('') + '</ol></div>').join('') + '</details>';
       }).join('') + '</section>';
   }
@@ -87,5 +97,5 @@
     if (!target) return;
     event.preventDefault(); target.open = true; target.scrollIntoView?.({block:'start'});
   });
-  window.KLGImportedReports = {normalize, fields, symbol, counts, forRoom, roomLink, panel, newerThanManual};
+  window.KLGImportedReports = {normalize, fields, symbol, progress, counts, forRoom, roomLink, panel, newerThanManual};
 })();
