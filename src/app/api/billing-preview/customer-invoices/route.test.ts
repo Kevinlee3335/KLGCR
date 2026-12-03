@@ -65,3 +65,24 @@ it('still delivers a confirmed December invoice using the existing noreply path'
   expect(rpc).toHaveBeenCalledWith('claim_billing_customer_invoice_delivery', {p_id: id, p_admin: 'admin-1'});
   expect(sendFinancePdf).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({key: `invoice_${id}`, to: pack.recipient, fileName: pack.file_name}));
 });
+
+it('blocks an older unconfirmed Utilities PDF without the complete-meter-evidence marker before claiming or emailing', async () => {
+  const {PDFDocument}=await import('pdf-lib');
+  const pdf=await PDFDocument.create();pdf.addPage().drawText('No photo on file');
+  const maybeSingle=vi.fn().mockResolvedValue({data:{period:'2026-12',status:'draft',utility_run_id:'utility-run'},error:null});
+  from.mockReturnValue({select:vi.fn().mockReturnValue({eq:vi.fn().mockReturnValue({maybeSingle})})});
+  storageFrom.mockReturnValue({download:vi.fn().mockResolvedValue({data:new Blob([Buffer.from(await pdf.save())]),error:null})});
+  const result=await POST(request(JSON.stringify({action:'send',id})));
+  expect(result.status).toBe(409);expect((await result.json()).error).toContain('meter photo completeness');
+  expect(rpc).not.toHaveBeenCalled();expect(sendFinancePdf).not.toHaveBeenCalled();
+});
+
+it.each(['sending','delivery_pending'])('blocks an unmarked legacy Utilities retry without altering its key or sending again: %s', async status => {
+  const {PDFDocument}=await import('pdf-lib'); const pdf=await PDFDocument.create();pdf.addPage();
+  const maybeSingle=vi.fn().mockResolvedValue({data:{period:'2026-12',status,utility_run_id:'utility-run'},error:null});
+  from.mockReturnValue({select:vi.fn().mockReturnValue({eq:vi.fn().mockReturnValue({maybeSingle})})});
+  storageFrom.mockReturnValue({download:vi.fn().mockResolvedValue({data:new Blob([Buffer.from(await pdf.save())]),error:null})});
+  const result=await POST(request(JSON.stringify({action:'send',id})));
+  expect(result.status).toBe(409);expect((await result.json()).error).toContain('Check the original delivery in Sent');
+  expect(rpc).not.toHaveBeenCalled();expect(sendFinancePdf).not.toHaveBeenCalled();
+});

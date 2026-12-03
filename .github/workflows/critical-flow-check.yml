@@ -67,6 +67,13 @@ jobs:
             src/lib/billing-approval.database.test.ts \
             src/lib/billing-mail-gateway.test.ts \
             src/lib/billing-mail.test.ts \
+            src/lib/billing-customer-auto-match.test.ts \
+            src/lib/billing-customer-auto-read.test.ts \
+            src/lib/billing-customer-evidence.test.ts \
+            src/lib/billing-customer-meter-pages.test.ts \
+            src/components/customer-invoice-packages.test.tsx \
+            src/app/api/billing-preview/customer-invoices/route.test.ts \
+            src/app/api/billing-preview/customer-invoices/analyse/route.test.ts \
             src/lib/billing-approved-pdf.test.ts \
             src/app/api/billing-preview/\[id\]/approved-pdf/route.test.ts \
             src/app/api/cron/billing-mail/route.test.ts \
