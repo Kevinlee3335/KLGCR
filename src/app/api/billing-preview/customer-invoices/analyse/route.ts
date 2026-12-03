@@ -24,3 +24,25 @@ export async function POST(req: NextRequest) {
       {status: error instanceof CustomerInvoiceError ? error.status : 503, headers});
   }
 }
+
+// Read-only release/configuration check: never uploads a document, reserves AI
+// credit, generates content or creates/sends a customer invoice.
+export async function GET() {
+  try {
+    const admin = await getSessionProfile();
+    if (!billingPreviewEnabled() || admin?.role !== 'admin') throw new CustomerInvoiceError('Administrator access required.', 403);
+    const key = process.env.GEMINI_API_KEY;
+    if (!key) throw new CustomerInvoiceError('Automatic invoice reading is not configured.', 503);
+    const {AI_MODEL} = await import('@/lib/ai-assistant');
+    const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${AI_MODEL}`, {
+      headers: {'x-goog-api-key': key}, cache: 'no-store', signal: AbortSignal.timeout(8_000),
+    });
+    if (!response.ok) throw new CustomerInvoiceError('Automatic invoice reading is temporarily unavailable. No document was uploaded.', 503);
+    const model = await response.json();
+    if (!model.supportedGenerationMethods?.includes('generateContent')) throw new CustomerInvoiceError('The configured model cannot read invoice documents.', 503);
+    return NextResponse.json({ready: true}, {headers});
+  } catch (error) {
+    return NextResponse.json({error: error instanceof CustomerInvoiceError ? error.message : 'Unable to check automatic invoice reading. No document was uploaded.'},
+      {status: error instanceof CustomerInvoiceError ? error.status : 503, headers});
+  }
+}
