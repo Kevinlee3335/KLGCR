@@ -253,15 +253,17 @@ export async function dispatchCustomerInvoice(id: string, admin: string) {
   if (period.error) throw new CustomerInvoiceError('Unable to check the package billing period.', 503);
   if (!period.data) throw new CustomerInvoiceError('Invoice package not found.', 404);
   requireCustomerInvoicePeriod(period.data.period);
-  // Old unconfirmed drafts may contain 'No photo on file'. Preserve sent and
-  // uncertain deliveries and their original keys; only block an initial send.
-  if (period.data.status === 'draft' && period.data.utility_run_id) {
+  // Old packages may contain 'No photo on file'. Retain sent versions and
+  // uncertain delivery keys; block an incomplete draft or retry without changing either.
+  if (period.data.status !== 'sent' && period.data.utility_run_id) {
     const archived = await db.storage.from(bucket).download(objectPath(id));
     if (archived.error || !archived.data) throw new CustomerInvoiceError('Unable to validate the archived Utilities PDF. No email was sent.', 503);
     let complete = false;
     try {complete = (await PDFDocument.load(await archived.data.arrayBuffer())).getKeywords()?.includes(meterEvidenceMarker) === true;}
     catch { /* Unreadable PDF must never be delivered. */ }
-    if (!complete) throw new CustomerInvoiceError('This older Utilities draft has not passed the meter photo completeness check. Discard and prepare it again before sending.', 409);
+    if (!complete) throw new CustomerInvoiceError(period.data.status === 'draft'
+      ? 'This older Utilities draft has not passed the meter photo completeness check. Discard and prepare it again before sending.'
+      : 'This older Utilities delivery has not passed the meter photo completeness check. No retry was attempted. Check the original delivery in Sent before preparing any replacement.', 409);
   }
 
   const claim = await db.rpc('claim_billing_customer_invoice_delivery', {p_id: id, p_admin: admin});
