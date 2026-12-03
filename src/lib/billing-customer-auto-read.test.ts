@@ -35,5 +35,24 @@ it('does not call AI with an unavailable budget, invalid PDF or missing key',asy
  await expect(analyseCustomerInvoicePdf(new File(['not pdf'],'bad.pdf'),'2026-12','admin')).rejects.toThrow('valid Accounts');
  expect(rpc).not.toHaveBeenCalled();
  rpc.mockResolvedValue({error:{message:'budget unavailable'}});
- await expect(analyseCustomerInvoicePdf(await scan(),'2026-12','admin')).rejects.toThrow('budget');expect(fetcher).not.toHaveBeenCalled();
+ await expect(analyseCustomerInvoicePdf(await scan(),'2026-12','admin')).rejects.toMatchObject({status:503,code:'AI_ACCOUNTING_UNAVAILABLE',retryable:false});expect(fetcher).not.toHaveBeenCalled();
+ vi.stubEnv('GEMINI_API_KEY','');rpc.mockClear();
+ await expect(analyseCustomerInvoicePdf(await scan(),'2026-12','admin')).rejects.toThrow('not configured');expect(rpc).not.toHaveBeenCalled();expect(fetcher).not.toHaveBeenCalled();
+});
+
+it.each([
+  ['RM20 budget reached',429,'AI_BUDGET_EXHAUSTED',false],
+  ['RM40 budget reached',429,'AI_BUDGET_EXHAUSTED',false],
+  ['Please wait 10 seconds',429,'AI_RATE_LIMITED',true],
+  ['Daily limit reached',429,'AI_DAILY_LIMIT_REACHED',true],
+  ['permission denied for function klgcr_ai_reserve',503,'AI_ACCOUNTING_UNAVAILABLE',false],
+])('classifies rejected reservations without reading PDF externally or creating/finishing a reservation: %s',async(message,status,code,retryable)=>{
+  const provider=vi.fn();vi.stubGlobal('fetch',provider);rpc.mockResolvedValue({data:null,error:{message}});
+  await expect(analyseCustomerInvoicePdf(await scan(),'2026-12','admin')).rejects.toMatchObject({status,code,retryable});
+  expect(provider).not.toHaveBeenCalled();expect(rpc).toHaveBeenCalledExactlyOnceWith('klgcr_ai_reserve',{p_user_id:'admin'});
+});
+it('treats an empty successful reservation result as an accounting failure without calling provider or settlement',async()=>{
+  const provider=vi.fn();vi.stubGlobal('fetch',provider);rpc.mockResolvedValue({data:{},error:null});
+  await expect(analyseCustomerInvoicePdf(await scan(),'2026-12','admin')).rejects.toMatchObject({status:503,code:'AI_ACCOUNTING_UNAVAILABLE',retryable:false});
+  expect(provider).not.toHaveBeenCalled();expect(rpc).toHaveBeenCalledOnce();
 });
