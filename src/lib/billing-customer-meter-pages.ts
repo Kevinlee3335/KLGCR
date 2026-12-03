@@ -42,6 +42,24 @@ async function embedMeterPhoto(pdf: PDFDocument, value: string) {
   throw Error('Unsupported meter photo format');
 }
 
+/** Missing original evidence must never become an emailed placeholder. */
+export function requireCustomerMeterEvidence(utility: BillingLine): void {
+  if (!utility.details?.length) throw Error(`${utility.name}: meter readings and photos are missing. Complete the approved Utilities evidence first.`);
+  for (const meter of utility.details) {
+    for (const [side, photo, date, value] of [
+      ['previous', meter.previousPhoto, meter.previousDate, meter.prev],
+      ['current', meter.photo, meter.currentDate, meter.curr],
+    ] as const) {
+      if (!photo || !/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(photo)) {
+        throw Error(`${utility.name} · ${meter.label}: ${side} meter photo is missing. No PDF was prepared.`);
+      }
+      if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(Date.parse(date)) || new Date(date).toISOString().slice(0, 10) !== date || !Number.isFinite(value)) {
+        throw Error(`${utility.name} · ${meter.label}: ${side} reading or date is missing. No PDF was prepared.`);
+      }
+    }
+  }
+}
+
 export async function appendCustomerMeterPages(pdf: PDFDocument, utility: BillingLine, heading?: string): Promise<void> {
   const meters = [...(utility.details ?? [])].sort((first, second) =>
     Number(second.unit === 'kWh') - Number(first.unit === 'kWh'));
