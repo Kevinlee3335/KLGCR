@@ -53,7 +53,7 @@ it("preserves complete reports, participant visibility, ACLs and records for 121
     const reports = async () => {
       const result: unknown[] = [];
       for (const c of cases) {
-        await db.exec(`reset role;set app.uid='${uid(c.actor)}';set role authenticated`);
+        await db.exec(`reset role;set app.uid='${uid(c.actor)}';set role authenticated;set plan_cache_mode=force_generic_plan`);
         result.push((await db.query("select checkout_status_report($1::date,$2) report",[c.date,c.group])).rows[0]);
       }
       await db.exec("reset role");
@@ -61,6 +61,7 @@ it("preserves complete reports, participant visibility, ACLs and records for 121
     };
     const before = await reports();
     await db.exec(migration("20261203050348_checkout_statistics_materialized_rows"));
+    await db.exec(migration("20261203051333_checkout_statistics_materialized_aggregates"));
     expect(await reports()).toEqual(before);
     expect((await metadata()).rows).toEqual(originalMeta);
     expect((await records()).rows).toEqual(originalRecords);
