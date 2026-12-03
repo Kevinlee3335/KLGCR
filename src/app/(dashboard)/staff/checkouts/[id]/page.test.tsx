@@ -10,7 +10,7 @@ vi.mock('@/lib/auth',()=>({requireRole:async()=>state.actor}));
 vi.mock('@/components/app-shell',()=>({AppShell:({children}:{children:ReactNode})=><main>{children}</main>}));
 vi.mock('../actions',()=>({completeRectification:vi.fn(),completeCleaning:vi.fn(),reportCleaningDefects:vi.fn()}));
 vi.mock('@/lib/supabase/server',()=>({createClient:async()=>({from:(table:string)=>{
- const data=table==='checkout_rooms'?{id:'room',reference_no:'TEST',room_no:'805',assigned_to:'tech',...state.room}:table==='checkout_defects'?[{id:'a',description:'Fan broken',status:'open',source:'utmspace'},{id:'b',description:'Tap leaking',status:'open',source:'utmspace'},{id:'c',description:'Chair',status:'rectified',source:'utmspace'},{id:'external',description:'Wardrobe moldy',status:'open',source:'utmspace',work_scope:'utmspace_reference',utmspace_pdf_source:{sourceId:'DF-external',originalItem:'Almari',originalFinding:'berkulat'}},...['Fan dirty','Door dirty','Wardrobe dirty','Bed dirty'].map((description,i)=>({id:`clean-${i}`,description,status:'open',source:'utmspace'}))]:[];
+ const data=table==='checkout_rooms'?{id:'room',reference_no:'TEST',room_no:'805',assigned_to:'tech',...state.room}:table==='checkout_defects'?[{id:'a',description:'Fan broken',status:'open',source:'utmspace'},{id:'b',description:'Tap leaking',status:'open',source:'utmspace'},{id:'c',description:'Chair',status:'rectified',source:'utmspace'},{id:'external',description:'Wardrobe moldy',status:'open',source:'utmspace',work_scope:'utmspace_reference',utmspace_pdf_source:{sourceId:'DF-external',originalItem:'Almari',originalFinding:'berkulat'}},...['Fan dirty','Door dirty','Wardrobe dirty','Bed dirty','Cobwebs on ceiling'].map((description,i)=>({id:`clean-${i}`,description,status:'open',source:'utmspace'}))]:[];
  const q={select:()=>q,is:()=>q,eq:()=>q,order:()=>q,single:async()=>({data}),then:(resolve:(r:unknown)=>unknown)=>Promise.resolve({data}).then(resolve)};return q;
 }})}));
 import Page from './page';
@@ -25,7 +25,7 @@ it('offers a separate photo and update submission for each open defect',async()=
  const buttons=screen.getAllByRole('button',{name:'Update this defect'});expect(buttons).toHaveLength(2);
  expect(buttons.map(b=>b.closest('form')?.querySelector<HTMLInputElement>('input[name=rectifiedDefects]')?.value)).toEqual(['a','b']);
  for(const button of buttons){const form=button.closest('form')!;expect(form.querySelectorAll('[name=rectifiedDefects]')).toHaveLength(1);expect(form.querySelector('input[type=file][multiple]')).toBeInTheDocument();expect(form.querySelector('input[capture=environment]')).toBeInTheDocument();expect(form.querySelector('textarea')).toBeRequired()}
- for (const description of ['Fan dirty','Door dirty','Wardrobe dirty','Bed dirty']) expect(screen.queryByText(description)).toBeNull();
+ for (const description of ['Fan dirty','Door dirty','Wardrobe dirty','Bed dirty','Cobwebs on ceiling']) expect(screen.queryByText(description)).toBeNull();
  expect(screen.getByText('Window broken')).toBeInTheDocument();
  expect(screen.queryByText('Wardrobe moldy')).toBeNull();
  expect(container.querySelector('form form')).toBeNull();
@@ -35,7 +35,7 @@ it('lets the assigned cleaner report a new defect or complete cleaning', async (
  state.actor = { id: 'cleaner', role: 'cleaner' };
  state.room.status = 'cleaning';
  const { container } = render(await Page({params:Promise.resolve({id:'room'}),searchParams:Promise.resolve({})}));
- for (const description of ['Fan dirty','Door dirty','Wardrobe dirty','Bed dirty']) expect(screen.getByText(description)).toBeInTheDocument();
+ for (const description of ['Fan dirty','Door dirty','Wardrobe dirty','Bed dirty','Cobwebs on ceiling']) expect(screen.getByText(description)).toBeInTheDocument();
  expect(screen.queryByText('Wardrobe moldy')).toBeNull();
  expect(screen.getByRole('button', { name: 'Complete Cleaning' })).toBeInTheDocument();
  fireEvent.click(screen.getByText('Report New Defect'));
