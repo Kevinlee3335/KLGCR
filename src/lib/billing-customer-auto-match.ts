@@ -4,7 +4,7 @@ import type {CustomerInvoiceCatalog} from './billing-customer-invoices';
 // Explicit Accounts/system spelling variants, still subject to PDF review. No fuzzy identity merge.
 export function customerCompanyIdentity(name: string) {
   const key = name.replace(/\s+\((?:\d{4,}(?:-[a-z])?|staff)\)\s*$/i, '').normalize('NFKD')
-    .replace(/\p{M}/gu, '').toLowerCase().replace(/[^a-z0-9]/g, '');
+    .replace(/\p{M}/gu, '').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
   return ({mmfcareenterprise: 'mmfcafeenterprise', norhenanydistributionsdnbhd: 'norhernanydistributionsdnbhd',
     vsvendingmsdnbhd: 'vsvendingmalaysiasdnbhd'} as Record<string, string>)[key] || key;
 }
@@ -37,7 +37,8 @@ export function matchCustomerInvoicePages(extracted: ExtractedInvoices, pageCoun
   for (const invoice of extracted.pages) {
     const prefix = `Page ${invoice.page}`;
     if (invoice.kind === 'unknown') {issues.push(`${prefix}: invoice type is unclear. ${invoice.note}`); continue;}
-    const matches = accounts.filter(account => account.kind === invoice.kind && customerCompanyIdentity(account.name) === customerCompanyIdentity(invoice.company));
+    const sourceIdentity = customerCompanyIdentity(invoice.company);
+    const matches = sourceIdentity ? accounts.filter(account => account.kind === invoice.kind && customerCompanyIdentity(account.name) === sourceIdentity) : [];
     if (matches.length !== 1) {issues.push(`${prefix}: ${invoice.company || 'Unknown tenant'} has no unique approved ${invoice.kind} invoice. Review this page.`); continue;}
     const account = matches[0], identity = customerCompanyIdentity(account.name);
     const group = groups.get(identity) || {company: account.name, email: account.email, reasons: [], rental: null, utility: null};
