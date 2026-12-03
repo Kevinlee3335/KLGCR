@@ -189,3 +189,17 @@ it("limits the external AB/CD workspaces to the same live Summary with no inspec
   }finally{dom.window.close();}
  }
 },15000);
+
+it('filters the actual AB Summary input event and retains focus after rerender',()=>{
+ const {dom,w}=setup('AB',false,true);
+ try {
+  render(w,'AB',[],[{...source('B509'),roomStatus:'ready_for_occupancy'}]);
+  const input=w.document.querySelector('input[aria-label="Search room"]');
+  input.value='B509';input.dispatchEvent(new w.Event('input',{bubbles:true}));
+  expect(w.document.querySelector('.st b').textContent).toBe('1');
+  expect(w.document.querySelector('.matrix tbody').textContent).toContain('B509');
+  expect(w.document.querySelector('.matrix tbody').textContent).toContain('100%');
+  expect(w.document.querySelector('input[aria-label="Search room"]').value).toBe('B509');
+  expect(w.document.activeElement).toBe(w.document.querySelector('input[aria-label="Search room"]'));
+ }finally{dom.window.close();}
+});
