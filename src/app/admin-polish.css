@@ -455,3 +455,6 @@ a[data-opening-page] { cursor: progress; text-decoration: underline; text-underl
   min-width: 0;
   grid-template-columns: minmax(0, 1fr);
 }
+
+/* Keep stock recipients and purposes readable without widening the history table. */
+.inventory-adjustment-note{width:20rem;max-width:60vw;white-space:pre-wrap;overflow-wrap:anywhere}
