@@ -36,7 +36,7 @@ async function CurrentReport({db, openMonth}: {db: ReturnType<typeof createAdmin
  const {data:draftData,error:draftError}=await db.rpc("preview_membership_committee_report",{p_month:openMonth});
  const draft=draftData as CommitteeReport|null;
  return <>
- {draftError?<p className="error">Unable to load the current month. Please refresh.</p>:draft&&<><p><strong>{draft.member_count} members · {money(draft.total_amount)}</strong> · Committee payable: {money(draft.remuneration)}</p><details><summary>View current entries</summary><div className="table-wrap"><table className="table"><thead><tr><th>Name</th><th>Collection</th></tr></thead><tbody>{draft.entries.map(e=><tr key={e.member_id}><td>{e.full_name}</td><td>{money(e.amount)}</td></tr>)}</tbody></table></div></details><p className="subtle">Draft — continues updating until month end. No final print yet.</p></>}
+ {draftError?<p className="error">Unable to load the current month. Please refresh.</p>:draft&&<><p><strong>{draft.member_count} members · {money(draft.total_amount)}</strong> · Committee payable: {money(draft.remuneration)}</p><h4>Member List</h4><div className="table-wrap"><table className="table"><thead><tr><th>Name</th><th>Collection</th></tr></thead><tbody>{draft.entries.map(e=><tr key={e.member_id}><td>{e.full_name}</td><td>{money(e.amount)}</td></tr>)}</tbody></table></div><p className="subtle">Draft — continues updating until month end. No final print yet.</p></>}
  </>;
 }
 async function SavedReports({db, year, page}: {db: ReturnType<typeof createAdminClient>; year: string; page: number}) {
