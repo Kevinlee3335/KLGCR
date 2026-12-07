@@ -3,6 +3,7 @@
 import { Suspense, use, useEffect, useRef, useState, type ReactNode } from 'react';
 import { DirectPageLink } from "@/components/direct-page-link";
 import { AlertCircle, ArrowLeft, ArrowUpRight, CheckCircle2, FileText, Inbox, Mail, RefreshCw, ShieldCheck } from 'lucide-react';
+import { paymentReadingIssue, paymentReviewReasons } from '@/lib/payment-mail/review-notice';
 import { billingPaymentEligible } from '@/lib/billing-documents';
 import type { OfficialReceipt } from '@/lib/official-receipt';
 import type { PaymentMailDetail, PaymentMailItem, PaymentMailList } from '@/lib/payment-mail/types';
@@ -148,7 +149,7 @@ export function PaymentMailVerification({ initialId, initialInbox }: { initialId
             <td><strong>{item.suggested_company_name || 'Company needs matching'}</strong><small>{item.subject || '(No subject)'}</small><small>{item.sender_email}</small></td>
             <td className={styles.number}><strong>{item.suggested_amount == null ? 'Not identified' : money.format(Number(item.suggested_amount))}</strong><small>Check against bank receipt</small></td>
             <td>{received(item.received_at)}</td>
-            <td><Status status={item.status} />{item.review_reasons.length > 0 && pending(item) && <small>{item.review_reasons.length} point{item.review_reasons.length === 1 ? '' : 's'} to review</small>}</td>
+            <td><Status status={item.status} />{item.review_reasons.length > 0 && pending(item) && <small>{paymentReadingIssue(item.review_reasons) ? 'Automatic reading needs attention' : 'Review payment details'}</small>}</td>
             <td><button type="button" className={styles.button} onClick={() => select(item.id)} aria-label={`${pending(item) ? 'Verify' : 'View'} ${item.suggested_company_name || item.subject || 'payment email'}`}>{pending(item) ? 'Verify' : 'View'}<ArrowUpRight size={14} aria-hidden="true" /></button></td>
           </tr>)}</tbody>
         </table>
@@ -203,11 +204,12 @@ function PaymentReview({ id, onChanged, onOpen }: { id: string; onChanged: () =>
   const [proofId, setProofId] = useState('');
   const [bankReceived, setBankReceived] = useState(false);
   const [companyConfirmed, setCompanyConfirmed] = useState(false);
-  const [busy, setBusy] = useState<'verify' | 'reject' | 'resend' | null>(null);
+  const [busy, setBusy] = useState<'verify' | 'reject' | 'resend' | 'read' | null>(null);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   const [rejectReason, setRejectReason] = useState('');
   const invoiceRequest = useRef<AbortController | null>(null);
+  const readRequestId = useRef('');
 
   useEffect(() => {
     const controller = new AbortController();
@@ -248,6 +250,7 @@ function PaymentReview({ id, onChanged, onOpen }: { id: string; onChanged: () =>
   if (!detail) return <section className={styles.card}><p className={styles.loading}>Opening the original email and payment proof…</p></section>;
 
   const { item, receipt } = detail;
+  const notice = paymentReviewReasons(item.review_reasons);
   const isPending = pending(item);
   const isDuplicate = item.status === 'duplicate' || Boolean(item.duplicate_of);
   const company = detail.companies.find(candidate => candidate.key === companyKey);
@@ -316,11 +319,29 @@ function PaymentReview({ id, onChanged, onOpen }: { id: string; onChanged: () =>
     } finally { setBusy(null); }
   }
 
+  async function reread() {
+    if(busy || !proof || !isPending || isDuplicate)return;
+    setBusy('read');setError('');setMessage('');
+    readRequestId.current ||= crypto.randomUUID();
+    try {
+      const result=await request<ActionResponse & {reading:string}>('/api/payment-mail/reread',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,proofId:proof.id,requestId:readRequestId.current})});
+      if(!result.ok || !result.item)throw new Error(result.error || 'Unable to save the reading result');
+      setDetail(previous=>previous?{...previous,item:result.item!}:previous);
+      resetConfirmations();readRequestId.current='';
+      if(result.reading==='completed')setMessage('Proof re-read. Suggestions updated; your entered bank details and invoice selections were kept.');
+      else if(result.reading==='superseded')setError('The payment changed while reading. The saved payment was preserved; review its current status.');
+      else setError('Automatic reading did not complete. Your entered bank details were kept. See the reading-service message below.');
+      onChanged();
+    }catch(cause){setError(cause instanceof Error?cause.message:'Unable to read the proof. Your entered details were kept.');}
+    finally{setBusy(null);}
+  }
+
   return <div className={styles.spaced}>
     <header className={styles.reviewHeader}><div className={styles.reviewHeading}><h2>Review payment</h2><Status status={item.status} /></div><span className={styles.subtle}>Received {received(item.received_at)} MYT</span></header>
     {message && <p className={`${styles.notice} ${styles.success}`} role="status"><CheckCircle2 size={18} aria-hidden="true" /><span>{message}</span></p>}
     {error && <p className={`${styles.notice} ${styles.error}`} role="alert"><AlertCircle size={18} aria-hidden="true" /><span>{error}</span></p>}
-    {item.review_reasons.length > 0 && <div className={styles.notice}><AlertCircle size={18} aria-hidden="true" /><div><strong>Review before verifying</strong><ul>{item.review_reasons.map((reason, index) => <li key={`${reason}-${index}`}>{reason}</li>)}</ul></div></div>}
+    {notice.systemIssue && <div className={styles.notice}><AlertCircle size={18} aria-hidden="true" /><div><strong>Automatic reading needs attention</strong><p>{notice.systemIssue}</p><p>Manual checks: confirm the amount, actual payment date and bank reference against the saved proof and your bank account.</p></div></div>}
+    {notice.reasons.length > 0 && <div className={styles.notice}><AlertCircle size={18} aria-hidden="true" /><div><strong>Payment details to review</strong><ul>{notice.reasons.map((reason,index)=><li key={`${reason}-${index}`}>{reason}</li>)}</ul></div></div>}
     {isDuplicate && <div className={styles.notice}><AlertCircle size={18} aria-hidden="true" /><div><strong>Duplicate payment proof</strong><p>This email cannot create another Receipt. Review the existing record before handling this copy.</p>{item.duplicate_of && <button type="button" className={styles.button} onClick={() => onOpen(item.duplicate_of!)}>View original payment<ArrowUpRight size={14} aria-hidden="true" /></button>}</div></div>}
     {item.status === 'rejected' && <p className={`${styles.notice} ${styles.error}`}><AlertCircle size={18} aria-hidden="true" /><span><strong>Rejected:</strong> {item.rejection_reason || 'No reason recorded.'}</span></p>}
     <div className={styles.reviewGrid}>
@@ -336,6 +357,7 @@ function PaymentReview({ id, onChanged, onOpen }: { id: string; onChanged: () =>
               <input type="radio" name={`proof-${id}`} value={attachment.id} checked={proofId === attachment.id} disabled={Boolean(busy) || attachment.status !== 'ready'} onChange={() => { setProofId(attachment.id); resetConfirmations(); }} />
               <span><strong>{attachment.filename}</strong><small>{attachmentSize(attachment.size_bytes)} · {attachment.mime_type}{attachment.status !== 'ready' ? ` · ${attachment.status.replaceAll('_', ' ')}` : ''}</small></span>
             </label>)}</div> : <p className={styles.subtle}>No payment proof attachment is available. Verification requires a saved proof.</p>}
+            {isPending && !isDuplicate && proof && <div className={styles.actions}><button type="button" className={styles.button} disabled={Boolean(busy)} onClick={()=>void reread()}>{busy==='read'?'Reading saved proof…':'Re-read saved proof'}</button><small>Updates suggestions only. Your entered bank details stay in place. No payment is verified and no Receipt is issued.</small></div>}
             {proof && <div className={styles.preview}>
               {proof.mime_type === 'application/pdf' ? <iframe src={proofUrl} title={`Payment proof: ${proof.filename}`} /> : proof.mime_type.startsWith('image/') ? /* eslint-disable-next-line @next/next/no-img-element */ <img src={proofUrl} alt={`Payment proof ${proof.filename}`} /> : <p className={styles.empty}>Open this attachment to review it.</p>}
               <div className={styles.previewLink}><span>{proof.mime_type === 'application/pdf' ? 'PDF payment proof' : 'Payment proof preview'}</span><a className={styles.link} href={proofUrl} target="_blank" rel="noopener noreferrer">Open original<ArrowUpRight size={14} aria-hidden="true" /></a></div>

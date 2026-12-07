@@ -19,6 +19,7 @@ export const paymentExtractionSchema = z.object({
   evidenceText: z.string().max(30_000),
   reviewReasons: z.array(z.string().max(300)).max(30),
   source: z.enum(['text', 'ai', 'unavailable']).default('text'),
+  diagnostics: z.array(z.object({kind: z.string().max(40), model: z.string().max(100), at: z.string().datetime(), httpStatus: z.number().int().optional(), providerStatus: z.string().max(80).optional(), providerReason: z.string().max(100).optional(), finishReason: z.string().max(80).optional(), retryable: z.boolean(), attempt: z.number().int()})).max(4).optional(),
 });
 export type PaymentExtraction = z.infer<typeof paymentExtractionSchema>;
 
@@ -112,9 +113,11 @@ const extractionPrompt = `Extract data from this customer attachment for a human
 export async function extractPaymentAttachment(input: {bytes: Buffer; mimeType: PaymentMimeType; actorId: string}): Promise<PaymentExtraction> {
   if (!input.bytes.length || input.bytes.length > PAYMENT_MAIL_MAX_BYTES) return unclearPayment('Attachment exceeds the supported size');
   let hints = extractPaymentText('');
-  const fallback = (reason: string): PaymentExtraction => hints.classification === 'payment_proof'
+  const diagnostics: NonNullable<PaymentExtraction['diagnostics']> = [];
+  const record = (kind: string, attempt = 0, extra: Partial<NonNullable<PaymentExtraction['diagnostics']>[number]> = {}) => diagnostics.push({kind, model: AI_MODEL, at: new Date().toISOString(), retryable: false, attempt, ...extra});
+  const fallback = (reason: string): PaymentExtraction => ({...(hints.classification === 'payment_proof'
     ? {...hints, reviewReasons: [...hints.reviewReasons, reason]}
-    : unclearPayment(reason, hints.evidenceText);
+    : unclearPayment(reason, hints.evidenceText)), diagnostics});
   if (input.mimeType === 'application/pdf') {
     try {
       const extracted = await boundedPdfText(input.bytes);
@@ -125,31 +128,59 @@ export async function extractPaymentAttachment(input: {bytes: Buffer; mimeType: 
     } catch { /* A scanned PDF can still be inspected by the multimodal extractor. */ }
   }
   const key = process.env.GEMINI_API_KEY;
-  if (!key) return fallback('Automatic reading is not configured; Admin can read the saved proof');
+  if (!key) { record('configuration'); return fallback('Automatic reading is not configured; review the saved proof manually'); }
   const ledger = createAdminClient();
   // A revoked/deactivated installer must not keep consuming the shared budget.
   const actor = await ledger.from('profiles').select('id').eq('id', input.actorId).eq('role', 'admin')
     .eq('is_active', true).is('deleted_at', null).maybeSingle();
-  if (actor.error || !actor.data) return fallback('The inbox connection owner is no longer an active Admin');
-  const reserve = await ledger.rpc('klgcr_ai_reserve', {p_user_id: input.actorId});
-  if (reserve.error || !reserve.data?.id) return fallback('Automatic reading budget or rate limit is unavailable; Admin can read the saved proof');
+  if (actor.error || !actor.data) { record('authorization'); return fallback('Automatic reading could not confirm the active Admin account'); }
+  let reserve = await ledger.rpc('klgcr_ai_reserve', {p_user_id: input.actorId});
+  if (reserve.error?.message?.includes('Please wait 10 seconds')) {
+    await new Promise(resolve => setTimeout(resolve,10_000));
+    reserve = await ledger.rpc('klgcr_ai_reserve', {p_user_id:input.actorId});
+  }
+  if (reserve.error || !reserve.data?.id) { record('budget'); return fallback('Automatic reading budget or rate limit is unavailable; review the saved proof manually'); }
   let state = 'failed', prompt = 0, output = 0, total = 0;
   try {
-    const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${AI_MODEL}:generateContent`, {
+   for (let attempt = 1; attempt <= 2; attempt++) {
+    let response: Response;
+    try { response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${AI_MODEL}:generateContent`, {
       method: 'POST', headers: {'Content-Type': 'application/json', 'x-goog-api-key': key},
       body: JSON.stringify({systemInstruction: {parts: [{text: extractionPrompt}]},
         contents: [{role: 'user', parts: [{inlineData: {mimeType: input.mimeType, data: input.bytes.toString('base64')}}]}],
         generationConfig: {maxOutputTokens: 1800, responseMimeType: 'application/json', temperature: 0}}),
-      signal: AbortSignal.timeout(30_000),
-    });
-    if (!response.ok) return fallback('Automatic reading failed; Admin can read the saved proof');
+      signal: AbortSignal.timeout(attempt === 1 ? 25_000 : 12_000),
+    }); } catch (cause) {
+      record(cause instanceof Error && ['TimeoutError','AbortError'].includes(cause.name) ? 'timeout' : 'network', attempt, {retryable:true});
+      if (attempt < 2) { await new Promise(resolve => setTimeout(resolve, 1000)); continue; }
+      return fallback('Automatic reading service could not be reached; review the saved proof manually');
+    }
+    if (!response.ok) {
+      const failure = await response.json().catch(() => null);
+      const safeCode = (value: unknown, max: number) => typeof value === 'string' && /^[A-Z][A-Z0-9_]*$/.test(value) ? value.slice(0,max) : undefined;
+      const providerStatus = safeCode(failure?.error?.status,80);
+      const providerReason = safeCode(failure?.error?.details?.find((detail: {reason?:string}) => detail.reason)?.reason,100);
+      const retryable = response.status === 408 || response.status === 429 || response.status >= 500;
+      record('http', attempt, {httpStatus:response.status,providerStatus,providerReason,retryable});
+      const retryAfter = Number(response.headers.get('retry-after') || 0);
+      if (retryable && attempt < 2 && Number.isFinite(retryAfter) && retryAfter <= 2) {
+        await new Promise(resolve => setTimeout(resolve, Math.max(1000,retryAfter*1000))); continue;
+      }
+      return fallback(`Automatic reading service returned HTTP ${response.status}${providerStatus ? ` (${providerStatus})` : ''}; review the saved proof manually`);
+    }
     const body = await response.json();
     prompt = body.usageMetadata?.promptTokenCount || 0;
     output = (body.usageMetadata?.candidatesTokenCount || 0) + (body.usageMetadata?.thoughtsTokenCount || 0);
     total = body.usageMetadata?.totalTokenCount || 0;
     const jsonText = body.candidates?.[0]?.content?.parts?.filter((part: {thought?: boolean}) => !part.thought)
       .map((part: {text?: string}) => part.text || '').join('');
-    const extracted = paymentExtractionSchema.parse({...JSON.parse(jsonText), source: 'ai'});
+    let extracted: PaymentExtraction;
+    try { extracted = paymentExtractionSchema.parse({...JSON.parse(jsonText), source: 'ai'}); }
+    catch {
+      const finish = body.candidates?.[0]?.finishReason;
+      record('invalid_response',attempt,{httpStatus:response.status,finishReason:typeof finish === 'string' && /^[A-Z_]+$/.test(finish) ? finish.slice(0,80) : undefined});
+      return fallback('Automatic reading returned an incomplete or invalid result; review the saved proof manually');
+    }
     if (extracted.amount !== null && Math.abs(extracted.amount * 100 - Math.round(extracted.amount * 100)) > 0.000001) {
       extracted.amount = null;
       extracted.reviewReasons.push('Amount has uncertain decimal precision');
@@ -162,8 +193,11 @@ export async function extractPaymentAttachment(input: {bytes: Buffer; mimeType: 
       extracted.reviewReasons.push(`Transfer status is ${extracted.bankStatus}; check the actual bank account`);
     }
     state = 'completed';
-    return {...extracted, reviewReasons: [...new Set(extracted.reviewReasons)].slice(0, 30)};
-  } catch { return fallback('Automatic reading was inconclusive; Admin can read the saved proof'); }
+    record('completed',attempt,{httpStatus:response.status});
+    return {...extracted, diagnostics, reviewReasons: [...new Set(extracted.reviewReasons)].slice(0, 30)};
+   }
+   return fallback('Automatic reading service is unavailable; review the saved proof manually');
+  } catch { record('invalid_response'); return fallback('Automatic reading returned an invalid result; review the saved proof manually'); }
   finally {
     // A failed settlement retains the conservative reservation. Never expose document content in logs.
     try { await ledger.rpc('klgcr_ai_finish', {p_id: reserve.data.id, p_prompt: prompt, p_output: output, p_total: total, p_state: state}); }
@@ -189,12 +223,13 @@ export function aggregatePaymentExtractions(results: PaymentExtraction[], body: 
   const reasons = [...issues, ...candidates.flatMap(result => result.reviewReasons)];
   if (!evidence.length) reasons.push('No readable bank proof attachment; open the original email and provide proof before verification');
   if (evidence.length > 1) reasons.push('Multiple proof files need review; amounts are not added automatically');
-  if (amounts.length !== 1) reasons.push('Confirm the transferred amount');
-  if (dates.length !== 1) reasons.push('Confirm the payment date');
-  if (references.length !== 1) reasons.push('Confirm the bank reference');
-  if (candidates.some(result => result.currency !== 'MYR')) reasons.push('Currency is not clearly MYR');
-  if (candidates.some(result => result.classification !== 'payment_proof' || result.confidence === 'low')) reasons.push('Payment evidence is unclear');
-  if (candidates.some(result => result.bankStatus !== 'successful')) reasons.push('Bank transfer is not clearly successful; check the actual bank account');
+  const noReading = candidates.every(result => result.source === 'unavailable');
+  if (!noReading && amounts.length !== 1) reasons.push('Confirm the transferred amount');
+  if (!noReading && dates.length !== 1) reasons.push('Confirm the payment date');
+  if (!noReading && references.length !== 1) reasons.push('Confirm the bank reference');
+  if (!noReading && candidates.some(result => result.currency !== 'MYR')) reasons.push('Currency is not clearly MYR');
+  if (!noReading && candidates.some(result => result.classification !== 'payment_proof' || result.confidence === 'low')) reasons.push('Payment evidence is unclear');
+  if (!noReading && candidates.some(result => result.bankStatus !== 'successful')) reasons.push('Bank transfer is not clearly successful; check the actual bank account');
   return {status: reasons.length ? 'needs_review' as const : 'pending_verification' as const,
     extraction_status: reasons.length ? 'needs_review' as const : 'ready' as const,
     suggested_amount: amounts.length === 1 ? amounts[0] : null, suggested_paid_on: dates.length === 1 ? dates[0] : null,

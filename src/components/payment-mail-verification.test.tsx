@@ -138,7 +138,8 @@ it('uses the initial authorized list once and refreshes it on demand', async () 
 
 it('lets the user change filter before the first list arrives and ignores the old pending result', async () => {
   const { fetcher } = mockApi();
-  const server = Promise.withResolvers<PaymentInboxSnapshot>();
+  let resolveServer!: (value:PaymentInboxSnapshot)=>void;
+  const server = {promise:new Promise<PaymentInboxSnapshot>(resolve=>{resolveServer=resolve;}),resolve:(value:PaymentInboxSnapshot)=>resolveServer(value)};
   await act(async () => { render(<PaymentMailVerification initialInbox={server.promise} />); });
   expect(screen.getByRole('button', { name: 'Refresh' })).toBeEnabled();
   fireEvent(window, new Event('focus'));
@@ -165,4 +166,35 @@ it('allows historical outstanding selection with provenance and no invented invo
   expect(checkbox).toBeEnabled();fireEvent.click(checkbox);
   expect(actions).toHaveLength(0);
   expect(screen.getByRole('button',{name:'Verify & Email Receipt'})).toBeDisabled();
+});
+
+it('re-reads saved proof without verifying and keeps entered dates, amount, reference and allocations',async()=>{
+ const legacy=['Automatic reading failed; Admin can read the saved proof','Confirm the transferred amount','Confirm the payment date','Confirm the bank reference','Currency is not clearly MYR','Payment evidence is unclear','Bank transfer is not clearly successful; check the actual bank account'];
+ const failedItem={...item,review_reasons:legacy};
+ const actions:Record<string,unknown>[]=[];
+ vi.stubGlobal('fetch',vi.fn(async(url:string,options?:RequestInit)=>{
+  if(options?.method==='POST'){
+   actions.push({url,...JSON.parse(String(options.body))});
+   return new Response(JSON.stringify({ok:true,reading:'completed',item:{...failedItem,suggested_amount:150,suggested_paid_on:'2026-10-01',suggested_reference:'READ-REFERENCE',review_reasons:[]}}));
+  }
+  return new Response(JSON.stringify(url.includes('?id=')?{...detail,item:failedItem}:{items:[failedItem],total:1}));
+ }));
+ render(<PaymentMailVerification initialId={item.id}/>);
+ await screen.findByRole('button',{name:'Re-read saved proof'});
+ expect(screen.getByText('Manual checks: confirm the amount, actual payment date and bank reference against the saved proof and your bank account.')).toBeInTheDocument();
+ expect(screen.queryByText('Currency is not clearly MYR')).not.toBeInTheDocument();
+ fireEvent.change(screen.getByRole('spinbutton',{name:'Actual amount received (RM)'}),{target:{value:'150.00'}});
+ fireEvent.change(screen.getByLabelText('Payment date'),{target:{value:'2026-10-25'}});
+ fireEvent.change(screen.getByLabelText('Bank reference'),{target:{value:'MY-MANUAL-REFERENCE'}});
+ fireEvent.click(screen.getByRole('checkbox',{name:/Select.*Rental.*RENT-SEP/}));
+ fireEvent.click(screen.getByRole('button',{name:'Re-read saved proof'}));
+ await screen.findByText('Proof re-read. Suggestions updated; your entered bank details and invoice selections were kept.');
+ expect(screen.getByRole('spinbutton',{name:'Actual amount received (RM)'})).toHaveValue(150);
+ expect(screen.getByLabelText('Payment date')).toHaveValue('2026-10-25');
+ expect(screen.getByLabelText('Bank reference')).toHaveValue('MY-MANUAL-REFERENCE');
+ expect(screen.getByRole('checkbox',{name:/Select.*Rental.*RENT-SEP/})).toBeChecked();
+ expect(screen.getByRole('spinbutton',{name:'Allocation for RENT-SEP'})).toHaveValue(100);
+ expect(screen.getByRole('button',{name:'Verify & Email Receipt'})).toBeDisabled();
+ expect(actions).toHaveLength(1);expect(actions[0]).toMatchObject({url:'/api/payment-mail/reread',id:item.id,proofId:item.attachments[0].id,requestId:expect.any(String)});
+ expect(actions[0]).not.toHaveProperty('action');expect(actions[0]).not.toHaveProperty('amount');
 });
