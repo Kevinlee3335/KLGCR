@@ -1,4 +1,5 @@
 import {dispatchDocumentReviewPushes} from '@/lib/document-review-notifications';
+import {dispatchIncomingMailPushes} from '@/lib/incoming-mail-notifications';
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -25,5 +26,6 @@ export async function POST(request: NextRequest) {
   const { error } = await db.from("push_subscriptions").upsert({ user_id: user.id, endpoint, p256dh, auth, user_agent: request.headers.get("user-agent"), updated_at: new Date().toISOString() }, { onConflict: "endpoint" });
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
   await dispatchDocumentReviewPushes(undefined,user.id).catch(error=>console.error("Document phone notification pending retry",error));
+  await dispatchIncomingMailPushes(user.id).catch(() => console.error('Incoming email phone alerts pending retry'));
   return NextResponse.json({ ok: true });
 }

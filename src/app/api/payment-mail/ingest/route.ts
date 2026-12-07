@@ -4,6 +4,7 @@ import {createAdminClient} from '@/lib/supabase/admin';
 import {authenticatePaymentMailImporter} from '@/lib/payment-mail/connections';
 import {ingestPaymentMail, paymentMailIngestSchema} from '@/lib/payment-mail/ingest';
 import {PaymentMailError} from '@/lib/payment-mail/queries';
+import {deferIncomingMailPushes} from '@/lib/incoming-mail-notifications';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -26,7 +27,9 @@ export async function POST(request: Request) {
     const body = await request.text();
     if (Buffer.byteLength(body) > 900_000) return json({error: 'Import metadata is too large'}, 413);
     const input = paymentMailIngestSchema.parse(JSON.parse(body));
-    return json(await ingestPaymentMail(db, connection, input));
+    const result = await ingestPaymentMail(db, connection, input);
+    if (input.op === 'finalize' || input.op === 'heartbeat') deferIncomingMailPushes();
+    return json(result);
   } catch (error) {
     if (error instanceof PaymentMailError) return json({error: error.message}, error.status);
     if (error instanceof SyntaxError || error instanceof z.ZodError) return json({error: 'Invalid import metadata'}, 400);

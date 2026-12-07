@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { classifyAttachment, inImportRange, legacySenderRules, mailbox, supplierForSender } from '@/lib/supplier-mail/rules';
 import { extractSupplierPdfText } from '@/lib/supplier-mail/pdf-text';
+import {deferIncomingMailPushes} from '@/lib/incoming-mail-notifications';
 export const runtime = 'nodejs';
 const messageId = z.string().regex(/^[0-9a-f]{10,40}$/);
 const fileSchema = z.object({ partId: z.string().regex(/^[0-9.]{1,80}$/), filename: z.string().min(1).max(255), hash: z.string().regex(/^[0-9a-f]{64}$/), size: z.number().int().min(1).max(50 * 1024 * 1024), useSubjectHint: z.boolean().default(true) });
@@ -47,6 +48,7 @@ export async function POST(request: Request) {
       if (result.error) throw result.error;
       const heartbeat = await db.from('supplier_mail_connections').update({last_received_at:new Date().toISOString()}).eq('id',connection.data.id);
       if (heartbeat.error) throw heartbeat.error;
+      deferIncomingMailPushes();
       return NextResponse.json({ok:true});
     }
     const result = await db.from('supplier_emails').select('company,subject').eq('id',input.id).single();

@@ -1,6 +1,7 @@
 import { act, cleanup, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { PaymentMailFollowUp } from './payment-mail-follow-up';
+import {incomingMailEvent} from '@/lib/incoming-mail-events';
 
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); });
 
@@ -33,4 +34,27 @@ it('retains pending rows and reports a refresh failure instead of showing an emp
   await act(async () => { vi.advanceTimersByTime(30_000); });
   expect(screen.getByText('Example Tenant Sdn Bhd')).toBeInTheDocument();
   expect(screen.getByRole('alert')).toHaveTextContent('Payment reminders could not refresh');
+});
+
+it('shows an OCR-failed incoming payment on notification without waiting for its polling timer', async () => {
+  vi.useFakeTimers();
+  const fetcher = vi.fn().mockResolvedValueOnce(response([])).mockResolvedValueOnce(response([{...pending,status:'needs_review'}]));
+  vi.stubGlobal('fetch',fetcher);
+  render(<PaymentMailFollowUp/>);
+  await act(async()=>{});
+  await act(async()=>{window.dispatchEvent(new Event(incomingMailEvent));});
+  expect(screen.getByText('Example Tenant Sdn Bhd')).toBeInTheDocument();
+  expect(screen.getByText(/Needs review/)).toBeInTheDocument();
+  expect(fetcher).toHaveBeenCalledTimes(2);
+});
+
+it('rechecks after a mail event arrives during an older in-flight queue read', async () => {
+  vi.useFakeTimers();
+  let finish!: (value: Response) => void;
+  const stale = new Promise<Response>(resolve => {finish=resolve;});
+  const fetcher=vi.fn().mockReturnValueOnce(stale).mockResolvedValueOnce(response([pending]));
+  vi.stubGlobal('fetch',fetcher);render(<PaymentMailFollowUp/>);
+  await act(async()=>{window.dispatchEvent(new Event(incomingMailEvent));finish(response([]));});
+  expect(fetcher).toHaveBeenCalledTimes(2);
+  expect(screen.getByText('Example Tenant Sdn Bhd')).toBeInTheDocument();
 });

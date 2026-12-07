@@ -8,6 +8,10 @@
   },
   "crons": [
     {
+      "path": "/api/cron/incoming-mail-notifications",
+      "schedule": "*/5 * * * *"
+    },
+    {
       "path": "/api/cron/billing-payment-evidence",
       "schedule": "0 1 * * *"
     },

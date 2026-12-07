@@ -16,6 +16,7 @@ vi.mock('imapflow', () => ({ ImapFlow: class {
   download = mocks.download;
 } }));
 vi.mock('./document-review-notifications', () => ({ dispatchDocumentReviewPushes: async () => {} }));
+vi.mock('./incoming-mail-notifications', () => ({dispatchIncomingMailPushes: async () => {}}));
 vi.mock('./unifi-webmail-connection', () => ({
   loadUnifiWebmailPassword: async () => 'secret-password', recordUnifiWebmailCheck: mocks.record,
   unifiWebmailAddress: 'project@example.com', unifiWebmailHost: 'mail.example.com',
