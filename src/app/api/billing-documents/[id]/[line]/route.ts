@@ -12,8 +12,9 @@ export async function GET(req:NextRequest,{params}:{params:Promise<{id:string;li
  const p=await getSessionProfile();if(!p||!['admin','management_viewer'].includes(p.role))return NextResponse.json({error:'Access denied'},{status:403});
  const {id,line}=await params;if(!/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id)||!/^(0|[1-9]\d{0,3})$/.test(line))return NextResponse.json({error:'Invalid billing document'},{status:400});
  try{
-  const db=await createClient();const [pack,approval]=await Promise.all([db.from('billing_preview_runs').select('id,kind,period,snapshot').eq('id',id).maybeSingle(),db.from('billing_run_approvals').select('*').eq('run_id',id).maybeSingle()]);
+  const db=await createClient();const [pack,approval]=await Promise.all([db.from('billing_preview_runs').select('id,kind,period,snapshot,historical_balance').eq('id',id).maybeSingle(),db.from('billing_run_approvals').select('*').eq('run_id',id).maybeSingle()]);
   if(pack.error||approval.error)throw Error();if(!pack.data||!isBillingDocumentKind(pack.data.kind)||!Array.isArray(pack.data.snapshot?.lines)||!pack.data.snapshot.lines[Number(line)])return NextResponse.json({error:'Billing document not found'},{status:404});
+  if(pack.data.historical_balance)return NextResponse.json({error:'Historical opening balance; refer to its saved source in the company ledger.'},{status:409});
   const snapshot=withBillingApproval(pack.data.snapshot,approval.data as BillingApproval|null),selected=snapshot.lines[Number(line)];
   const logoUrl=pack.data.kind==='rental'?'data:image/jpeg;base64,'+(await readFile(join(process.cwd(),'public/billing/logo.jpg'))).toString('base64'):new URL('/billing/logo.jpg',req.url).href;
   const html=buildBillingPrintHtml({...snapshot,lines:[selected],total:selected.amount},logoUrl).replace('Test preview · No automatic printer submission',snapshot.approval?'Approved invoice · James E-signature':'Pending James approval');

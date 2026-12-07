@@ -108,3 +108,52 @@ it('issues one signed Receipt for approved invoices and rejects repeat proof or 
     await db.close();
   }
 }, 20_000);
+
+it('collects confirmed historical balances without fabricating approval; preserves partial balances and all bank checks', async () => {
+  const db = new PGlite();
+  const historical = id(100);
+  const verify = (message: number, proof: number, amount: number, run = historical) => db.query<{receipt: {id:string;amount:number}}>(
+    'select to_jsonb(verify_payment_mail($1,$2,$3,$4,$5,$6,$7,$8,true,true)) receipt',
+    [id(message),admin,recipient,paidOn,amount,'HIST-'+message,id(proof),JSON.stringify([{run_id:run,line_index:0,amount}])]);
+  try {
+    await setup(db);
+    await db.exec(`
+      alter table billing_preview_runs add column issue_date date default '2020-01-01', add column created_at timestamptz default now(), add column created_by uuid;
+      alter table billing_run_approvals add column approved_at timestamptz, add column approved_by text;
+      create table document_verifications(document_type text,document_id uuid,entries jsonb);
+      create function public.current_role() returns text language sql as $$ select current_setting('app.role',true) $$;
+      create function public.queue_document_review_push(p_type text,p_id uuid) returns void language plpgsql as $$ begin raise exception 'Historical balance must not queue invoice notifications'; end $$;
+    `);
+    await db.exec(readFileSync('supabase/migrations/20261207074112_historical_billing_balances.sql','utf8'));
+    const insert = (run: string, provenance: unknown) => db.query(`insert into billing_preview_runs(id,kind,period,snapshot,created_by,historical_balance)
+      values($1,'rental','2025-11','{"testMode":true,"lines":[{"accountId":"rental-1","name":"Synthetic Company","billNo":"","amount":450,"description":"Historical Rental November 2025"}]}',$2,$3)`,[run,admin,provenance]);
+    const provenance = {confirmed_by:admin,confirmed_at:'2026-12-07T07:00:00Z',source:'Owner confirmed outstanding; synthetic fixture'};
+    await expect(insert(id(101),{...provenance,source:null})).rejects.toThrow();
+    await insert(historical,provenance);
+    await expect(db.query('update billing_preview_runs set snapshot=\'{}\' where id=$1',[historical])).rejects.toThrow('immutable');
+    await expect(db.query('delete from billing_preview_runs where id=$1',[historical])).rejects.toThrow('immutable');
+    await expect(db.query('insert into billing_run_approvals(run_id,approved_by_user) values($1,$2)',[historical,james])).rejects.toThrow('separate from invoice approval');
+    await expect(db.query("insert into document_verifications values('billing',$1,'[]')",[historical])).rejects.toThrow('separate from invoice approval');
+    await db.query("select queue_document_review_push('billing',$1)",[historical]);
+    expect((await db.query('select * from billing_run_approvals where run_id=$1',[historical])).rows).toHaveLength(0);
+    await db.exec("grant select on billing_document_index to authenticated;grant insert,select on billing_preview_runs to authenticated;grant select on billing_run_approvals to authenticated;set role authenticated;set app.role='admin'");
+    await expect(insert(id(102),provenance)).rejects.toThrow('confirmed Admin import');
+    expect((await db.query<{approved_at:unknown;historical_balance:unknown}>('select approved_at,historical_balance from billing_document_index where run_id=$1',[historical])).rows[0]).toMatchObject({approved_at:null,historical_balance:provenance});
+    await db.exec("set app.role='maintenance_staff'");
+    expect((await db.query('select * from billing_document_index')).rows).toHaveLength(0);
+    await db.exec('reset role');
+    await addProof(db,110,111,'c');await addProof(db,120,121,'d');await addProof(db,130,131,'e');
+    expect((await db.query('select * from official_receipts')).rows).toHaveLength(0);
+    await db.exec('set role service_role');
+    const receipt=(await verify(110,111,200)).rows[0].receipt;
+    expect(receipt.amount).toBe(200);
+    expect((await verify(110,111,200)).rows[0].receipt.id).toBe(receipt.id);
+    await expect(verify(120,121,251)).rejects.toThrow('exceeds invoice balance');
+    expect((await verify(120,121,250)).rows[0].receipt.amount).toBe(250);
+    await expect(verify(130,131,1)).rejects.toThrow('exceeds invoice balance');
+    expect((await db.query<{paid:number}>('select sum(amount)::int paid from billing_payment_allocations where run_id=$1',[historical])).rows[0].paid).toBe(450);
+    // A plain unapproved snapshot still cannot receive money.
+    await db.exec('reset role');await db.query(`insert into billing_preview_runs(id,kind,period,snapshot,created_by) select $1,kind,period,snapshot,$2 from billing_preview_runs where id=$3`,[id(150),admin,rental]);await db.exec('set role service_role');
+    await expect(verify(130,131,1,id(150))).rejects.toThrow('Only approved invoices');
+  } finally {await db.close();}
+}, 20_000);

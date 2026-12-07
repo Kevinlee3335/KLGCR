@@ -98,7 +98,7 @@ export async function loadPendingBillingCount() {
   const db = await createClient();
   const {count, error} = await db.from("billing_preview_runs")
     .select("id,billing_run_approvals!left(run_id)", {head: true, count: "exact"})
-    .is("billing_run_approvals", null);
+    .is("billing_run_approvals", null).is("historical_balance", null);
   if (error) throw new Error("Billing preview storage is unavailable");
   return count ?? 0;
 }
@@ -111,7 +111,7 @@ export async function loadBillingOverview(canApprove: boolean): Promise<BillingO
 export async function loadBillingHistory(): Promise<BillingRunSummary[]> {
   const db = await createClient();
   const { data, error } = await db.from("billing_preview_runs")
-    .select(runFields).order("created_at", { ascending: false }).limit(50);
+    .select(runFields).is("historical_balance", null).order("created_at", { ascending: false }).limit(50);
   if (error) throw new Error("Billing preview storage is unavailable");
   const runs = (data ?? []) as RunFields[];
   const details = await readRunDetails(db, runs.map(row => row.id));
@@ -120,7 +120,7 @@ export async function loadBillingHistory(): Promise<BillingRunSummary[]> {
 
 export async function loadBillingPack(selector: { id: string } | { kind: BillingSnapshot["kind"]; period: string }): Promise<BillingPack | null> {
   const db = await createClient();
-  const runs = db.from("billing_preview_runs").select(runDetailFields);
+  const runs = db.from("billing_preview_runs").select(runDetailFields).is("historical_balance", null);
   const { data, error } = await ("id" in selector
     ? runs.eq("id", selector.id)
     : runs.eq("kind", selector.kind).eq("period", selector.period)).maybeSingle();
@@ -157,7 +157,7 @@ export async function loadBillingPreviewData(photosLoaded = false) {
   const db = await createClient();
   const [settings, result] = await Promise.all([
     readSettings(db),
-    db.from("billing_preview_runs").select(runDetailFields).order("created_at", { ascending: false }).limit(50),
+    db.from("billing_preview_runs").select(runDetailFields).is("historical_balance", null).order("created_at", { ascending: false }).limit(50),
   ]);
   if (result.error) throw new Error("Billing preview storage is unavailable");
   const runs = (result.data ?? []) as RunRow[];

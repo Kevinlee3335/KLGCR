@@ -150,3 +150,19 @@ it('lets the user change filter before the first list arrives and ignores the ol
   expect(screen.getByRole('button', { name: 'Verified' })).toHaveAttribute('aria-pressed', 'true');
   expect(fetcher.mock.calls.filter(([url]) => url.includes('status=verified'))).toHaveLength(1);
 });
+
+it('allows historical outstanding selection with provenance and no invented invoice or approval', async () => {
+  const historical = {...detail.invoiceOptions[0], approved_at:null, approved_by:null, period:'2025-11', bill_no:'',
+    description:'Bil sewa untuk November 2025 : RM 450.00', amount:450,paid:0,balance:450,
+    historical_balance:{confirmed_by:'owner',confirmed_at:'2026-12-07T07:00:00Z',source:'Owner confirmed old outstanding'}};
+  const {actions}=mockApi({...detail,invoiceOptions:[historical]});
+  render(<PaymentMailVerification initialId={item.id}/>);
+  await screen.findByText(historical.description);
+  expect(screen.getByText(historical.historical_balance.source)).toBeInTheDocument();
+  expect(screen.queryByText('Awaiting approval')).not.toBeInTheDocument();
+  expect(screen.queryByRole('link',{name:/RENT-SEP/})).not.toBeInTheDocument();
+  const checkbox=screen.getByRole('checkbox',{name:/Select.*Rental.*2025-11/});
+  expect(checkbox).toBeEnabled();fireEvent.click(checkbox);
+  expect(actions).toHaveLength(0);
+  expect(screen.getByRole('button',{name:'Verify & Email Receipt'})).toBeDisabled();
+});
