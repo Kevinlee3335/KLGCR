@@ -2,6 +2,7 @@
 
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { createClient } from "@/lib/supabase/client";
+import {incomingMailEvent, isIncomingMailNotice} from '@/lib/incoming-mail-events';
 
 type AppNotification = {
   id: string;
@@ -88,7 +89,7 @@ export function useNotificationSession(userId: string | null) {
       pendingLoad.current = request;
       try {
         const { data } = await supabase.from("app_notifications")
-          .select("id,title,body,href,created_at,read_at")
+          .select("id,type,title,body,href,created_at,read_at")
           .eq("recipient_id", userId).order("created_at", { ascending: false }).limit(30);
         if (data && active) {
           const items = request.changes.reduce((items, change) => change(items), data as AppNotification[]);
@@ -139,17 +140,25 @@ export function useNotificationSession(userId: string | null) {
     };
     document.addEventListener("visibilitychange", refresh);
     window.addEventListener("focus", refresh);
+    const onMailPush = (event: MessageEvent) => {
+      if (event.data?.type === 'incoming-mail') {
+        window.dispatchEvent(new Event(incomingMailEvent));
+        void load();
+      }
+    };
+    navigator.serviceWorker?.addEventListener?.('message', onMailPush);
     let hasSubscribed = false;
     const channel = supabase.channel(`notifications-${userId}`)
       .on("postgres_changes", { event: "INSERT", schema: "public", table: "app_notifications", filter: `recipient_id=eq.${userId}` }, (event) => {
         if (!active) return;
         const item = event.new as AppNotification;
+        if (isIncomingMailNotice(item.type)) window.dispatchEvent(new Event(incomingMailEvent));
         updateItems(userId, (items) => items.some((entry) => entry.id === item.id) ? items : [item, ...items].slice(0, 30));
         if ("serviceWorker" in navigator && browserPermission() === "granted") {
           void navigator.serviceWorker.ready.then((registration) => {
             if (!active || browserPermission() !== "granted") return;
             return registration.showNotification(item.title, {
-              tag: item.type === "compliance_expiry" ? `compliance-expiry-${item.id}` :
+              tag: item.type === 'incoming_email' ? `incoming-mail-${item.id}` : item.type === "compliance_expiry" ? `compliance-expiry-${item.id}` :
                 item.href.startsWith("/admin/document-review/") ||
                   (item.href.startsWith("/admin/cert-servicing/records/") &&
                     (item.type === "document_verification" || item.type === "document_approval_requested"))
@@ -160,7 +169,10 @@ export function useNotificationSession(userId: string | null) {
         }
       }).subscribe((status) => {
         if (!active || status !== "SUBSCRIBED") return;
-        if (hasSubscribed) void load();
+        if (hasSubscribed) {
+          void load();
+          window.dispatchEvent(new Event(incomingMailEvent));
+        }
         hasSubscribed = true;
       });
     return () => {
@@ -169,6 +181,7 @@ export function useNotificationSession(userId: string | null) {
       if (pendingLoad.current?.owner === userId) pendingLoad.current = null;
       document.removeEventListener("visibilitychange", refresh);
       window.removeEventListener("focus", refresh);
+      navigator.serviceWorker?.removeEventListener?.('message', onMailPush);
       void supabase.removeChannel(channel);
     };
   }, [updateItems, userId]);

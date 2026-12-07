@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { DashboardActionFollowUp } from './dashboard-action-follow-up';
 import type { PaymentMailList } from '@/lib/payment-mail/types';
 import styles from './monitoring-follow-up.module.css';
+import {incomingMailEvent} from '@/lib/incoming-mail-events';
 
 const money = new Intl.NumberFormat('en-MY', { style: 'currency', currency: 'MYR' });
 const receivedDate = new Intl.DateTimeFormat('en-GB', {
@@ -18,6 +19,7 @@ export function PaymentMailFollowUp() {
   useEffect(() => {
     let stopped = false;
     let running = false;
+    let queued = false;
     let controller: AbortController | null = null;
     let deadline: ReturnType<typeof setTimeout> | null = null;
     async function refresh() {
@@ -36,12 +38,18 @@ export function PaymentMailFollowUp() {
         if (!stopped) { setData(result); setError(false); }
       } catch {
         if (!stopped) setError(true);
-      } finally { if (deadline) clearTimeout(deadline); running = false; }
+      } finally {
+        if (deadline) clearTimeout(deadline);
+        running = false;
+        if (queued && !stopped) { queued = false; void refresh(); }
+      }
     }
+    const onMail = () => { if (running) queued = true; else void refresh(); };
     void refresh();
     const interval = window.setInterval(refresh, 30_000);
     window.addEventListener('focus', refresh);
     document.addEventListener('visibilitychange', refresh);
+    window.addEventListener(incomingMailEvent, onMail);
     return () => {
       stopped = true;
       controller?.abort();
@@ -49,6 +57,7 @@ export function PaymentMailFollowUp() {
       window.clearInterval(interval);
       window.removeEventListener('focus', refresh);
       document.removeEventListener('visibilitychange', refresh);
+      window.removeEventListener(incomingMailEvent, onMail);
     };
   }, []);
 

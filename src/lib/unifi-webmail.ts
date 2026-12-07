@@ -1,5 +1,6 @@
 import { ImapFlow, type MessageStructureObject } from 'imapflow';
 import { dispatchDocumentReviewPushes } from './document-review-notifications';
+import {dispatchIncomingMailPushes} from './incoming-mail-notifications';
 import { unifiBillAccount, unifiBillingMonth, unifiFirstBillingMonth, unifiFirstPage, unifiInvoiceDetails, unifiWebmailPdfLimit } from './unifi-invoice-pdf';
 import { listUnifiInvoices, storeUnifiInvoice } from './unifi-invoices';
 import { loadUnifiWebmailPassword, recordUnifiWebmailCheck, unifiWebmailAddress, unifiWebmailHost } from './unifi-webmail-connection';
@@ -67,6 +68,7 @@ export async function syncUnifiWebmail() {
     await recordUnifiWebmailCheck(result.needsReview
       ? `${result.needsReview} invoice attachment(s) could not be imported. ${result.failures.slice(0, 5).join(' ')}`
       : null, true);
+    await dispatchIncomingMailPushes().catch(() => console.error('Incoming email phone alerts pending retry'));
     return result;
   } catch (error) {
     await recordUnifiWebmailCheck('Could not check Webmail. Verify the mailbox connection and try again.', false).catch(() => {});

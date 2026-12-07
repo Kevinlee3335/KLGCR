@@ -58,6 +58,14 @@ jobs:
       - name: Check rental, approvals, email, supplier PDFs and membership
         run: |
           npm test -- --maxWorkers=2 --testTimeout=15000 \
+            src/lib/incoming-mail-notifications.database.test.ts \
+            src/lib/incoming-mail-notifications.test.ts \
+            src/components/incoming-mail-dashboard-refresh.test.tsx \
+            src/components/incoming-mail-follow-up.test.tsx \
+            src/components/payment-mail-follow-up.test.tsx \
+            src/components/notification-bell.test.tsx \
+            src/lib/incoming-mail-worker.test.ts \
+            src/app/api/cron/incoming-mail-notifications/route.test.ts \
             src/lib/payment-mail/extract.test.ts \
             src/lib/payment-mail/reread.test.ts \
             src/lib/payment-mail/reread.database.test.ts \
