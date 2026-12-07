@@ -17,13 +17,13 @@ describe('billing preview authorization',()=>{
  it.each(['admin','management_viewer'])('rejects cross-origin writes for %s',async role=>{mocks.profile={id:'test',role,full_name:'Test'};const req=new NextRequest('https://example.test/api/billing-preview',{method:'POST',headers:{origin:'https://other.test'},body:'{}'});expect((await POST(req)).status).toBe(403);expect(mocks.db).not.toHaveBeenCalled()});
 });
 describe('billing read failures',()=>{beforeEach(()=>vi.stubEnv('BILLING_DISABLED','false'));
- it('returns JSON when stored meter fields are incomplete',async()=>{vi.stubEnv('VERCEL_ENV','preview');vi.stubEnv('VERCEL_GIT_COMMIT_REF','feature/rental-utility-billing-test');mocks.profile={id:'test',role:'admin',full_name:'Test'};mocks.db.mockResolvedValue({from:()=>({select(){return this},eq(){return this},order(){return this},single:async()=>({data:{config:{utilityAccounts:[{meters:[{photo:'data:image/jpeg;base64,YQ=='}]}]},revision:1},error:null}),limit:async()=>({data:[],error:null})})});const response=await GET(new NextRequest('https://example.test/api/billing-preview'));expect(response.status).toBe(422);expect((await response.json()).error).toMatch(/repair/)});
+ it('returns JSON when stored meter fields are incomplete',async()=>{vi.stubEnv('VERCEL_ENV','preview');vi.stubEnv('VERCEL_GIT_COMMIT_REF','feature/rental-utility-billing-test');mocks.profile={id:'test',role:'admin',full_name:'Test'};mocks.db.mockResolvedValue({from:()=>({select(){return this},is(){return this},eq(){return this},order(){return this},single:async()=>({data:{config:{utilityAccounts:[{meters:[{photo:'data:image/jpeg;base64,YQ=='}]}]},revision:1},error:null}),limit:async()=>({data:[],error:null})})});const response=await GET(new NextRequest('https://example.test/api/billing-preview'));expect(response.status).toBe(422);expect((await response.json()).error).toMatch(/repair/)});
  it('returns JSON when database access throws',async()=>{mocks.db.mockRejectedValueOnce(Error('Connection unavailable'));const response=await GET(new NextRequest('https://example.test/api/billing-preview'));expect(response.status).toBe(503);expect((await response.json()).error).toMatch(/load billing/)});
 });
 describe('deferred meter photos',()=>{
  async function setup(){vi.stubEnv('VERCEL_ENV','preview');vi.stubEnv('VERCEL_GIT_COMMIT_REF','feature/rental-utility-billing-test');mocks.profile={id:'test',role:'admin',full_name:'Test'};const {configSchema,defaultBillingConfig}=await import('@/lib/billing-preview');const fixture=(await import('@/lib/billing-preview-fixture.json')).default;const config=configSchema.parse({...defaultBillingConfig,...fixture});config.utilityAccounts[0].meters[0].photo='data:image/jpeg;base64,YQ==';config.utilityAccounts[0].meters[0].previousPhoto='data:image/jpeg;base64,Yg==';return config}
- it('omits photo bytes initially and returns them only when requested',async()=>{const config=await setup();mocks.db.mockResolvedValue({from:()=>({select(){return this},eq(){return this},order(){return this},single:async()=>({data:{config,revision:1},error:null}),limit:async()=>({data:[],error:null})})});const first=await(await GET(new NextRequest('https://example.test/api/billing-preview'))).json();expect(first.photosLoaded).toBe(false);expect(first.config.utilityAccounts[0].meters[0].photo).toBeUndefined();const full=await(await GET(new NextRequest('https://example.test/api/billing-preview?photos=1'))).json();expect(full.photosLoaded).toBe(true);expect(full.config.utilityAccounts[0].meters[0].photo).toBe('data:image/jpeg;base64,YQ==')});
- it('preserves both photos when saving metadata before loading photos',async()=>{const original=await setup();const incoming=structuredClone(original);delete incoming.utilityAccounts[0].meters[0].photo;delete incoming.utilityAccounts[0].meters[0].previousPhoto;incoming.tenants[0].rent=900;let written:{config:import("@/lib/billing-preview").BillingConfig}|undefined;mocks.db.mockResolvedValue({from:()=>({select(){return this},eq(){return this},single:async()=>({data:{config:original},error:null}),update(v:unknown){written=v as {config:import("@/lib/billing-preview").BillingConfig};return this},maybeSingle:async()=>({data:{revision:2},error:null})})});const response=await POST(new NextRequest('https://example.test/api/billing-preview',{method:'POST',headers:{origin:'https://example.test'},body:JSON.stringify({action:'save',config:incoming,preservePhotos:true,revision:1})}));expect(response.status).toBe(200);expect(written!.config.tenants[0].rent).toBe(900);expect(written!.config.utilityAccounts[0].meters[0].photo).toBe('data:image/jpeg;base64,YQ==');expect(written!.config.utilityAccounts[0].meters[0].previousPhoto).toBe('data:image/jpeg;base64,Yg==')});
+ it('omits photo bytes initially and returns them only when requested',async()=>{const config=await setup();mocks.db.mockResolvedValue({from:()=>({select(){return this},is(){return this},eq(){return this},order(){return this},single:async()=>({data:{config,revision:1},error:null}),limit:async()=>({data:[],error:null})})});const first=await(await GET(new NextRequest('https://example.test/api/billing-preview'))).json();expect(first.photosLoaded).toBe(false);expect(first.config.utilityAccounts[0].meters[0].photo).toBeUndefined();const full=await(await GET(new NextRequest('https://example.test/api/billing-preview?photos=1'))).json();expect(full.photosLoaded).toBe(true);expect(full.config.utilityAccounts[0].meters[0].photo).toBe('data:image/jpeg;base64,YQ==')});
+ it('preserves both photos when saving metadata before loading photos',async()=>{const original=await setup();const incoming=structuredClone(original);delete incoming.utilityAccounts[0].meters[0].photo;delete incoming.utilityAccounts[0].meters[0].previousPhoto;incoming.tenants[0].rent=900;let written:{config:import("@/lib/billing-preview").BillingConfig}|undefined;mocks.db.mockResolvedValue({from:()=>({select(){return this},is(){return this},eq(){return this},single:async()=>({data:{config:original},error:null}),update(v:unknown){written=v as {config:import("@/lib/billing-preview").BillingConfig};return this},maybeSingle:async()=>({data:{revision:2},error:null})})});const response=await POST(new NextRequest('https://example.test/api/billing-preview',{method:'POST',headers:{origin:'https://example.test'},body:JSON.stringify({action:'save',config:incoming,preservePhotos:true,revision:1})}));expect(response.status).toBe(200);expect(written!.config.tenants[0].rent).toBe(900);expect(written!.config.utilityAccounts[0].meters[0].photo).toBe('data:image/jpeg;base64,YQ==');expect(written!.config.utilityAccounts[0].meters[0].previousPhoto).toBe('data:image/jpeg;base64,Yg==')});
  it('replaces only the selected meter photo and keeps the other evidence by account',async()=>{
   const original=await setup();
   const first=original.utilityAccounts[0], second=original.utilityAccounts[1];
@@ -35,7 +35,7 @@ describe('deferred meter photos',()=>{
   incoming.utilityAccounts[1].meters[0].photo='data:image/jpeg;base64,ZQ==';
   let written:typeof original|undefined;
   mocks.db.mockResolvedValue({from:()=>({
-   select(){return this},eq(){return this},
+   select(){return this},is(){return this},eq(){return this},
    single:async()=>({data:{config:original},error:null}),
    update(value:{config:typeof original}){written=value.config;return this},
    maybeSingle:async()=>({data:{revision:2},error:null}),
@@ -62,7 +62,7 @@ describe('confirmed utilities submission',()=>{
   config.utilityAccounts.forEach(a=>a.meters.forEach(m=>{m.confirmed=true}));
   let inserted:Record<string,unknown>|undefined;
   mocks.profile={id:'test',role:'admin',full_name:'Kevin'};
-  mocks.db.mockResolvedValue({from:(table:string)=>({select(){return this},eq(){return this},insert(value:Record<string,unknown>){inserted=value;return this},maybeSingle:async()=>({data:null,error:null}),single:async()=>({data:table==='billing_preview_settings'?{config}:{id:'saved-pack'},error:null})})});
+  mocks.db.mockResolvedValue({from:(table:string)=>({select(){return this},is(){return this},eq(){return this},insert(value:Record<string,unknown>){inserted=value;return this},maybeSingle:async()=>({data:null,error:null}),single:async()=>({data:table==='billing_preview_settings'?{config}:{id:'saved-pack'},error:null})})});
   const response=await POST(new NextRequest('https://example.test/api/billing-preview',{method:'POST',headers:{origin:'https://example.test'},body:JSON.stringify({action:'submit',kind:'utility',period:config.utilityPeriod})}));
   expect(response.status).toBe(200);expect(inserted?.issue_date).toBe(malaysiaClock().date);
   expect(await response.json()).toMatchObject({id:'saved-pack',reviewStatus:'Pending Fikri and Kevin Verification'});
@@ -73,7 +73,7 @@ describe('confirmed utilities submission',()=>{
   const config=configSchema.parse({...defaultBillingConfig,...(await import('@/lib/billing-preview-fixture.json')).default});
   config.utilityAccounts[0].meters[0].confirmed=false;
   const insert=vi.fn();mocks.profile={id:'test',role:'admin',full_name:'Kevin'};
-  mocks.db.mockResolvedValue({from:()=>({select(){return this},eq(){return this},maybeSingle:async()=>({data:null,error:null}),single:async()=>({data:{config},error:null}),insert})});
+  mocks.db.mockResolvedValue({from:()=>({select(){return this},is(){return this},eq(){return this},maybeSingle:async()=>({data:null,error:null}),single:async()=>({data:{config},error:null}),insert})});
   const response=await POST(new NextRequest('https://example.test/api/billing-preview',{method:'POST',headers:{origin:'https://example.test'},body:JSON.stringify({action:'submit',kind:'utility',period:config.utilityPeriod})}));
   expect(response.status).toBe(400);expect((await response.json()).error).toMatch(/confirm every meter/);expect(insert).not.toHaveBeenCalled();
  });
@@ -165,7 +165,7 @@ describe("on-demand billing views", () => {
   const {config} = await setup();
   mocks.admin.mockReturnValue({rpc:vi.fn().mockResolvedValue({data:{period:config.utilityPeriod,revision:8,utilityAccounts:config.utilityAccounts}})});
   mocks.db.mockResolvedValue({from:() => ({
-   select(){return this},eq(){return this},single:async () => ({data:null,error:{code:"42501"}}),
+   select(){return this},is(){return this},eq(){return this},single:async () => ({data:null,error:{code:"42501"}}),
   })});
   const response = await GET(request("view=overview"));
   expect(response.status).toBe(503);
@@ -176,9 +176,10 @@ describe("on-demand billing views", () => {
   const { config } = await setup();
   const { BILLING_APPROVER_ID } = await import("@/lib/billing-approval");
   mocks.profile = { id: BILLING_APPROVER_ID, role: "admin", full_name: "James" };
-  const count = vi.fn(() => ({ is: async () => ({ count: 3, error: null }) }));
+  const count = vi.fn(() => ({ is() { return this; }, then(resolve: (value: unknown) => unknown) { return Promise.resolve({count:3,error:null}).then(resolve); } }));
   mocks.db.mockResolvedValue({ from: (table: string) => table === "billing_preview_runs" ? { select: count } : {
    select() { return this; },
+   is() { return this; },
    eq() { return this; },
    single: async () => ({ data: { config, revision: 18 }, error: null }),
   } });
@@ -195,6 +196,7 @@ describe("on-demand billing views", () => {
   const selectRuns = vi.fn((columns: string) => {
    expect(columns).not.toContain("snapshot");
    return {
+    is() { return this; },
     order() { return this; },
     limit: async () => ({ data: [fields, { ...fields, id: otherPackId }], error: null }),
    };
@@ -209,6 +211,7 @@ describe("on-demand billing views", () => {
   };
   mocks.db.mockResolvedValue({ from: (table: string) => table === "billing_preview_runs" ? { select: selectRuns } : {
    select() { return this; },
+   is() { return this; },
    eq() { return this; },
    in: async () => ({ data: related[table], error: null }),
   } });
@@ -242,10 +245,12 @@ describe("on-demand billing views", () => {
   const filtered: string[][] = [];
   mocks.db.mockResolvedValue({ from: (table: string) => table === "billing_preview_runs" ? {
    select() { return this; },
+   is() { return this; },
    eq(key: string, value: string) { filtered.push([key, value]); return this; },
    maybeSingle: async () => ({ data: { ...fields, snapshot }, error: null }),
   } : {
    select() { return this; },
+   is() { return this; },
    eq() { return this; },
    in: async () => ({
     data: table === "billing_run_approvals" ? [approval]
@@ -266,6 +271,7 @@ describe("on-demand billing views", () => {
   await setup();
   mocks.db.mockClear().mockResolvedValue({ from: () => ({
    select() { return this; },
+   is() { return this; },
    eq() { return this; },
    maybeSingle: async () => ({ data: null, error: null }),
   }) });
@@ -353,7 +359,7 @@ describe('rental-only save and submission',()=>{
 });
 
 it('opens an existing fixed pack before loading changed current settings',async()=>{
- mocks.profile={id:'test',role:'admin',full_name:'Kevin'};const from=vi.fn(()=>({select(){return this},eq(){return this},maybeSingle:async()=>({data:{id:'saved-original'},error:null})}));mocks.db.mockResolvedValue({from});
+ mocks.profile={id:'test',role:'admin',full_name:'Kevin'};const from=vi.fn(()=>({select(){return this},is(){return this},eq(){return this},maybeSingle:async()=>({data:{id:'saved-original'},error:null})}));mocks.db.mockResolvedValue({from});
  const response=await POST(new NextRequest('https://example.test/api/billing-preview',{method:'POST',headers:{origin:'https://example.test'},body:JSON.stringify({action:'submit',kind:'utility',period:'2026-12'})}));
  expect(await response.json()).toMatchObject({existing:true,id:'saved-original'});expect(from.mock.calls).toEqual([['billing_preview_runs']]);
 });

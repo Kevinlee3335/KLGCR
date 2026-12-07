@@ -1,4 +1,5 @@
 import {cache} from 'react';
+import {billingPaymentEligible} from '@/lib/billing-documents';
 import {getSessionProfile} from '@/lib/auth';
 import {createAdminClient} from '@/lib/supabase/admin';
 import {loadBillingAccountDirectory, loadBillingDocumentRecords} from '@/lib/billing-document-queries';
@@ -87,7 +88,7 @@ export async function loadPaymentMailItem(id: string): Promise<PaymentMailItem> 
 async function invoiceOptions(company: PaymentMailCompany | undefined): Promise<PaymentMailInvoice[]> {
   if (!company) return [];
   const docs = await Promise.all(company.accounts.map(account => loadBillingDocumentRecords(account.kind, account.account_key)));
-  const invoices = docs.flat().filter(doc => doc.approved_at);
+  const invoices = docs.flat().filter(billingPaymentEligible);
   const runIds = [...new Set(invoices.map(doc => doc.run_id))];
   const totals = new Map<string, number>();
   const formalInvoices = new Map<string, {packageId: string; number: string | null}>();

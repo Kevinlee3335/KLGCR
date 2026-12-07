@@ -20,7 +20,7 @@ export async function pendingDocumentReviews(userId:string):Promise<ReviewDocume
  const clock=malaysiaClock();
  const period=clock.date.slice(0,7);
  const db=createAdminClient();
- const billingReviews=()=>db.from('billing_preview_runs').select('id,kind,period,total,billing_run_approvals!left(run_id)').is('billing_run_approvals',null).order('period').order('id');
+ const billingReviews=()=>db.from('billing_preview_runs').select('id,kind,period,total,billing_run_approvals!left(run_id)').is('billing_run_approvals',null).is('historical_balance',null).order('period').order('id');
  const reviewStages=()=>db.from('document_verifications').select('document_type,document_id,entries');
 
  async function ensureRentalForVerifier(){

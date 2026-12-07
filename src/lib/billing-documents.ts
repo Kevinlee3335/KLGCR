@@ -1,5 +1,5 @@
 export type BillingDocumentKind='rental'|'utility';
-export type BillingDocumentRecord={run_id:string;line_index:number;kind:BillingDocumentKind;period:string;issue_date:string;created_at:string;account_key:string;account_name:string;bill_no:string;amount:number;description:string;approved_at:string|null;approved_by:string|null};
+export type BillingDocumentRecord={run_id:string;line_index:number;kind:BillingDocumentKind;period:string;issue_date:string;created_at:string;account_key:string;account_name:string;bill_no:string;amount:number;description:string;approved_at:string|null;approved_by:string|null;historical_balance?:{confirmed_by:string;confirmed_at:string;source:string}|null};
 export type BillingAccountDirectory={kind:BillingDocumentKind;account_key:string;account_name:string;detail:string};
 export type BillingDocumentFolder={key:string;name:string;detail:string;count:number;approved:number;latestPeriod:string;aliases:string[]};
 export function isBillingDocumentKind(kind:string):kind is BillingDocumentKind{return kind==='rental'||kind==='utility'}
@@ -17,3 +17,5 @@ export function billingDocumentFolders(kind:BillingDocumentKind,directory:Billin
  return [...folders.values()].sort((a,b)=>a.name.localeCompare(b.name)||a.key.localeCompare(b.key));
 }
 export function billingFolderMatches(folder:BillingDocumentFolder,query:string){const text=[folder.name,folder.detail,...folder.aliases].join(' ').toLowerCase();return query.trim().toLowerCase().split(/\s+/).every(term=>text.includes(term))}
+
+export function billingPaymentEligible(doc: Pick<BillingDocumentRecord,'approved_at'|'historical_balance'>){return Boolean(doc.approved_at||doc.historical_balance);}

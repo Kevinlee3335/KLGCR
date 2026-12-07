@@ -3,6 +3,7 @@
 import { Suspense, use, useEffect, useRef, useState, type ReactNode } from 'react';
 import { DirectPageLink } from "@/components/direct-page-link";
 import { AlertCircle, ArrowLeft, ArrowUpRight, CheckCircle2, FileText, Inbox, Mail, RefreshCw, ShieldCheck } from 'lucide-react';
+import { billingPaymentEligible } from '@/lib/billing-documents';
 import type { OfficialReceipt } from '@/lib/official-receipt';
 import type { PaymentMailDetail, PaymentMailItem, PaymentMailList } from '@/lib/payment-mail/types';
 import { PaymentMailConnection } from './payment-mail-connection';
@@ -258,7 +259,7 @@ function PaymentReview({ id, onChanged, onOpen }: { id: string; onChanged: () =>
   const allocatedCents = selected.reduce((sum, invoice) => sum + (cents(allocations[invoiceKey(invoice)]) || 0), 0);
   const badAllocation = selected.find(invoice => {
     const value = cents(allocations[invoiceKey(invoice)]);
-    return value == null || value <= 0 || value > Math.round(Number(invoice.balance) * 100) || !invoice.approved_at;
+    return value == null || value <= 0 || value > Math.round(Number(invoice.balance) * 100) || !billingPaymentEligible(invoice);
   });
   const remaining = amountCents == null ? null : amountCents - allocatedCents;
   const requirements = [
@@ -366,11 +367,11 @@ function PaymentReview({ id, onChanged, onOpen }: { id: string; onChanged: () =>
           {invoiceLoading ? <p className={styles.loading}>Loading unpaid invoices…</p> : invoices.length ? <div className={styles.tableWrap} role="region" aria-label="Unpaid invoice allocations" tabIndex={0}><table className={`${styles.table} ${styles.invoiceTable}`}><thead><tr><th scope="col"><span className={styles.hidden}>Pay invoice</span></th><th scope="col">Company / invoice</th><th scope="col">Unpaid balance</th><th scope="col">Allocate (RM)</th></tr></thead><tbody>{invoices.map(invoice => {
             const key = invoiceKey(invoice);
             const checked = allocations[key] !== undefined;
-            const eligible = Boolean(invoice.approved_at) && Number(invoice.balance) > 0;
+            const eligible = billingPaymentEligible(invoice) && Number(invoice.balance) > 0;
             const pdfUrl = invoice.customer_package_id
               ? `/api/billing-preview/customer-invoices?pdf=${encodeURIComponent(invoice.customer_package_id)}`
               : `/api/billing-documents/${encodeURIComponent(invoice.run_id)}/${invoice.line_index}`;
-            return <tr key={key}><td><input type="checkbox" checked={checked} disabled={Boolean(busy) || !eligible} onChange={event => toggleInvoice(invoice, event.target.checked)} aria-label={`Select ${invoice.account_name} ${invoice.kind === 'rental' ? 'Rental' : 'Utilities'} ${invoice.period} ${invoice.bill_no}`} /></td><td><strong>{invoice.account_name}</strong><small>{invoice.kind === 'rental' ? 'Rental' : 'Utilities'} · {invoice.period}</small><a className={styles.link} href={pdfUrl} target="_blank" rel="noopener noreferrer">{invoice.bill_no}<ArrowUpRight size={12} aria-hidden="true" /></a>{!invoice.approved_at && <small>Awaiting approval</small>}</td><td className={styles.number}><span className={styles.balance}>{money.format(Number(invoice.balance))}</span><small>Billed {money.format(Number(invoice.amount))}</small>{Number(invoice.paid) > 0 && <small>Paid {money.format(Number(invoice.paid))}</small>}</td><td>{checked ? <input className={styles.input} type="number" min="0.01" max={Number(invoice.balance)} step="0.01" inputMode="decimal" required aria-label={`Allocation for ${invoice.bill_no}`} value={allocations[key]} disabled={Boolean(busy)} onChange={event => { setAllocations(previous => ({ ...previous, [key]: event.target.value })); resetConfirmations(); }} /> : <span className={styles.subtle}>—</span>}</td></tr>;
+            return <tr key={key}><td><input type="checkbox" checked={checked} disabled={Boolean(busy) || !eligible} onChange={event => toggleInvoice(invoice, event.target.checked)} aria-label={`Select ${invoice.account_name} ${invoice.kind === 'rental' ? 'Rental' : 'Utilities'} ${invoice.period} ${invoice.bill_no}`} /></td><td><strong>{invoice.account_name}</strong><small>{invoice.kind === 'rental' ? 'Rental' : 'Utilities'} · {invoice.period}</small><small>{invoice.description}</small>{invoice.historical_balance ? <><small>Historical outstanding · {invoice.bill_no || 'No original invoice number supplied'}</small><small>{invoice.historical_balance.source}</small></> : <a className={styles.link} href={pdfUrl} target="_blank" rel="noopener noreferrer">{invoice.bill_no}<ArrowUpRight size={12} aria-hidden="true" /></a>}{!billingPaymentEligible(invoice) && <small>Awaiting approval</small>}</td><td className={styles.number}><span className={styles.balance}>{money.format(Number(invoice.balance))}</span><small>Billed {money.format(Number(invoice.amount))}</small>{Number(invoice.paid) > 0 && <small>Paid {money.format(Number(invoice.paid))}</small>}</td><td>{checked ? <input className={styles.input} type="number" min="0.01" max={Number(invoice.balance)} step="0.01" inputMode="decimal" required aria-label={`Allocation for ${invoice.bill_no}`} value={allocations[key]} disabled={Boolean(busy)} onChange={event => { setAllocations(previous => ({ ...previous, [key]: event.target.value })); resetConfirmations(); }} /> : <span className={styles.subtle}>—</span>}</td></tr>;
           })}</tbody></table></div> : <p className={styles.empty}>{companyKey ? 'No unpaid invoices are available for this registered contact.' : 'Select a company contact to load its invoices.'}</p>}
           <div className={styles.allocationSummary}><span>Bank received<strong>{amountCents == null ? 'Not entered' : money.format(amountCents / 100)}</strong></span><span>Allocated<strong>{money.format(allocatedCents / 100)}</strong></span><span data-error={remaining !== null && remaining !== 0}>Difference<strong>{remaining == null ? '—' : money.format(remaining / 100)}</strong></span></div>
           <div className={styles.cardBody}>

@@ -76,7 +76,7 @@ const objectPath = (id: string) => `${id}.pdf`;
 async function approvedLines(period: string): Promise<ApprovedLine[]> {
   const db = createAdminClient();
   const [runs, contacts] = await Promise.all([
-    db.from('billing_preview_runs').select('id,kind,snapshot').eq('period', period).in('kind', ['rental', 'utility']),
+    db.from('billing_preview_runs').select('id,kind,snapshot').is('historical_balance',null).eq('period', period).in('kind', ['rental', 'utility']),
     db.from('billing_payment_contacts').select('kind,account_key,email'),
   ]);
   if (runs.error || contacts.error) throw new CustomerInvoiceError('Unable to load approved invoices and registered contacts.', 503);
