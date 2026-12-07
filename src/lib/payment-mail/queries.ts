@@ -52,7 +52,7 @@ function decorateItem<T extends Omit<PaymentMailListItem, 'suggested_company_nam
   };
 }
 
-const attachmentMetadata = 'id,message_id,gmail_part_id,filename,mime_type,size_bytes,content_hash,storage_path,status,created_at';
+const attachmentMetadata = 'id,message_id,gmail_part_id,filename,mime_type,size_bytes,content_hash,storage_path,status,created_at,extraction_details';
 const listFields = 'id,sender_email,subject,received_at,status,suggested_company_key,suggested_amount,suggested_reference,review_reasons';
 
 export async function loadPaymentMailList(input: {status?: PaymentMailListStatus; limit?: number; offset?: number} = {}): Promise<PaymentMailList> {
