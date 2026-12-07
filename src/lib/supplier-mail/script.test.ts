@@ -25,7 +25,7 @@ function script({fail=false,empty=false,approved=senders}={}){
     getContentText:()=>JSON.stringify(body.op==='config'?{senders:approved}:{ok:true}),
    };
   }},
-  ScriptApp:{getProjectTriggers:()=>[],newTrigger:(name:string)=>({timeBased:()=>({everyMinutes:()=>({create:()=>triggers.push(name)})})})},
+  ScriptApp:{getProjectTriggers:()=>[],newTrigger:(name:string)=>({timeBased:()=>({everyMinutes:(minutes:number)=>{expect(minutes).toBe(5);return {create:()=>triggers.push(name)};}})})},
  });
  vm.runInContext(readFileSync('public/supplier-mail/sync.gs','utf8'),ctx);
  return {ctx,props,posts,queries,triggers};

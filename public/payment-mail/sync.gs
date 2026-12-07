@@ -8,7 +8,7 @@ function installPaymentMail() {
   checkPaymentMailbox_();
   syncPaymentMail();
   if (!ScriptApp.getProjectTriggers().some(function(trigger) { return trigger.getHandlerFunction() === 'syncPaymentMail'; })) {
-    ScriptApp.newTrigger('syncPaymentMail').timeBased().everyMinutes(15).create();
+    ScriptApp.newTrigger('syncPaymentMail').timeBased().everyMinutes(5).create();
   }
 }
 

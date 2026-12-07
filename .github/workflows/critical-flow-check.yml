@@ -9,6 +9,8 @@ on:
       - 'src/test/**'
       - 'supabase/**'
       - 'public/**/gateway*.gs'
+      - 'public/payment-mail/**'
+      - 'public/supplier-mail/**'
       - 'public/billing/**'
       - 'package.json'
       - 'package-lock.json'
@@ -26,6 +28,8 @@ on:
       - 'src/test/**'
       - 'supabase/**'
       - 'public/**/gateway*.gs'
+      - 'public/payment-mail/**'
+      - 'public/supplier-mail/**'
       - 'public/billing/**'
       - 'package.json'
       - 'package-lock.json'
@@ -59,6 +63,10 @@ jobs:
         run: |
           npm test -- --maxWorkers=2 --testTimeout=15000 \
             src/lib/incoming-mail-notifications.database.test.ts \
+            src/lib/scheduled-mail-checks.database.test.ts \
+            src/lib/mail-check-schedules.test.ts \
+            src/lib/supplier-mail/script.test.ts \
+            src/app/api/cron/unifi-invoices/route.test.ts \
             src/lib/incoming-mail-notifications.test.ts \
             src/components/incoming-mail-dashboard-refresh.test.tsx \
             src/components/incoming-mail-follow-up.test.tsx \
