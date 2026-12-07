@@ -138,7 +138,8 @@ it('uses the initial authorized list once and refreshes it on demand', async () 
 
 it('lets the user change filter before the first list arrives and ignores the old pending result', async () => {
   const { fetcher } = mockApi();
-  const server = Promise.withResolvers<PaymentInboxSnapshot>();
+  let resolveServer!: (value:PaymentInboxSnapshot)=>void;
+  const server = {promise:new Promise<PaymentInboxSnapshot>(resolve=>{resolveServer=resolve;}),resolve:(value:PaymentInboxSnapshot)=>resolveServer(value)};
   await act(async () => { render(<PaymentMailVerification initialInbox={server.promise} />); });
   expect(screen.getByRole('button', { name: 'Refresh' })).toBeEnabled();
   fireEvent(window, new Event('focus'));
