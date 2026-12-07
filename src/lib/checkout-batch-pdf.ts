@@ -1,3 +1,4 @@
+import {checkoutDefectStatusLabel} from "./checkouts";
 import { checkoutPdfDefectTitle } from "./checkout-pdf-import";
 import {PDFDocument,rgb,type PDFFont,type PDFPage} from 'pdf-lib';
 import fontkit from '@pdf-lib/fontkit';
@@ -82,7 +83,7 @@ export async function checkoutBatchPdf(snapshot:BatchSnapshot,kind:'summary'|'de
     if(checkRows.length)table(['Checked item','Original result','Qty','Remark / finding'],checkRows,[155,95,40,width-290]);
    }
    const findings=batchRoomDefectGroups(snapshot,room.id);
-   section('Defect register');table(['Defect / source','Status','Rectified by / at'],findings.operational.map(d=>[checkoutPdfDefectTitle({description:d.description,utmspace_pdf_source:d.utmspace_pdf_source})+'\n'+s(d.source),s(d.status),s(d.rectified_by_name)+'\n'+batchDate(d.rectified_at)]),[width-220,80,140]);
+   section('Defect register');table(['Defect / source','Status','Done by / at'],findings.operational.map(d=>[checkoutPdfDefectTitle({description:d.description,utmspace_pdf_source:d.utmspace_pdf_source})+'\n'+s(d.source),checkoutDefectStatusLabel({status:s(d.status),description:s(d.description),work_scope:d.work_scope}),s(d.rectified_by_name)+'\n'+batchDate(d.rectified_at)]),[width-220,80,140]);
    if(findings.utmspaceReference.length){
     section('Original UTMSPACE reference findings');
     paragraph('UTM SPACE furniture findings are retained as original source records and are excluded from KLG maintenance work and repair totals.');

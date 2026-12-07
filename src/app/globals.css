@@ -2880,12 +2880,27 @@ p {
 }
 .defect-list > div {
   display: grid;
-  grid-template-columns: auto 1fr;
+  grid-template-columns: max-content minmax(0, 1fr);
   gap: 5px 11px;
   align-items: center;
   padding: 13px;
   border: 1px solid var(--line);
   border-radius: 11px;
+}
+.defect-list > div > .status-badge {
+  justify-self: start;
+  width: max-content;
+  max-width: 100%;
+  white-space: nowrap;
+}
+.defect-list > div > strong {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.defect-list > div > details {
+  grid-column: 1 / -1;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .defect-list small {
   grid-column: 2;

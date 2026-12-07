@@ -31,3 +31,10 @@ export function checkoutProgress(defects: {description:string;status:string;work
  const completed=repairs.filter(d=>d.status==="rectified").length;
  return {total:repairs.length,completed,remaining:repairs.length-completed,percent:repairs.length?Math.round(completed/repairs.length*100):100};
 }
+
+/** Presentation only: keep stored status, work scope and completion evidence unchanged. */
+export function checkoutDefectStatusLabel(defect: {status:string;description:string;work_scope?:unknown}) {
+ if (defect.status === "rectified") return "Done";
+ if (defect.status === "open") return isHousekeepingDefect(defect) ? "Pending Cleaning" : "Pending Repair";
+ return defect.status;
+}
