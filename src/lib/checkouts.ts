@@ -33,8 +33,8 @@ export function checkoutProgress(defects: {description:string;status:string;work
 }
 
 /** Presentation only: keep stored status, work scope and completion evidence unchanged. */
-export function checkoutDefectStatusLabel(defect: {status:string;description:string;work_scope?:unknown}) {
- if (defect.status === "rectified") return "Done";
+export function checkoutDefectStatusLabel(defect: {status:string;description:string;work_scope?:unknown}, roomStatus?:string) {
+ if (defect.status === "rectified" || (roomStatus === "ready_for_occupancy" && isHousekeepingDefect(defect))) return "Done";
  if (defect.status === "open") return isHousekeepingDefect(defect) ? "Pending Cleaning" : "Pending Repair";
  return defect.status;
 }
