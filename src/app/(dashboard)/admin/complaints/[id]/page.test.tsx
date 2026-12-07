@@ -78,6 +78,7 @@ describe("Complaint Review", () => {
     fireEvent.click(screen.getByRole("button", { name: /Add Another Defect/i }));
     fireEvent.change(screen.getAllByLabelText("Defect Item *")[1], { target: { value: "Door Closer" } });
     expect(screen.getByText("Defect 2")).toBeInTheDocument();
+    expect(screen.getByText("0123456789").closest("a")).toHaveAttribute("href", "https://wa.me/60123456789");
     const payload = document.querySelector<HTMLInputElement>('input[name="defects"]');
     expect(JSON.parse(payload?.value || "[]")).toHaveLength(2);
     fireEvent.click(screen.getAllByRole("button", { name: "Remove" })[1]);

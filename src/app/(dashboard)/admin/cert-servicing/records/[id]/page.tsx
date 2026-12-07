@@ -1,3 +1,4 @@
+import { WhatsAppPhoneLink } from "@/components/whatsapp-phone-link";
 import { FireSafetyCheckingStatuses, type FireSafetyCheckingStatus } from "@/components/fire-safety-checking-status";
 import { ArrowLeft, CalendarDays, ChevronDown, CircleCheck, History, Pencil, Save } from "lucide-react";
 import Link from "next/link";
@@ -296,7 +297,7 @@ export default async function ComplianceDetailPage({
           <h3 id="compliance-details-title" className={styles.groupTitle}>Record details</h3>
           <dl className={styles.dateGrid}>
             <div><dt>Contact</dt><dd>{record.contact_name || "—"}</dd></div>
-            <div><dt>Phone</dt><dd>{record.contact_phone || "—"}</dd></div>
+            <div><dt>Phone</dt><dd><WhatsAppPhoneLink phone={record.contact_phone} fallback="—"/></dd></div>
             <div><dt>Email</dt><dd>{record.contact_email || "—"}</dd></div>
             <div><dt>Frequency</dt><dd>{record.frequency || "—"}</dd></div>
           </dl>

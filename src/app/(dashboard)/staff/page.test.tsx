@@ -16,6 +16,7 @@ function query(result: unknown) {
 const jobQueries: ReturnType<typeof query>[] = [];
 
 let checkoutQuery: ReturnType<typeof query>;
+let appointmentQuery: ReturnType<typeof query>;
 vi.mock("@/lib/supabase/server", () => ({ createClient: vi.fn().mockResolvedValue({ from: vi.fn((table: string) => {
   if (table === "maintenance_jobs") return { select: (columns: string) => {
     if (columns.includes("checkout_note")) return query({ data: [], count: 0, error: null });
@@ -23,6 +24,7 @@ vi.mock("@/lib/supabase/server", () => ({ createClient: vi.fn().mockResolvedValu
     return jobQueries[index].select(columns);
   } };
   if (table === "checkout_rooms") return checkoutQuery;
+  if (table === "appointments") return appointmentQuery;
   return query({ data: [], error: null });
 }) }) }));
 
@@ -44,6 +46,7 @@ describe("staff dashboard", () => {
   beforeEach(() => {
 
     checkoutQuery = query({ data: [], error: null });
+    appointmentQuery = query({ data: [], error: null });
     jobQueries.splice(0, jobQueries.length, query({ data: [{ status: "assigned" }], error: null }),
       query({ data: [], error: null }), query({ data: [], error: null }), query({ data: [], error: null }));
   });
@@ -66,6 +69,14 @@ describe("staff dashboard", () => {
     expect(html).not.toContain("Monitoring Follow-up");
     expect(html).not.toContain("Open assigned rooms");
     for (const jobQuery of jobQueries) expect(jobQuery.select.mock.calls.flat().join()).not.toContain("appointment_required");
+  });
+
+  it("links the resident phone in today’s appointments without changing its display", async () => {
+    appointmentQuery = query({data:[{id:"appointment",job_id:"job",appointment_date:"2026-12-07",appointment_time:"10:00:00",status:"confirmed",complaint:{room_no:"101",category:"Plumbing",complainant_contact:"018 401 5512",room_access_permission:"yes",block:{code:"A"}}}],error:null});
+    const html=await fullPage();
+    expect(html).toContain('href="https://wa.me/60184015512"');
+    expect(html).toContain("018 401 5512");
+    expect(html).toContain('href="/staff/jobs/job"');
   });
 
   it("shows an entry to active checkout repairs for the signed-in maintenance user", async () => {
