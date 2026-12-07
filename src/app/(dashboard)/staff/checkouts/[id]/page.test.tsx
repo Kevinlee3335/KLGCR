@@ -56,3 +56,15 @@ it('denies room details to a cleaner who is not assigned to the room', async () 
  state.room.status = 'cleaning';
  await expect(Page({params:Promise.resolve({id:'room'}),searchParams:Promise.resolve({})})).rejects.toThrow('NOT_FOUND');
 });
+
+it('shows completed housekeeping as Done after the actual room cleaning stage completes',async()=>{
+ state.actor={id:'cleaner',role:'cleaner'};state.room.status='ready_for_occupancy';
+ const {container}=render(await Page({params:Promise.resolve({id:'room'}),searchParams:Promise.resolve({})}));
+ expect(screen.queryByText('Pending Cleaning')).toBeNull();
+ expect(screen.getAllByText('Done')).toHaveLength(6);
+ expect(container.querySelectorAll('.defect-list .status-rectified')).toHaveLength(6);
+ expect(container.querySelectorAll('.defect-list .status-open')).toHaveLength(2);
+ expect(screen.getAllByText('Pending Repair')).toHaveLength(2);
+ expect(container.querySelector('.defect-list')).toHaveTextContent('Fan dirty');
+ expect(screen.queryByRole('button',{name:'Complete Cleaning'})).toBeNull();
+});
