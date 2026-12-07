@@ -43,8 +43,9 @@ it("does not access member records before authorization succeeds",async()=>{
 });
 
 it("renders searchable members while signing private photos in one batch for the list",async()=>{
- const gate=Promise.withResolvers<{data:[]}>();
- mocks.sign.mockReturnValue(gate.promise);
+ let release!: (value: {data:[]}) => void;
+ const gate=new Promise<{data:[]}>((resolve)=>{release=resolve;});
+ mocks.sign.mockReturnValue(gate);
  const page=await GymPage({searchParams:Promise.resolve({})});
  let html='';
  const output=new PassThrough();
@@ -58,5 +59,5 @@ it("renders searchable members while signing private photos in one batch for the
   expect(html).toContain('Find a member');
   expect(mocks.queries.filter(q=>q.table==='memberships')).toHaveLength(3);
   expect(mocks.sign).toHaveBeenCalledOnce();
- } finally {gate.resolve({data:[]});await completed;}
+ } finally {release({data:[]});await completed;}
 });

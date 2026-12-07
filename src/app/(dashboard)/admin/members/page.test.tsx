@@ -31,9 +31,10 @@ async function renderPage(search: { id?: string;month?:string;year?:string;q?:st
 }
 async function renderWhileWaiting(search: { id?: string }, block: (url: URL) => boolean, verify: (html: () => string) => Promise<void>) {
   const fetch = requestDatabase.getMockImplementation()!;
-  const gate = Promise.withResolvers<void>();
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
   requestDatabase.mockImplementation(async (input, init) => {
-    if (block(new URL(input))) await gate.promise;
+    if (block(new URL(input))) await gate;
     return fetch(input, init);
   });
   const page = await MembersPage({ searchParams: Promise.resolve(search) });
@@ -44,7 +45,7 @@ async function renderWhileWaiting(search: { id?: string }, block: (url: URL) => 
     output.on('end', resolve).on('error', reject);
     const stream = renderToPipeableStream(<html><body>{page}</body></html>, { onShellReady: () => stream.pipe(output), onError: reject });
   });
-  try { await verify(() => html); } finally { gate.resolve(); await complete; }
+  try { await verify(() => html); } finally { release(); await complete; }
 }
 
 const memberId = "55e422b3-06b4-4cfa-9ee9-396d02a55f0a";
