@@ -1,5 +1,11 @@
 # Sports committee reports
 
+## Current-month member list — 7 December 2026
+
+Kevin requested that the current-month Member List stay visible on the Sports Committee Reports page. Show the existing names and collection amounts directly under the current-month totals, without a disclosure or an extra click. This replaces the collapsed “View current entries” presentation only. Keep the existing data query, totals, report saving, historical reports, approval and PDF behavior.
+
+Implementation removes the disclosure wrapper and adds the Member List heading. Release and production checks are recorded separately in the project baseline; implementation alone does not establish deployment.
+
 Confirmed by Kevin on 1 December 2026 (Malaysia).
 
 - Keep the original committee form and A4 portrait paper. Print actual member rows without fixed 24/36-row splits or blank padding. Repeat the list header when rows genuinely need another page; wrap long names. A 30-member November report with two recipients fits one page in the local Chromium A4 check.
