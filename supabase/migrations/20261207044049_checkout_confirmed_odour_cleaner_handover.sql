@@ -33,8 +33,9 @@ declare target record; original public.checkout_defects%rowtype; changed public.
 begin
  perform pg_advisory_xact_lock(hashtextextended('checkout-batch-lifecycle',0));
  lock table public.checkout_rooms,public.checkout_defects,public.checkout_paint_tasks in share row exclusive mode;
- select count(*) into planned from public.checkout_defects where id in
- ('806b4f49-3c48-43c8-9019-db2dc1a55482','99aa1e0d-c0c4-4672-863b-338b8080cd0a');
+ select count(*) into planned from public.checkout_defects d join public.checkout_rooms r on r.id=d.checkout_room_id
+ join public.blocks b on b.id=r.block_id where b.code='A' and r.deleted_at is null and r.batch_archived_at is null
+ and ((r.room_no='A724' and d.utmspace_source_id='DF-2026-1177') or (r.room_no='A706' and d.utmspace_source_id='DF-2026-1226'));
  if planned=0 then return;end if;
  if planned<>2 then raise exception 'Reviewed odour records incomplete';end if;
  select id into actor from public.profiles where username='kevinlee3335' and role='admin' and is_active and deleted_at is null;
@@ -42,7 +43,8 @@ begin
  for target in select r.id room_id,r.room_no,r.status,r.cleaner_id,r.deleted_at,r.batch_archived_at,d.id defect_id,
  d.description,d.utmspace_source_id,b.code block_code
  from public.checkout_defects d join public.checkout_rooms r on r.id=d.checkout_room_id join public.blocks b on b.id=r.block_id
- where d.id in ('806b4f49-3c48-43c8-9019-db2dc1a55482','99aa1e0d-c0c4-4672-863b-338b8080cd0a') order by d.id
+ where b.code='A' and r.deleted_at is null and r.batch_archived_at is null
+ and ((r.room_no='A724' and d.utmspace_source_id='DF-2026-1177') or (r.room_no='A706' and d.utmspace_source_id='DF-2026-1226')) order by d.id
  loop
   if target.deleted_at is not null or target.batch_archived_at is not null or target.status<>'verification' or target.cleaner_id is not null
    or target.block_code<>'A' or not
