@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { beforeEach, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({
-  download: vi.fn(), details: vi.fn(), store: vi.fn(), record: vi.fn(), folders: vi.fn(), ids: vi.fn(), opened: vi.fn(),
+  download: vi.fn(), details: vi.fn(), store: vi.fn(), record: vi.fn(), folders: vi.fn(), ids: vi.fn(), opened: vi.fn(), account: vi.fn(), firstPage: vi.fn(),
 }));
 vi.mock('imapflow', () => ({ ImapFlow: class {
   on() {} close() {} async connect() {}
@@ -23,7 +23,7 @@ vi.mock('./unifi-webmail-connection', () => ({
 vi.mock('./unifi-invoices', () => ({ listUnifiInvoices: async () => [], storeUnifiInvoice: mocks.store }));
 vi.mock('./unifi-invoice-pdf', () => ({
   unifiBillingMonth: () => '2026-11', unifiFirstBillingMonth: '2026-09', unifiWebmailPdfLimit: 1000,
-  unifiFirstPage: async (bytes: Uint8Array) => bytes, unifiInvoiceDetails: mocks.details,
+  unifiBillAccount: mocks.account, unifiFirstPage: mocks.firstPage, unifiInvoiceDetails: mocks.details,
 }));
 vi.mock('./unifi-receipt-webmail', () => ({syncUnifiReceiptFolder: async () => ({imported:0,errors:0,remaining:0})}));
 vi.mock('./unifi-receipts', () => ({rematchUnifiReceipts: async () => {}}));
@@ -32,11 +32,23 @@ import { syncUnifiWebmail } from './unifi-webmail';
 beforeEach(() => {
   vi.resetAllMocks();
   mocks.record.mockResolvedValue(undefined);
+  mocks.account.mockReturnValue(null);
+  mocks.firstPage.mockImplementation(async (bytes: Uint8Array) => bytes);
   mocks.folders.mockResolvedValue([{path:'INBOX'}]);
   mocks.ids.mockReturnValue([1,2]);
   mocks.download.mockImplementation(async () => ({ content: (async function* () { yield Buffer.from('pdf'); })() }));
   mocks.store.mockResolvedValue({ id: 'invoice', created: true });
   mocks.details.mockResolvedValue({ period: '2026-11', invoiceNumber: 'INV2', accountNumber: '1043057825', dueDate: '2026-12-13' });
+});
+it('uses the bill account for decryption and rejects a mismatched decrypted account', async () => {
+  mocks.ids.mockReturnValue([2]);
+  mocks.account.mockReturnValue('1043057825');
+  expect(await syncUnifiWebmail()).toMatchObject({ imported: 1, needsReview: 0 });
+  expect(mocks.firstPage).toHaveBeenCalledWith(expect.any(Buffer), '1043057825');
+  mocks.details.mockResolvedValue({ period: '2026-11', invoiceNumber: 'INV2', accountNumber: '1044149019', dueDate: '2026-12-13' });
+  mocks.store.mockClear();
+  expect(await syncUnifiWebmail()).toMatchObject({ imported: 0, needsReview: 1 });
+  expect(mocks.store).not.toHaveBeenCalled();
 });
 it('imports invoices found only in Junk and deduplicates the same invoice across folders',async()=>{
   mocks.folders.mockResolvedValue([{path:'INBOX'},{path:'INBOX.Junk',specialUse:'\\Junk'}]);

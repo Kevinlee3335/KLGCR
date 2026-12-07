@@ -26,11 +26,32 @@ function unifiDueDate(text: string) {
   return Number.isFinite(time) && new Date(time).toISOString().startsWith(date) ? date : null;
 }
 
-export async function unifiFirstPage(bytes: Uint8Array) {
+// Confirmed on 7 Dec 2026 against the two original December bills. This is
+// Unifi's document password rule for K HOTEL, not the Webmail login password.
+export function unifiBillAccount(subject: string) {
+  return subject.normalize('NFKC').match(/\bAccount\s+No\s*:\s*(\d{10})\s*\)/i)?.[1] ?? null;
+}
+
+export async function unifiFirstPage(bytes: Uint8Array, accountNumber?: string | null) {
   if (!bytes.length || bytes.length > unifiWebmailPdfLimit || Buffer.from(bytes.subarray(0, 5)).toString() !== '%PDF-') {
     throw Error('Choose a valid TM Unifi PDF within the file size limit.');
   }
   const original = await PDFDocument.load(bytes, { updateMetadata: false }).catch(() => null);
+  if (!original && accountNumber && /^\d{10}$/.test(accountNumber)) {
+    // Keep the established library/path for ordinary PDFs. Only this scoped
+    // fallback decrypts; ignoring encryption would leave unreadable content.
+    const { PDFDocument: EncryptedPDFDocument, PDFName: EncryptedPDFName } = await import('@cantoo/pdf-lib');
+    const unlocked = await EncryptedPDFDocument.load(bytes, {
+      updateMetadata: false, password: 'kho@' + accountNumber.slice(-4),
+    }).catch(() => null);
+    if (!unlocked?.getPageCount()) throw Error('The invoice PDF could not be unlocked with the confirmed Unifi bill password rule.');
+    const first = await EncryptedPDFDocument.create({ updateMetadata: false });
+    const [page] = await first.copyPages(unlocked, [0]);
+    page.node.delete(EncryptedPDFName.of('AA'));
+    page.node.delete(EncryptedPDFName.of('Annots'));
+    first.addPage(page);
+    return first.save();
+  }
   if (!original?.getPageCount()) throw Error('The invoice PDF cannot be read. Use an unlocked PDF.');
   const first = await PDFDocument.create({ updateMetadata: false });
   const [page] = await first.copyPages(original, [0]);
