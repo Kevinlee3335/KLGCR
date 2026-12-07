@@ -29,7 +29,7 @@ end $$;
 do $correction$
 declare target record; original public.checkout_defects%rowtype; changed public.checkout_defects%rowtype;
  actor uuid; planned integer; old_room jsonb; new_room jsonb;
- reason text:='Kevin corrected 7 December 2026 MYT: A724/A706 odour is Cleaner work, not Maintenance done. Reopen only the odour findings as housekeeping; remove their administrative completion attribution. Do not assign a Cleaner; Mary will assign. Original report and earlier acceptance audit retained.';
+ reason text:='Kevin corrected 7 December 2026 MYT: A724/A706 odour is Cleaner work, not Maintenance done. Reopen only the odour findings as housekeeping; remove their administrative completion attribution. Do not create or change any Cleaner assignment. Preserve any handover made while this correction was being prepared. Original report and earlier acceptance audit retained.';
 begin
  perform pg_advisory_xact_lock(hashtextextended('checkout-batch-lifecycle',0));
  lock table public.checkout_rooms,public.checkout_defects,public.checkout_paint_tasks in share row exclusive mode;
@@ -46,7 +46,7 @@ begin
  where b.code='A' and r.deleted_at is null and r.batch_archived_at is null
  and ((r.room_no='A724' and d.utmspace_source_id='DF-2026-1177') or (r.room_no='A706' and d.utmspace_source_id='DF-2026-1226')) order by d.id
  loop
-  if target.deleted_at is not null or target.batch_archived_at is not null or target.status<>'verification' or target.cleaner_id is not null
+  if target.deleted_at is not null or target.batch_archived_at is not null or not ((target.status='verification' and target.cleaner_id is null) or (target.status='cleaning' and target.cleaner_id is not null))
    or target.block_code<>'A' or not
    ((target.room_no='A724' and target.utmspace_source_id='DF-2026-1177' and target.description='Room bad smell')
    or (target.room_no='A706' and target.utmspace_source_id='DF-2026-1226' and target.description='Room musty smell'))

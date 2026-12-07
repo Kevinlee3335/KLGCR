@@ -32,11 +32,12 @@ it('reopens exactly the two accepted reports, retains evidence and audits, survi
  await db.query("insert into checkout_rooms(id,block_id,room_no,status,created_by,inspection_notes) values($1,1,$2,'verification',$3,$4)",[roomId,room,actor,'7 Dec 2026 — Kevin: room odour accepted as Maintenance done; Cleaner to clean. Awaiting Mary to assign Cleaner; no Cleaner assigned.']);
  await db.query("insert into checkout_defects(id,checkout_room_id,description,status,source,utmspace_source_id,utmspace_pdf_source,rectified_by,rectified_at) values($1,$2,$3,'rectified','utmspace',$4,$5::jsonb,$6,now())",[defectId,roomId,description,sourceId,JSON.stringify({sourceId,originalItem:'Bau Pengudaraan',originalFinding:'Original odour',title:description+' '+room,description}),actor]);
  }
+ await db.query("update checkout_rooms set status='cleaning',cleaner_id=$1 where room_no='A724'",['00000000-0000-4000-8000-000000000003']);
  await db.exec(migration);
  const findings=(await db.query<{status:string;work_scope:string;rectified_at:null;rectified_by:null;utmspace_pdf_source:{originalFinding:string}}>('select * from checkout_defects')).rows;
  expect(findings).toHaveLength(2);
  for(const d of findings){expect(d).toMatchObject({status:'open',work_scope:'housekeeping',rectified_at:null,rectified_by:null});expect(d.utmspace_pdf_source.originalFinding).toBe('Original odour');}
- expect((await db.query('select status,cleaner_id from checkout_rooms')).rows).toEqual([{status:'verification',cleaner_id:null},{status:'verification',cleaner_id:null}]);
+ expect((await db.query('select room_no,status,cleaner_id from checkout_rooms order by room_no')).rows).toEqual([{room_no:'A706',status:'verification',cleaner_id:null},{room_no:'A724',status:'cleaning',cleaner_id:'00000000-0000-4000-8000-000000000003'}]);
  await db.exec(migration);
  expect((await db.query<{n:number}>('select count(*)::int n from checkout_history')).rows[0].n).toBe(2);
  await db.exec('update checkout_defects set description=description');
