@@ -10,6 +10,12 @@ function noteKey(line: string) {
   return checkoutNoteDescription(line).trim().replace(/\s+/g, " ").toLowerCase();
 }
 
+/** Duplicate wording stays a repair if any matching finding still needs repair. */
+export function checkoutNoteNeedsRepair(description: string, defects: CheckoutScopedFinding[]) {
+  const matches = defects.filter(defect => noteKey(defect.description) === noteKey(description));
+  return matches.length ? matches.some(isRepairDefect) : isRepairDefect({ description });
+}
+
 /** Display/eligibility projection only: never rewrites the original source notes. */
 export function checkoutOperationalNotes(notes: string | null | undefined, defects: CheckoutScopedFinding[] = []) {
   if (!notes) return null;
@@ -28,6 +34,6 @@ export function hasOnlyNonRepairCheckoutNotes(notes: string | null | undefined, 
   return !operational || operational.split(/\r?\n/).every(line => {
     if (!line.trim()) return true;
     const description = checkoutNoteDescription(line);
-    return Boolean(description) && !isRepairDefect({ description });
+    return Boolean(description) && !checkoutNoteNeedsRepair(description, defects);
   });
 }

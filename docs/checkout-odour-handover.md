@@ -1,0 +1,9 @@
+# Confirmed odour handover
+
+Kevin confirmed on 7 December 2026 (Malaysia): A724 Room bad smell / DF-2026-1177 and A706 Room musty smell / DF-2026-1226 belong to Cleaner. Their odour findings must remain open, without Maintenance completion attribution. This supersedes his earlier administrative Maintenance-done acceptance for these two findings only. Do not assign a Cleaner; Mary will assign. Existing completed repairs and Painting remain complete; rooms stay at verification pending handover.
+
+The immutable migration adds a narrowly matched, admin-protected provenance decision for these exact room/report/description combinations. Existing scope derivation and original source text/photos remain intact. Any other odour, dampness, mould or compound finding keeps its existing repair/review behavior. Reclassification survives a same-description edit. Previous acceptance events remain in history; the correction saves both defect and room before/after records. Reapplying the correction creates no duplicate history. Unexpected source, room, lifecycle or assignment states stop the correction.
+
+The shared application classifier now honors persisted housekeeping scope, matching the database. Staff lists, repair progress and handover checks use the same decision. Source-note projection conservatively retains repairs when identical wording also exists on a repair finding. Source and completion histories are retained.
+
+Validation: PGlite integration covers reopening only these two findings, unchanged original evidence, null completion attribution, no Cleaner assignment, idempotency and retained scope on edits; the same decision on another room stays Maintenance. Staff/count/note tests cover pending Cleaner work, removal from Maintenance and conservative unknown scopes. Existing checkout regression tests, TypeScript and production build must pass before release. Authenticated production visual verification depends on a current signed-in session.

@@ -96,6 +96,7 @@ jobs:
       - name: Check checkout wording, cleaning and repair handover
         run: |
           npm test -- --maxWorkers=2 --testTimeout=15000 \
+            src/lib/checkout-confirmed-odour.test.ts \
             src/lib/checkout-summary-viewer.database.test.ts \
             src/lib/checkout-imported-summary.test.ts \
             src/lib/checkout-imported-summary-ui.test.ts \
