@@ -82,6 +82,13 @@ describe("Admin Job Detail", () => {
     queries.set("maintenance_job_photos", query({data:[],error:null}));
   });
 
+  it("links the complaint contact from the Admin job detail to WhatsApp", async () => {
+    queries.set("maintenance_jobs", query({data:{...job,complaint:{...job.complaint,complainant_contact:"0184015512"}},error:null}));
+    const html=renderToStaticMarkup(await AdminJobDetail({params:Promise.resolve({id:job.id})}));
+    expect(html).toContain('href="https://wa.me/60184015512"');
+    expect(html).toContain("0184015512");
+  });
+
   it("shows monitoring outcomes for admins", async () => {
     queries.set("maintenance_jobs", query({data:{...job,status:"under_monitoring",monitoring_note:"Observe the leak"},error:null}));
     const html=renderToStaticMarkup(await AdminJobDetail({params:Promise.resolve({id:job.id})}));

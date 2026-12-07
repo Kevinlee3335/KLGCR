@@ -169,7 +169,7 @@ it("filters membership periods at the database, so historical registration and s
   expect(within(table).getAllByRole("link",{name:member.full_name})).toHaveLength(1);
   expect(within(table).getByText("Renewal")).toBeInTheDocument();
   expect(within(table).queryByText("New registration")).not.toBeInTheDocument();
-  expect(within(table).getByText(member.phone_number)).toBeInTheDocument();
+  expect(within(table).getByText(member.phone_number).closest("a")).toHaveAttribute("href","https://wa.me/60123456789");
   const directoryRequests=requestDatabase.mock.calls.map(([url])=>new URL(url)).filter(url=>url.searchParams.get("select")?.includes("!inner"));
   expect(directoryRequests.map(url=>url.searchParams.get("membership_payments.period_start"))).toEqual(["eq.2026-11-01","eq.2026-12-01"]);
   for(const url of directoryRequests){
@@ -215,7 +215,7 @@ it("preserves the selected month and filters across search, year, profile and pa
   expect(call.searchParams.getAll("or")).toHaveLength(2);
 });
 
-it("shows phone separately and displays protected student card photos inline in requests, payment review and member details",async()=>{
+it("links member and emergency phones to WhatsApp while displaying protected student card photos inline",async()=>{
   const original=requestDatabase.getMockImplementation()!;
   requestDatabase.mockImplementation(async(input,init)=>{
     const url=new URL(input);
@@ -234,11 +234,17 @@ it("shows phone separately and displays protected student card photos inline in 
   expect(screen.getByRole("img",{name:"Student card"})).toHaveAttribute("src",`/api/membership/admin-media/student-card/${memberId}`);
   expect(screen.getByRole("link",{name:"Enlarge submitted student card"})).toHaveAttribute("href",`/api/membership/admin-media/request-student-card/${requestId}`);
   expect(document.body.innerHTML).not.toContain("secret-student-card.jpg");
+  const overviewPhones=screen.getAllByText("0123456789");
+  expect(overviewPhones).toHaveLength(3);
+  for(const phone of overviewPhones) {
+    expect(phone.closest("a")).toHaveAttribute("href","https://wa.me/60123456789");
+    expect(phone.closest("a")).toHaveAttribute("target","_blank");
+  }
   document.body.innerHTML="";
   await renderPage({id:memberId,month:"2026-12",q:"Gym",page:"2"});
   expect(screen.getByText("Phone number")).toBeInTheDocument();
-  expect(screen.getByText("0123456789")).toBeInTheDocument();
-  expect(screen.getByText("0198765432")).toBeInTheDocument();
+  expect(screen.getByText("0123456789").closest("a")).toHaveAttribute("href","https://wa.me/60123456789");
+  expect(screen.getByText("0198765432").closest("a")).toHaveAttribute("href","https://wa.me/60198765432");
   expect(screen.getByRole("img",{name:"Student card"})).toHaveAttribute("src",`/api/membership/admin-media/student-card/${memberId}`);
   expect(screen.getByRole("link",{name:"Enlarge student card"})).toHaveAttribute("href",`/api/membership/admin-media/student-card/${memberId}`);
   const back=new URL(screen.getByRole("link",{name:"Back to members"}).getAttribute("href")!,"https://app.example.test");

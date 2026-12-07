@@ -108,6 +108,21 @@ jobs:
             src/lib/supplier-quotation-reviewed-pdf.test.ts \
             src/lib/membership-profile.database.test.ts \
             src/components/membership-renewal-details.test.tsx
+      - name: Check WhatsApp contact destinations and affected pages
+        run: |
+          npm test -- --maxWorkers=2 \
+            src/lib/whatsapp-phone.test.ts \
+            src/components/whatsapp-phone-link.test.tsx \
+            src/components/reporter-information.test.tsx \
+            src/components/billing-registry.test.tsx \
+            src/components/quotation-panel.test.tsx \
+            'src/app/(dashboard)/admin/complaints/[id]/page.test.tsx' \
+            'src/app/(dashboard)/admin/jobs/[id]/page.test.tsx' \
+            'src/app/(dashboard)/admin/members/page.test.tsx' \
+            'src/app/(dashboard)/gym/page.test.tsx' \
+            'src/app/(dashboard)/staff/appointments/page.test.tsx' \
+            'src/app/(dashboard)/staff/jobs/[id]/page.test.tsx' \
+            'src/app/(dashboard)/staff/page.test.tsx'
       - name: Check checkout wording, cleaning and repair handover
         run: |
           npm test -- --maxWorkers=2 --testTimeout=15000 \

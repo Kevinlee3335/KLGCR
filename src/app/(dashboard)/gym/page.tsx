@@ -1,5 +1,6 @@
 import { Suspense, type ReactNode } from "react";
 import { DirectPageLink } from "@/components/direct-page-link";
+import { WhatsAppPhoneLink } from "@/components/whatsapp-phone-link";
 import { requireRole } from "@/lib/auth";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { malaysiaDay, membershipEnabled } from "@/lib/membership";
@@ -92,7 +93,7 @@ async function MemberDetails({ db, selected, paymentPage, today, url }: { db: Da
      ["Identification type",detail.data.id_type],["IC / Passport number",detail.data.identification],["Gender",detail.data.gender],["Nationality",detail.data.nationality],
      [detail.data.member_type === "resident" ? "ROOM NO" : "Address",detail.data.member_type === "resident" ? detail.data.room_no : detail.data.address||detail.data.room_no],["Member number",detail.data.member_number],["Student ID",detail.data.student_id],["Registered on",date(detail.data.created_at)],
      ["Emergency contact number",detail.data.emergency_contact],["Relationship",detail.data.emergency_relationship],
-    ].map(([label,value])=><div key={label}><dt>{label}</dt><dd>{value||"Not provided"}</dd></div>)}</dl></section>
+    ].map(([label,value])=><div key={label}><dt>{label}</dt><dd>{label === "Emergency contact number" ? <WhatsAppPhoneLink phone={value} fallback="Not provided"/> : value||"Not provided"}</dd></div>)}</dl></section>
     {detail.data.member_type==="resident" && <section className="gym-registration-info"><h3>Access Card photo</h3><Suspense fallback={null}><Media urls={images} path={detail.data.access_card_path}>{accessCard => accessCard ? <a href={accessCard} target="_blank" rel="noreferrer"><img className="gym-access-card" src={accessCard} alt="Uploaded Access Card with activation code"/><span className="gym-open">Open full-size card ↗</span></a> : <p>{detail.data?.access_card_path?"Photo unavailable — refresh":"No Access Card photo uploaded"}</p>}</Media></Suspense></section>}
     <Suspense fallback={null}><Declaration db={db} selected={selected} /></Suspense>
     <Suspense key={paymentPage} fallback={<p role="status">Loading payment records…</p>}><PaymentRecords db={db} selected={selected} paymentPage={paymentPage} url={url} /></Suspense>

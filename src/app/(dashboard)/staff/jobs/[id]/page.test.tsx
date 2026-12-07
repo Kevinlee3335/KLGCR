@@ -39,6 +39,7 @@ describe("Staff Job Detail", () => {
     const html = renderToStaticMarkup(await StaffJob({ params: Promise.resolve({ id: job.id }), searchParams: Promise.resolve({}) }));
     expect(html).toContain("Reporter Information");
     expect(html).toContain("Resident Name"); expect(html).toContain("0199999999");
+    expect(html).toContain('href="https://wa.me/60199999999"');
     expect(html).toContain(formattedFutureAvailabilityDate); expect(html).toContain("10:00 AM"); expect(html).toContain("YES");
     const projection = queries.get("maintenance_jobs")?.select.mock.calls[0][0];
     expect(projection).toContain("maintenance_jobs_complaint_id_fkey"); expect(projection).not.toContain("reporter_email");

@@ -1,3 +1,5 @@
+import { WhatsAppPhoneLink } from "@/components/whatsapp-phone-link";
+
 type ReporterInformationProps = {
   name?: string | null;
   phone?: string | null;
@@ -27,7 +29,7 @@ export function ReporterInformation({ name, phone, email, availabilityDate, avai
   return <section className="panel detail-grid" style={{marginBottom:18}}>
     <div className="field-wide"><h3>Reporter Information</h3></div>
     {name && <div><span>Reporter Name</span><strong>{name}</strong></div>}
-    {phone && <div><span>Phone</span><strong>{phone}</strong></div>}
+    {phone && <div><span>Phone</span><strong><WhatsAppPhoneLink phone={phone}/></strong></div>}
     {email && <div><span>Email</span><strong>{email}</strong></div>}
     {availabilityDate && <div><span>Preferred Availability Date</span><strong>{formatAvailabilityDate(availabilityDate)}</strong></div>}
     {availabilityTime && <div><span>Preferred Availability Time</span><strong>{formatAvailabilityTime(availabilityTime)}</strong></div>}

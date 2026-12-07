@@ -28,6 +28,10 @@ it("shows member photos and payments with full registration fields while keeping
  expect(mocks.sign).toHaveBeenCalledWith("membership-photos",["test/photo.jpg","test/card.jpg"],300);
  expect(mocks.sign).toHaveBeenCalledWith("membership-receipts",["test/receipt.pdf"],300);
  expect(mocks.auth).toHaveBeenCalledWith(["gym_patrol","admin"]);
+ const document = new DOMParser().parseFromString(html,"text/html");
+ const emergencyLink=document.querySelector('a[href="https://wa.me/60123456789"]');
+ expect(emergencyLink?.textContent).toContain("0123456789");
+ expect(emergencyLink?.getAttribute("target")).toBe("_blank");
  for(const text of ["Test Member","ST123","Payment records","Approved","RM40.00","View receipt","membership-photos","member@example.test","TEST123","B111","0123456789","Father","Access Card photo","Rule one"]) expect(html).toContain(text);
  for(const text of ["Approve payment","Save status","Review note","/admin/complaints","/admin/users"]) expect(html).not.toContain(text);
  for(const query of mocks.queries) expect(query.fields).not.toMatch(/token|review_note/);
