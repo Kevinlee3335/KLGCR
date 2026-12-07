@@ -41,6 +41,8 @@ it('uses saved responsibility for repair totals and keeps historical or unknown 
 it('separates original UTM furniture findings in the details PDF and retains their evidence and source wording',async()=>{
  const s=empty();s.rooms=[{id:'r',reference_no:'COR-REFERENCE-QA',room_no:'101',block:'B',status:'rectification',deleted_at:null,created_at:s.batch.started_at,ready_at:null,maintenance_name:'Test Maintenance',cleaner_name:null,inspection_checklist:null,utmspace_defects:'Wall stain\nWardrobe moldy'}];
  s.defects=[{id:'ours',checkout_room_id:'r',description:'Wall stain',source:'utmspace',status:'open',work_scope:'maintenance'},
+  {id:'clean',checkout_room_id:'r',description:'Room bad smell',source:'utmspace',status:'open',work_scope:'housekeeping'},
+  {id:'done',checkout_room_id:'r',description:'Tap leaking',source:'utmspace',status:'rectified',work_scope:'maintenance'},
   {id:'utm',checkout_room_id:'r',description:'Wardrobe moldy',source:'utmspace',status:'open',work_scope:'utmspace_reference',utmspace_pdf_source:{title:'Reference wardrobe finding B101',sourceId:'DF-2026-0001',originalItem:'Almari',originalFinding:'kulat',pageNumber:2}}];
  s.photos=[{id:'utm-photo',checkout_room_id:'r',defect_id:'utm',kind:'inspection',storage_path:'original-reference.jpg',created_at:s.batch.started_at}];
  const original=JSON.stringify(s),loaded:string[]=[];
@@ -54,6 +56,7 @@ it('separates original UTM furniture findings in the details PDF and retains the
   const register=content.indexOf('Defect register'),reference=content.indexOf('Original UTMSPACE reference findings');
   expect(register).toBeGreaterThan(-1);expect(reference).toBeGreaterThan(register);
   expect(content.slice(register,reference)).toContain('Wall stain');
+  for(const label of ['Pending Repair','Pending Cleaning','Done']) expect(content.slice(register,reference).replace(/\s+/g,' ')).toContain(label);
   expect(content.slice(register,reference)).not.toContain('Reference wardrobe finding');
   expect(content.slice(reference)).toContain('Reference wardrobe finding B101');
   expect(content).toContain('Almari');expect(content).toContain('kulat');expect(content).toContain('DF-2026-0001');

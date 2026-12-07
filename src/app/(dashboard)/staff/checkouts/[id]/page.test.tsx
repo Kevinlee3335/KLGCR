@@ -22,6 +22,8 @@ beforeEach(() => {
 afterEach(cleanup);
 it('offers a separate photo and update submission for each open defect',async()=>{
  const {container}=render(await Page({params:Promise.resolve({id:'room'}),searchParams:Promise.resolve({})}));
+ expect(screen.getAllByText('Pending Repair')).toHaveLength(2);
+ expect(screen.getByText('Done')).toBeInTheDocument();
  const buttons=screen.getAllByRole('button',{name:'Update this defect'});expect(buttons).toHaveLength(2);
  expect(buttons.map(b=>b.closest('form')?.querySelector<HTMLInputElement>('input[name=rectifiedDefects]')?.value)).toEqual(['a','b']);
  for(const button of buttons){const form=button.closest('form')!;expect(form.querySelectorAll('[name=rectifiedDefects]')).toHaveLength(1);expect(form.querySelector('input[type=file][multiple]')).toBeInTheDocument();expect(form.querySelector('input[capture=environment]')).toBeInTheDocument();expect(form.querySelector('textarea')).toBeRequired()}
@@ -35,6 +37,8 @@ it('lets the assigned cleaner report a new defect or complete cleaning', async (
  state.actor = { id: 'cleaner', role: 'cleaner' };
  state.room.status = 'cleaning';
  const { container } = render(await Page({params:Promise.resolve({id:'room'}),searchParams:Promise.resolve({})}));
+ expect(screen.getAllByText('Pending Cleaning')).toHaveLength(5);
+ expect(screen.getByText('Done')).toBeInTheDocument();
  for (const description of ['Fan dirty','Door dirty','Wardrobe dirty','Bed dirty','Cobwebs on ceiling']) expect(screen.getByText(description)).toBeInTheDocument();
  expect(screen.queryByText('Wardrobe moldy')).toBeNull();
  expect(screen.getByRole('button', { name: 'Complete Cleaning' })).toBeInTheDocument();

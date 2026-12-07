@@ -1,3 +1,4 @@
+import {readFileSync,writeFileSync} from "node:fs";
 import { render, cleanup, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import Page from "./page";
@@ -13,7 +14,7 @@ vi.mock("@/lib/supabase/server",()=>({createClient:async()=>({
   const room={id:"room",reference_no:"CO-B317",room_no:"B317",utmspace_defects:"Wardrobe moldy\nWardrobe dirty\nTable moldy",painting:state.painting,status:state.completed?"verification":"rectification",assigned_to:"tech",cleaner_id:null,block:{code:"B"}};
   const data=table==="checkout_rooms"?[room]:table==="checkout_defects"?[
    {id:"external",description:"Wardrobe moldy",status:"open",source:"utmspace",work_scope:"utmspace_reference",utmspace_pdf_source:{sourceId:"DF-external",title:"Wardrobe moldy B317",originalItem:"Almari",originalFinding:"berkulat"}},
-   {id:"dirty",description:"Wardrobe dirty",status:"open",source:"utmspace",work_scope:"housekeeping"},
+   {id:"dirty",description:"Wardrobe dirty",status:"open",source:"utmspace",work_scope:"housekeeping",utmspace_pdf_source:{sourceId:"DF-cleaning",originalItem:"Almari",originalFinding:"kotor"}},
    {id:"review",description:"Table moldy",status:state.completed?"rectified":"open",source:"utmspace",work_scope:"maintenance"},
   ]:table==="checkout_photos"?[
    {id:"source-photo",defect_id:"external",kind:"inspection",storage_path:"utm-wardrobe.jpg",utmspace_pdf_source:{sourceId:"DF-external",title:"Wardrobe moldy B317"}},
@@ -30,6 +31,10 @@ it("separates external furniture into source reference without removing original
  const register=container.querySelector(".defect-list")!;
  expect(register).toHaveTextContent("Wardrobe dirty");
  expect(register).toHaveTextContent("Table moldy");
+ expect(register).toHaveTextContent("Pending Cleaning");
+ expect(register).toHaveTextContent("Pending Repair");
+ expect(register.querySelector('.status-open')).not.toHaveTextContent(/^open$/i);
+ if(process.env.CHECKOUT_BADGE_QA==='1') writeFileSync('/tmp/checkout-badge-qa.html', '<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><style>'+readFileSync('src/app/globals.css','utf8')+'</style><body><div style="max-width:1600px;padding:16px;margin:auto">'+container.innerHTML+'</div></body>');
  expect(register).not.toHaveTextContent("Wardrobe moldy");
  expect(screen.getByText("Repair completion: 0% · 0/1 defects")).toBeInTheDocument();
  const reference=container.querySelector(".checkout-source-reference")!;
@@ -47,6 +52,8 @@ it("separates external furniture into source reference without removing original
 it.each(['assigned','in_progress','completed'])('shows cleaner assignment only after painting %s is complete',async status=>{
  state.completed=true;state.painting=[{status}];
  render(await Page({params:Promise.resolve({id:"room"}),searchParams:Promise.resolve({})}));
+ expect(screen.getByText('Done')).toBeInTheDocument();
+ expect(screen.queryByText('rectified')).toBeNull();
  if(status==='completed') expect(screen.getByRole('button',{name:'Assign Cleaner'})).toBeInTheDocument();
  else {expect(screen.queryByRole('button',{name:'Assign Cleaner'})).not.toBeInTheDocument();expect(screen.getByText(/General Worker painting is not completed/)).toBeInTheDocument();}
 });
