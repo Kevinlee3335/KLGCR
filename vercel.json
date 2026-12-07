@@ -33,7 +33,7 @@
     },
     {
       "path": "/api/cron/unifi-invoices",
-      "schedule": "0 1 * * *"
+      "schedule": "*/5 * * * *"
     },
     {
       "path": "/api/cron/supplier-quotations",

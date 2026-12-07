@@ -11,7 +11,7 @@ function install() {
   // Run once first. Authorization or connectivity errors must surface before scheduling.
   syncSupplierMail();
   if (!ScriptApp.getProjectTriggers().some(function(t){return t.getHandlerFunction()==='syncSupplierMail';})) {
-    ScriptApp.newTrigger('syncSupplierMail').timeBased().everyMinutes(15).create();
+    ScriptApp.newTrigger('syncSupplierMail').timeBased().everyMinutes(5).create();
   }
 }
 function archiveConfig_() {

@@ -10,7 +10,7 @@ export function SupplierMailSetup({connections}:{connections:{id:string;created_
   const [busy,setBusy]=useState(false);
   const [revoked,setRevoked]=useState<string[]>([]);
   return <details id="supplier-gmail-setup" className="panel supplier-setup"><summary>Gmail connection setup (Admin)</summary>
-    <p>Connect klgresidenceenquiry@gmail.com to import emails and PDF attachments from approved supplier senders. Synchronization checks every 15 minutes after installation.</p>
+    <p>Connect klgresidenceenquiry@gmail.com to import emails and PDF attachments from approved supplier senders. Synchronization checks every 5 minutes after installation.</p>
     <ol>
       <li>Open <a href="https://script.google.com/home/start" target="_blank" rel="noreferrer">Google Apps Script</a> in the company Gmail account. Open the existing supplier archive project, or create one for a first-time connection.</li>
       <li>Copy the <a href="/supplier-mail/sync.gs" target="_blank" rel="noreferrer">sync script</a> into Code.gs.</li>

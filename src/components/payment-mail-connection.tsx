@@ -141,7 +141,7 @@ export function PaymentMailConnection() {
           <li>Sign in to Google as <strong>{setup.mailbox}</strong> and create an Apps Script project for the payment importer.</li>
           <li>Paste the downloaded importer into <code>Code.gs</code>. Enable the manifest file in Project Settings and replace <code>appsscript.json</code> with the downloaded manifest.</li>
           <li>In Project Settings → Script Properties, add the two property names and values above.</li>
-          <li>Run <code>installPaymentMail()</code> once and complete the Google authorization. It installs a mailbox check every 15 minutes. Return here and select <strong>Check connection</strong>.</li>
+          <li>Run <code>installPaymentMail()</code> once and complete the Google authorization. It installs a mailbox check every 5 minutes. Return here and select <strong>Check connection</strong>.</li>
         </ol>
         <p className={styles.subtle}>Import begins from {dateTime.format(new Date(setup.enabledFrom))} MYT. Creating a key alone does not start the mailbox checks.</p>
       </section>}

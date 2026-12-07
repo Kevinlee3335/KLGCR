@@ -90,7 +90,7 @@ describe('payment email importer script', () => {
     expect(manifest.oauthScopes.filter((scope: string) => scope.includes('gmail'))).toEqual(['https://www.googleapis.com/auth/gmail.readonly']);
     const state = script();
     state.installPaymentMail();
-    expect(state.trigger.everyMinutes).toHaveBeenCalledWith(15);
+    expect(state.trigger.everyMinutes).toHaveBeenCalledWith(5);
     expect(state.list).toHaveBeenCalledWith('me', expect.objectContaining({q: expect.stringContaining(`from:"${sender}"`)}));
     expect(state.endpoint.mock.calls.map(([data]) => data.op)).toEqual(['config', 'message', 'prepare', 'complete', 'finalize', 'heartbeat']);
     expect(state.endpoint).toHaveBeenCalledWith(expect.objectContaining({op: 'message', partIds: ['1']}));
