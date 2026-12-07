@@ -1,6 +1,6 @@
 import { ImapFlow, type MessageStructureObject } from 'imapflow';
 import { dispatchDocumentReviewPushes } from './document-review-notifications';
-import { unifiBillingMonth, unifiFirstBillingMonth, unifiFirstPage, unifiInvoiceDetails, unifiWebmailPdfLimit } from './unifi-invoice-pdf';
+import { unifiBillAccount, unifiBillingMonth, unifiFirstBillingMonth, unifiFirstPage, unifiInvoiceDetails, unifiWebmailPdfLimit } from './unifi-invoice-pdf';
 import { listUnifiInvoices, storeUnifiInvoice } from './unifi-invoices';
 import { loadUnifiWebmailPassword, recordUnifiWebmailCheck, unifiWebmailAddress, unifiWebmailHost } from './unifi-webmail-connection';
 
@@ -93,6 +93,7 @@ async function checkInbox(password: string) {
         if (envelope?.from?.length !== 1 || !unifiMailSenders.includes(envelope.from[0].address?.trim().toLowerCase() || '')
           || isUnifiReceiptSubject(envelope.subject || '')) continue;
         const month = unifiBillingMonth(envelope.subject ?? '');
+        const accountNumber = unifiBillAccount(envelope.subject ?? '');
         if (!month || month < unifiFirstBillingMonth) continue;
         const parts = unifiPdfParts(message.bodyStructure);
         if (!parts.length) {
@@ -110,14 +111,14 @@ async function checkInbox(password: string) {
             const buffers: Buffer[] = [];
             for await (const chunk of download.content) buffers.push(Buffer.from(chunk));
             step = 'open PDF and extract page one';
-            const bytes = await unifiFirstPage(Buffer.concat(buffers));
+            const bytes = await unifiFirstPage(Buffer.concat(buffers), accountNumber);
             step = 'read PDF invoice details';
             const details = await unifiInvoiceDetails(bytes);
             const received = message.internalDate && new Date(message.internalDate);
             const invalid = [
               details.period !== month && 'billing month',
               details.invoiceNumber !== invoiceNumber && 'invoice number',
-              !details.accountNumber && 'account number',
+              (!details.accountNumber || (accountNumber && details.accountNumber !== accountNumber)) && 'account number',
               !details.dueDate && 'due date',
               (!received || !Number.isFinite(received.getTime())) && 'received date',
             ].filter(Boolean);
