@@ -1,5 +1,5 @@
 import { isHousekeepingDefect, isRepairDefect, isUtmspaceReferenceDefect } from "./checkouts";
-import { checkoutOperationalNotes, checkoutNoteDescription } from "./checkout-work-scope";
+import { checkoutOperationalNotes, checkoutNoteDescription, checkoutNoteNeedsRepair } from "./checkout-work-scope";
 
 type StaffRole = "maintenance_staff" | "cleaner";
 type Defect = { id?: string; description: string; utmspace_pdf_source?: unknown; work_scope?: string | null };
@@ -21,7 +21,7 @@ export function checkoutStaffNotes(notes: string | null | undefined, role: Staff
   const operationalNotes = checkoutOperationalNotes(notes, defects);
   return (operationalNotes || "").split(/\r?\n/).filter(line => {
     const description = checkoutNoteDescription(line);
-    return role !== "maintenance_staff" || !description || isRepairDefect({ description });
+    return role !== "maintenance_staff" || !description || checkoutNoteNeedsRepair(description, defects);
   }).join("\n").trim() || null;
 }
 

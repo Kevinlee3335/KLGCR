@@ -10,7 +10,9 @@ export function isUtmspaceReferenceDefect(defect: {work_scope?:unknown}) {
 }
 
 /** Confirmed cleaning-only items plus ceiling cobweb aliases (3 December 2026). Extra faults stay repairs. */
-export function isHousekeepingDefect(defect: {description:string}) {
+export function isHousekeepingDefect(defect: {description:string;work_scope?:unknown}) {
+ // Persisted scope is assigned by the database; retain explicit Admin handovers.
+ if (defect.work_scope === "housekeeping") return true;
  const wording = defect.description.trim().replace(/\s+/g," ");
  return /^(?:fan|toilet|floor|wc|sink|curtain|floor trap|table|door|wardrobe|bed) dirty[.!]?$/i.test(wording)
   || /^(?:ceiling spider net|cobwebs on ceiling|ceiling cobwebs(?: present)?|siling bersawang)[.!]?$/i.test(wording);
