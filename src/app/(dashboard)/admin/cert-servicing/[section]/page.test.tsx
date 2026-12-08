@@ -5,6 +5,7 @@ import { streamPage } from "@/test/stream-page";
 import Page from "./page";
 
 const mocks = vi.hoisted(() => ({ role: vi.fn(), db: vi.fn(), suppliers: vi.fn() }));
+vi.mock("@/lib/monitoring-follow-up", () => ({ malaysiaDate: () => "2026-12-18" }));
 vi.mock("@/lib/auth", () => ({ requireRole: mocks.role }));
 vi.mock("@/lib/supabase/server", () => ({ createClient: mocks.db }));
 vi.mock("@/lib/supplier-mail/queries", () => ({ listSupplierCompanies: mocks.suppliers }));
@@ -72,3 +73,17 @@ it.each([["admin", true], ["management_viewer", false]] as const)(
     } finally { page.close(); }
   }
 );
+
+
+it('renders the independent AB/CD schedules with only the due scheduled visit overdue',async()=>{
+  mocks.role.mockResolvedValue({role:'management_viewer'});
+  database(async()=>Response.json(['AB','CD'].map((scope,index)=>({...example,id:scope,title:`Pest Control Activity — Block ${scope}`,status:'expired',next_due_date:'2026-12-01',compliance_cycles:[{scheduled_on:`2026-12-${18+index}`}]}))));
+  const page=streamPage(await Page({params:Promise.resolve({section:'servicing'}),searchParams:Promise.resolve({})}));
+  try {
+    await vi.waitFor(()=>expect(page.html()).toContain('Open Pest Control Activity — Block CD'));
+    const rows=page.html().match(/<tr[^>]*>[\s\S]*?<\/tr>/g)??[];
+    expect(rows.find(row=>row.includes('Block AB'))).toContain('Overdue');
+    expect(rows.find(row=>row.includes('Block CD'))).toContain('Scheduled');
+    expect(rows.find(row=>row.includes('Block CD'))).not.toContain('Overdue');
+  }finally{page.close();}
+});

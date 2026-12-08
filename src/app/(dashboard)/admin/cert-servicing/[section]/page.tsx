@@ -146,8 +146,8 @@ async function RecordTable({ result, section, searchTerm, linkDocumentId, source
           <th scope="col" role="columnheader"><span className={styles.srOnly}>{recordAction}</span></th>
         </tr></thead>
         <tbody role="rowgroup">{records.map(record => {
-          const status = dueStatus(record.next_due_date, record.status, today);
           const schedule = record.compliance_cycles?.[0];
+          const status = dueStatus(record.next_due_date, record.status, today, schedule?.scheduled_on);
           return (
             <tr key={record.id} role="row">
               <td className={list.record} role="cell">
