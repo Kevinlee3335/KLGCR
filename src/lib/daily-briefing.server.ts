@@ -7,7 +7,7 @@ import {listUnifiReceipts} from './unifi-receipts';
 import {unifiPaymentFollowups} from './unifi-receipt-details';
 import {getUnifiInvoiceFollowUp} from './unifi-invoice-follow-up';
 import {membershipEnabled} from './membership';
-import {briefingDate,checkoutBriefingCounts,roomKey,type BriefingRoom,type BriefingSection,type DailyBriefingData} from './daily-briefing';
+import {briefingDate,checkoutBriefingCounts,checkoutOutstandingHref,checkoutWorkGroups,outstandingCheckoutRooms,roomKey,type BriefingRoom,type BriefingSection,type DailyBriefingData} from './daily-briefing';
 import type {Profile} from './types';
 
 // Never silently truncate room totals at the Data API page limit.
@@ -51,17 +51,18 @@ export async function loadDailyBriefing(profile:Profile):Promise<DailyBriefingDa
   const external=profile.role==='checkout_viewer';
   const source=external?admin:db;
   const rooms=await briefingRows<BriefingRoom>((s,e)=>{
-   let q=source.from('checkout_rooms').select('id,block_id,room_no,status,assigned_to,cleaner_id,cleaner:profiles!cleaner_id(full_name),checkout_defects(description,status,work_scope)').is('deleted_at',null).is('batch_archived_at',null).order('id').range(s,e);
+   let q=source.from('checkout_rooms').select('id,block_id,room_no,status,assigned_to,cleaner_id,assignee:profiles!assigned_to(full_name),cleaner:profiles!cleaner_id(full_name),checkout_defects(description,status,work_scope)').is('deleted_at',null).is('batch_archived_at',null).order('id').range(s,e);
    if(staff)q=q.eq('assigned_to',profile.id);if(cleaner)q=q.eq('cleaner_id',profile.id);return q;
   });
   const totals=checkoutBriefingCounts(rooms,external?'management_viewer':profile.role,profile.id),href=external?'/checkout-summary':isAdmin||viewer?'/admin/checkouts':'/staff/checkouts';
   if(external)return [{label:'Rooms with unfinished reported work',count:new Set(rooms.filter(r=>r.status!=='ready_for_occupancy'&&r.checkout_defects.some(d=>d.work_scope!=='utmspace_reference'&&d.status!=='rectified')).map(roomKey)).size,href},{label:'Ready for Occupancy',count:totals.ready,href}];
-  const cleanerGroups=new Map<string,{name:string;rooms:Set<string>}>();
-  if(isAdmin||viewer)for(const room of rooms){if(room.status!=='cleaning'||!room.cleaner_id)continue;const name=(Array.isArray(room.cleaner)?room.cleaner[0]:room.cleaner)?.full_name??'Assigned cleaner';const group=cleanerGroups.get(room.cleaner_id)??{name,rooms:new Set<string>()};group.rooms.add(roomKey(room));cleanerGroups.set(room.cleaner_id,group);}
-  const cleanerDetail=[...cleanerGroups.values()].map(g=>`${g.name}: ${g.rooms.size}`).join(' · ');
   const items=[];
-  if(!cleaner)items.push({label:'Rooms with unfinished repair defects',count:totals.repair,href,detail:staff?'Assigned to you · Each room counted once':'Current batch · Each room counted once'});
-  if(!staff)items.push({label:'Rooms awaiting cleaning completion',count:totals.cleaning,href,detail:cleaner?'Handed over to you · Cleaning remains unfinished':cleanerDetail||'Handed over to cleaners · Cleaning remains unfinished'});
+  for(const work of ['maintenance','cleaner'] as const){
+   if((work==='maintenance'&&cleaner)||(work==='cleaner'&&staff))continue;
+   const pending=outstandingCheckoutRooms(rooms,profile.role,profile.id,work);
+   const groups=checkoutWorkGroups(pending,work);
+   items.push({label:work==='maintenance'?'Rooms with unfinished repair defects':'Rooms awaiting cleaning completion',count:pending.length,href:checkoutOutstandingHref(profile.role,work),detail:staff||cleaner?'Assigned to you · Each room counted once':groups.map(g=>`${g.name}: ${g.count}`).join(' · ')||'Current batch · Each room counted once'});
+  }
   if(isAdmin&&(profile.is_super_admin||['mary','fikri'].includes(profile.username))){const queue=await db.rpc('checkout_housekeeping_queue');if(queue.error)throw Error('Queue unavailable');const rooms=(queue.data as {rooms?:{id:string}[]}|null)?.rooms??[];items.push({label:'Rooms awaiting cleaner assignment',count:rooms.length,href:'/admin/checkouts',detail:'Repair and painting handover rules apply'});}
   return items;
  }));
