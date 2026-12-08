@@ -16,6 +16,7 @@ export const compliancePrintKinds = {
 
 export type CompliancePrintKind = keyof typeof compliancePrintKinds;
 export type CompliancePrintRecord = {
+  blockSchedules?: true;
   title: string;
   next_due_date: string | null;
   notes: string | null;
@@ -79,7 +80,7 @@ export function printRecords(kind: CompliancePrintKind, masters: CompliancePrint
   if (kind !== 'servicing' || pest.length !== 2 || new Set(pest.map(record => record.title)).size !== 2) return records;
   const dates = pest.flatMap(record => record.next_due_date ? [record.next_due_date] : []).sort();
   const combined = {
-    title: 'Pest Control Activity', next_due_date: dates[0] ?? null, template_row: null,
+    title: 'Pest Control Activity', next_due_date: dates[0] ?? null, template_row: null, blockSchedules: true as const,
     notes: pest.sort((a,b) => a.title.localeCompare(b.title)).map(record =>
       `${record.title.split(' — ')[1]}: Due ${record.next_due_date ?? 'Date needed'}\n${record.notes ?? ''}`.trim()
     ).join('\n\n'),
@@ -272,6 +273,18 @@ function planChanges(sheet: WorkSheet, kind: CompliancePrintKind, records: Compl
   for (const record of records) {
     const row = matchingRow(sheet, kind, record, header, end, date1904);
     if (row === null) {
+      if (kind === 'servicing' && record.blockSchedules) {
+        const headings: number[] = [];
+        for (let i = header + 1; i <= end; i++) if (titleKey(cellText(sheet, i, 'B'), kind) === titleKey(record.title, kind)) headings.push(i);
+        if (headings.length === 1) {
+          const heading = headings[0];
+          // Older approved workbooks may have no row for this month. Keep the
+          // historical date/remarks and add the two current schedules to their
+          // shared heading rather than silently omitting them from the report.
+          addChange('E' + heading, [cellText(sheet, heading, 'E'), 'Current block schedules', record.notes].filter(Boolean).join('\n'), heading);
+          continue;
+        }
+      }
       unmapped.push(record.title);
       continue;
     }

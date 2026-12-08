@@ -148,3 +148,24 @@ it('prints both independent Pest Control schedules in the approved shared worksh
   expect(records[0].notes).toContain('Block AB: Due 2026-12-01\nScheduled: 18/12/2026');
   expect(records[0].notes).toContain('Block CD: Due 2026-12-01\nScheduled: 19/12/2026');
 });
+
+
+it('preserves historic dates and remarks when the approved workbook has no current Pest Control row',()=>{
+  const workbook=utils.book_new();
+  utils.book_append_sheet(workbook,utils.aoa_to_sheet([
+    ['COMPLIANCE'],[],['NO','TYPE','LOCAL AUTH / COMPANY','DUE DATE','REMARKS','CONTACT'],
+    [10,'Pest Control Activity','K Hotel','July/25','Original July completion'],
+  ]),'SERVICING');
+  const bytes=Buffer.from(write(workbook,{type:'buffer',bookType:'xlsx'}));
+  const records=printRecords('servicing',['AB','CD'].map((scope,index)=>({
+    title:`Pest Control Activity — Block ${scope}`,next_due_date:'2026-12-01',notes:null,template_row:null,
+    compliance_cycles:[{status:'open',due_date:'2026-12-01',notes:null,template_row:null,completed_at:null,scheduled_on:`2026-12-${18+index}`}],
+  })));
+  const output=buildCompliancePrint(bytes,'servicing',records);
+  const sheet=read(output.bytes,{type:'buffer'}).Sheets.SERVICING;
+  expect(output.unmapped).toEqual([]);
+  expect(sheet.D4.v).toBe('July/25');
+  expect(sheet.E4.v).toContain('Original July completion');
+  expect(sheet.E4.v).toContain('Block AB: Due 2026-12-01\nScheduled: 18/12/2026');
+  expect(sheet.E4.v).toContain('Block CD: Due 2026-12-01\nScheduled: 19/12/2026');
+});
