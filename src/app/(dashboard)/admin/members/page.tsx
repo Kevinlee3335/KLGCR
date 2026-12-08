@@ -9,6 +9,7 @@ import { AppShell } from "@/components/app-shell";
 import { SubmitButton } from "@/components/submit-button";
 import { MembershipPhoto } from "@/components/membership-photo";
 import { GymDepositPanel } from "@/components/gym-deposit-panel";
+import { GymExpiryReminderStatus } from "@/components/gym-expiry-reminder-status";
 import { requireRole } from "@/lib/auth";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { appOrigin, membershipEnabled, memberStatus, malaysiaDay, receiptOptionalForTesting, membershipEmailConfigured } from "@/lib/membership";
@@ -86,6 +87,7 @@ async function MemberProfile({ db, selected, search, page, q, today, month }: Ov
    <Suspense key={paymentPage} fallback={<p role="status">Loading payment records…</p>}>
      <PaymentRecords db={db} selected={selected} paymentPage={paymentPage} context={{month,page,q,status:search.status}} />
    </Suspense>
+   {detail.data.member_type === "outsider" && <GymExpiryReminderStatus memberId={selected}/>}
    <GymDepositPanel member={{id:selected,name:detail.data.full_name,memberType:detail.data.member_type}}/>
    <Suspense fallback={<p role="status">Loading activity history…</p>}><Activity db={db} selected={selected} /></Suspense>
  </section>;
@@ -124,7 +126,7 @@ async function PaymentRecords({ db, selected, paymentPage, context }: { db: Data
 async function Activity({ db, selected }: { db: Database; selected: string }) {
  const history = await db.from("membership_activity").select("id,event,actor_id,details,created_at,actor:profiles!membership_activity_actor_id_fkey(full_name)").eq("member_id",selected).order("created_at",{ascending:false}).limit(100);
  return <div className="member-history"><div className="member-history-heading"><h3>Activity history</h3><span>Latest updates</span></div>{history?.error ? <p className="error">Unable to load activity history.</p> : !history?.data?.length ? <p className="subtle">No activity recorded yet.</p> : <ol className="member-timeline">{history.data.map(event=>{
-    const labels:Record<string,string>={payment_approved:"Payment approved",payment_rejected:"Payment rejected",receipt_submitted:"Payment receipt submitted",registration_submitted:"Registration submitted",rules_accepted:"Membership rules accepted",renewal_requested:"Renewal requested",cancelled:"Membership cancelled",status_changed:"Membership status changed",member_number_assigned:"Member number assigned"};
+    const labels:Record<string,string>={payment_approved:"Payment approved",payment_rejected:"Payment rejected",receipt_submitted:"Payment receipt submitted",registration_submitted:"Registration submitted",rules_accepted:"Membership rules accepted",renewal_requested:"Renewal requested",cancelled:"Membership cancelled",status_changed:"Membership status changed",member_number_assigned:"Member number assigned",access_card_returned:"Access card returned"};
     const actor=event.actor as unknown as {full_name:string}|null;
     const data=event.details && typeof event.details==="object" && !Array.isArray(event.details) ? event.details as Record<string,unknown> : {};
     return <li key={event.id}><span className="member-timeline-dot"/><div><strong>{labels[event.event] || event.event.replaceAll("_"," ").replace(/^./,(c:string)=>c.toUpperCase())}</strong><p>{event.actor_id ? `Management · ${actor?.full_name || "Admin"}` : "Submitted by member"}{typeof data.amount==="number" ? ` · RM${data.amount}` : ""}{typeof data.period==="string" ? ` · Membership month: ${data.period.slice(0,7)}` : ""}</p>{event.event==="status_changed" && <p>{String(data.from || "")} → {String(data.to || "")}</p>}{typeof data.note==="string" && data.note.trim() && <p className="member-review-note">{data.note}</p>}{event.event==="rules_accepted" && Array.isArray(data.clauses) && <details><summary>View accepted rules</summary><ul>{data.clauses.filter((clause:unknown)=>typeof clause==="string").map((clause:string,index:number)=><li key={index}>{clause}</li>)}</ul></details>}</div><time dateTime={event.created_at}>{new Date(event.created_at).toLocaleString("en-MY",{day:"numeric",month:"short",year:"numeric",hour:"2-digit",minute:"2-digit",timeZone:"Asia/Kuala_Lumpur"})}</time></li>;
@@ -136,6 +138,7 @@ function MemberOverview({db, search, page, q, today, month}: OverviewProps) {
  const members = Promise.resolve(memberList(db, page, q, search.status, today, month));
  return <>
   <section className="grid-2" style={{alignItems:"start"}}><article className="panel"><h3>Registration link & QR code</h3><p><a href={registerUrl}>{registerUrl}</a></p><img src="/api/membership/qr" width="180" height="180" alt="Scan to register for membership"/><p><a className="button secondary" href="/api/membership/qr?download=1">Download QR code</a></p></article><Suspense fallback={<p role="status">Loading renewal reminders…</p>}><ReminderStatus db={db} /></Suspense></section>
+  <GymExpiryReminderStatus/>
   <Suspense fallback={<p role="status">Loading member requests…</p>}><PublicRequests db={db} context={{month,page,q,status:search.status}} /></Suspense>
   <Suspense fallback={<p role="status">Loading pending payments…</p>}><PendingPayments db={db} context={{month,page,q,status:search.status}} /></Suspense>
   <section className="panel" id="member-list"><div className="section-head"><div><h3>Member list (<Suspense fallback="…"><MemberCount result={members} /></Suspense>)</h3><p className="subtle">{memberMonthLabel(month)} · New registrations and renewals for this membership month.</p></div><a className="button secondary" href="/admin/members/export">Download card blocking list</a></div>
@@ -190,7 +193,7 @@ async function ReminderStatus({ db }: { db: Database }) {
  if (membershipEmailConfigured() && emails.data?.some(email=>email.last_error==="disabled_or_missing_recipient")) {
   after(async()=>{try{await deliverMembershipEmails();}catch{console.error("Membership confirmation remains queued for retry.");}});
  }
- return <article className="panel"><h3>Renewal reminders</h3><p>Automatically queued on the third-last day of each month. Members who have renewed are excluded before delivery.</p><p>Pending emails: <strong>{emails.count || 0}</strong></p>{emails.data?.filter(email=>email.last_error).map(email=><p className="error" key={email.id}>Email pending: {email.last_error === "disabled_or_missing_recipient" ? "Email delivery is not enabled in this environment, or the recipient email is missing. Approval is saved; this message remains queued." : email.last_error}</p>)}<form action={retryMembershipEmails}><SubmitButton pendingText="Sending…">Retry pending emails</SubmitButton></form><p className="subtle">Access cards require Management action unless a door access integration is configured.</p></article>;
+ return <article className="panel"><h3>Residence renewal reminders</h3><p>Residence renewal reminders are queued on the third-last day of each month. Members who have renewed are excluded before delivery.</p><p>Pending membership emails: <strong>{emails.count || 0}</strong></p>{emails.data?.filter(email=>email.last_error).map(email=><p className="error" key={email.id}>Email pending: {email.last_error === "disabled_or_missing_recipient" ? "Email delivery is not enabled in this environment, or the recipient email is missing. Approval is saved; this message remains queued." : email.last_error}</p>)}<form action={retryMembershipEmails}><SubmitButton pendingText="Sending…">Retry pending emails</SubmitButton></form><p className="subtle">Access cards require Management action unless a door access integration is configured.</p></article>;
 }
 
 async function PublicRequests({ db, context }: { db: Database; context:{month:string;page:number;q:string;status?:string} }) {
