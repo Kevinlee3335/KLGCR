@@ -8,9 +8,10 @@ import styles from './daily-briefing.module.css';
 
 export function DailyBriefing({userId}:{userId:string}){
  const [open,setOpen]=useState(false),[data,setData]=useState<DailyBriefingData|null>(null),[error,setError]=useState(''),[loading,setLoading]=useState(false);
- const dialog=useRef<HTMLDialogElement>(null),busy=useRef(false),alive=useRef(true),abort=useRef<AbortController|null>(null),autoDay=useRef('');
- const load=useCallback(async(auto=false)=>{
-  if(busy.current||!alive.current)return;
+ const dialog=useRef<HTMLDialogElement>(null),busy=useRef(false),queued=useRef(false),alive=useRef(true),abort=useRef<AbortController|null>(null),autoDay=useRef('');
+ const load=useCallback(async(auto=false):Promise<void>=>{
+  if(!alive.current)return;
+  if(busy.current){if(!auto)queued.current=true;return;}
   busy.current=true;if(auto)autoDay.current=briefingDate();setLoading(true);
   const controller=new AbortController();abort.current=controller;const timeout=setTimeout(()=>controller.abort(),25000);
   try{
@@ -28,7 +29,7 @@ export function DailyBriefing({userId}:{userId:string}){
    }
    if(alive.current){setData(result);setError('');if(auto)setOpen(true);}
   }catch(e){if(alive.current){setError(e instanceof Error?e.message:'Unable to load Daily Briefing.');if(auto)autoDay.current='';}}
-  finally{clearTimeout(timeout);busy.current=false;if(alive.current)setLoading(false);}
+  finally{clearTimeout(timeout);busy.current=false;if(alive.current){setLoading(false);if(queued.current){queued.current=false;void load();}}}
  },[userId]);
  useEffect(()=>{
   alive.current=true;autoDay.current='';

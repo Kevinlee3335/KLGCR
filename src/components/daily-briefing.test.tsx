@@ -34,3 +34,11 @@ it('does not auto-open when another device claims the day between eligibility an
  const fetch=vi.fn((url:string)=>url.includes('check=1')?reply({owner:'owner',due:true}):reply({...sample,due:false}));vi.stubGlobal('fetch',fetch);
  render(<DailyBriefing userId="owner"/>);await waitFor(()=>expect(fetch).toHaveBeenCalledTimes(2));expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
 });
+
+it('queues an immediate manual open behind the initial daily eligibility check',async()=>{
+ let resolveCheck!:(value:unknown)=>void;const check=new Promise(resolve=>{resolveCheck=resolve;});
+ const fetch=vi.fn((url:string)=>url.includes('check=1')?check:reply({...sample,due:false}));vi.stubGlobal('fetch',fetch);
+ render(<DailyBriefing userId="owner"/>);fireEvent.click(screen.getByRole('button',{name:'Open Daily Briefing'}));
+ expect(fetch).toHaveBeenCalledTimes(1);resolveCheck({ok:true,json:async()=>({owner:'owner',due:false})});
+ await screen.findByText('Rooms awaiting cleaning completion');expect(fetch).toHaveBeenCalledTimes(2);expect(screen.getByRole('dialog')).toHaveAttribute('open');
+});
