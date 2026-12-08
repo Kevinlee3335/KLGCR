@@ -13,6 +13,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ d
   return <AppShell profile={profile} title="Check-out Rooms">
     {["fadhil", "ariffin"].includes(profile.username) && <DirectPageLink className="button" href="/admin/checkouts/inspection">Room Inspection · Block A &amp; B</DirectPageLink>}
     {profile.username === "abdullah" && <DirectPageLink className="button secondary" href="/admin/checkouts/painting">Painting List</DirectPageLink>}
+    <DirectPageLink className="button secondary" href={`/staff/checkouts/outstanding?work=${isCleaner ? "cleaner" : "maintenance"}`}>My outstanding rooms</DirectPageLink>
     <div className="section-head">
       <div>
         <p className="eyebrow">Room turnover</p>
