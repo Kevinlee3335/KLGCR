@@ -47,7 +47,7 @@ export function isCompliancePrintKind(value: string | null): value is Compliance
 }
 
 export function printRecords(kind: CompliancePrintKind, masters: CompliancePrintMaster[]): CompliancePrintRecord[] {
-  return masters.flatMap((master) => {
+  const records = masters.flatMap((master) => {
     const cycles = master.compliance_cycles ?? [];
     const open = cycles.find(({ status }) => status === 'open');
     const { title, next_due_date, notes, template_row } = master;
@@ -72,6 +72,19 @@ export function printRecords(kind: CompliancePrintKind, masters: CompliancePrint
     }
     return [...byRow.values(), current];
   });
+  // The approved workbook has one Pest Control heading. Preserve that layout,
+  // with both independent block schedules in its remarks instead of one silently
+  // replacing the other or dropping newly split records as unmapped.
+  const pest = records.filter(record => /^Pest Control Activity — Block (AB|CD)$/.test(record.title) && record.template_row === null);
+  if (kind !== 'servicing' || pest.length !== 2 || new Set(pest.map(record => record.title)).size !== 2) return records;
+  const dates = pest.flatMap(record => record.next_due_date ? [record.next_due_date] : []).sort();
+  const combined = {
+    title: 'Pest Control Activity', next_due_date: dates[0] ?? null, template_row: null,
+    notes: pest.sort((a,b) => a.title.localeCompare(b.title)).map(record =>
+      `${record.title.split(' — ')[1]}: Due ${record.next_due_date ?? 'Date needed'}\n${record.notes ?? ''}`.trim()
+    ).join('\n\n'),
+  };
+  return [...records.filter(record => !pest.includes(record)), combined];
 }
 
 function xmlText(text: string) {

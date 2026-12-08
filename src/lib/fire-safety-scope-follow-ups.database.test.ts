@@ -49,6 +49,8 @@ async function setup(due = "2026-11-01", duplicateExit = false) {
     values('00000000-0000-4000-8000-000000000099','Emergency Exit Signage (KELUAR)','servicing','Monthly','${due}')`);
   await db.exec(migration);
   await db.exec(readFileSync("supabase/migrations/20261202083656_fire_safety_scope_follow_ups.sql", "utf8"));
+  await db.exec("alter table compliance_cycles add column scheduled_on date");
+  await db.exec(readFileSync("supabase/migrations/20261208051234_scheduled_compliance_follow_up.sql", "utf8"));
   await db.exec("set role service_role");
   return db;
 }
@@ -148,5 +150,34 @@ it("denies anonymous reads and keeps per-scope completion writes service-only", 
     await expect(db.exec("insert into fire_safety_compliance_checks(record_id) values(null)")).rejects.toThrow("permission denied");
     await db.exec("reset role;set role anon");
     await expect(db.exec("select * from compliance_follow_up_items('2026-11-30')")).rejects.toThrow("permission denied");
+  } finally {await db.close();}
+},20000);
+
+
+it("uses independent scheduled dates, restores original due on cancellation, and preserves block checking filters", async () => {
+  const db=await setup('2026-12-01');
+  try {
+    await db.exec(`update compliance_records set required_evidence=array['service_report'] where id in ('${exit}','${equipment}');
+      update compliance_cycles set scheduled_on='2026-12-18' where record_id='${exit}';
+      update compliance_cycles set scheduled_on='2026-12-19' where record_id='${equipment}'`);
+    const query=async(day:string)=>(await db.query<{record_id:string,stage:string,days_remaining:number}>("select * from compliance_follow_up_items($1)",[day])).rows.filter(x=>x.record_id!==routine);
+    expect(await query('2026-12-08')).toEqual([]);
+    expect(await query('2026-12-17')).toEqual(expect.arrayContaining([
+      expect.objectContaining({record_id:exit,stage:'scheduled',days_remaining:1}),
+      expect.objectContaining({record_id:equipment,stage:'scheduled',days_remaining:2}),
+    ]));
+    expect(await query('2026-12-18')).toEqual(expect.arrayContaining([
+      expect.objectContaining({record_id:exit,stage:'scheduled_overdue',days_remaining:0}),
+      expect.objectContaining({record_id:equipment,stage:'scheduled',days_remaining:1}),
+    ]));
+    const summary=(await db.query<{body:string}>("select * from compliance_expiry_summary('2026-12-18')")).rows[0].body;
+    expect(summary).toContain('3 overdue'); // two unscheduled block checks plus today's visit
+    expect(summary).not.toContain('due today');
+    await db.exec(`update compliance_cycles set scheduled_on=null where record_id='${exit}'`);
+    expect(await query('2026-12-18')).toContainEqual(expect.objectContaining({record_id:exit,days_remaining:-17,stage:'daily'}));
+    expect((await db.query("select distinct due_date::text from compliance_cycles")).rows).toEqual([{due_date:'2026-12-01'}]);
+    // Ending one scheduled cycle removes only its own follow-up.
+    await db.exec(`update compliance_cycles set status='completed',performed_on='2026-12-18',completed_at=now(),completed_by='${admin}',required_evidence='{}' where record_id='${exit}'`);
+    expect((await query('2026-12-19')).map(x=>x.record_id)).toEqual([equipment]);
   } finally {await db.close();}
 },20000);

@@ -16,8 +16,8 @@ export async function ComplianceExpiryFollowUp() {
   const checkingError = checking.error && checking.error.code !== "PGRST202";
   if ((!error || error.code === "PGRST202") && !records.length && !checkingRecords.length && !checkingError) return null;
 
-  const overdue = records.filter(record => record.days_remaining < 0).length;
-  const dueToday = records.filter(record => record.days_remaining === 0).length;
+  const overdue = records.filter(record => record.days_remaining < 0 || record.stage === "scheduled_overdue").length;
+  const dueToday = records.filter(record => record.days_remaining === 0 && record.stage !== "scheduled_overdue").length;
   const upcoming = records.length - overdue - dueToday;
 
   return <section id="compliance-expiry-reminders" className={styles.panel} aria-labelledby="compliance-expiry-title">

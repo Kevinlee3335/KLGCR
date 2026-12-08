@@ -428,3 +428,27 @@ describe('supplier quotation email review',()=>{
   await expect(review(kevin,q)).rejects.toThrow('permission denied');await db.exec('set role service_role');
  });
 });
+
+
+it('splits Pest Control atomically, keeps CD history and audits each independent schedule', async () => {
+  await db.exec('reset role');
+  await db.exec('set role service_role');
+  const source=await saveRecord({record_type:'servicing',title:'Pest Control Activity',provider:'K Hotel',frequency:'Monthly',next_due_date:'2026-12-01',required_evidence:[],notes:'Done on 03/11/2026 (C & D) – CISLIN'});
+  const cycle=await openCycle(source);
+  await db.query("update compliance_records set last_completed_date='2026-11-03' where id=$1",[source]);
+  await db.query("select schedule_compliance_cycle($1,$2,$3,'2026-12-18',null,null)",[kevin,source,cycle.id]);
+  const operation=readFileSync('scripts/ops/split-pest-control-blocks.sql','utf8');
+  // Stale schedules must not create even one new row.
+  await db.query("update compliance_cycles set scheduled_on='2026-12-20' where id=$1",[cycle.id]);
+  await expect(db.exec(operation)).rejects.toThrow('Source changed');
+  expect((await db.query("select id from compliance_records where title like 'Pest Control Activity — Block%'")).rows).toEqual([]);
+  await db.query("update compliance_cycles set scheduled_on='2026-12-18' where id=$1",[cycle.id]);
+  await db.exec(operation);
+  const records=(await db.query<{id:string,title:string,last_completed_date:string|null}>("select id,title,last_completed_date::text from compliance_records where title like 'Pest Control Activity — Block%' order by title")).rows;
+  expect(records).toHaveLength(2);
+  expect(records[0]).toMatchObject({title:'Pest Control Activity — Block AB',last_completed_date:null});
+  expect(records[1]).toMatchObject({id:source,title:'Pest Control Activity — Block CD',last_completed_date:'2026-11-03'});
+  expect((await db.query("select id,scheduled_on::text,jsonb_array_length(schedule_history) entries from compliance_cycles where id=$1",[cycle.id])).rows[0]).toEqual({id:cycle.id,scheduled_on:'2026-12-19',entries:2});
+  await expect(db.exec(operation)).rejects.toThrow('already exists');
+  expect((await db.query("select id from compliance_records where title like 'Pest Control Activity — Block%'")).rows).toHaveLength(2);
+});

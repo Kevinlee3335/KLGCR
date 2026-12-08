@@ -112,3 +112,16 @@ it("shows AB Completed while only CD remains in follow-up for that month", async
   expect(within(pending).getByText("Block C & D")).toBeInTheDocument();
   expect(screen.getByText("Overdue").textContent).toBe("1 Overdue");
 });
+
+
+it('shows scheduled visits without an overdue badge and counts an uncompleted visit on its scheduled day',async()=>{
+  reminders({error:null,data:[
+    {cycle_id:'ab',record_id:'ab',title:'Pest Control Activity — Block AB',record_type:'servicing',location:'Block A & B',due_date:'2026-12-18',days_remaining:0,stage:'scheduled_overdue'},
+    {cycle_id:'cd',record_id:'cd',title:'Pest Control Activity — Block CD',record_type:'servicing',location:'Block C & D',due_date:'2026-12-19',days_remaining:1,stage:'scheduled'},
+  ]});
+  render(await ComplianceExpiryFollowUp());
+  expect(screen.getByText('Overdue').textContent).toBe('1 Overdue');
+  expect(screen.getByText('Overdue today')).toBeInTheDocument();
+  expect(screen.getByText('Scheduled')).toBeInTheDocument();
+  expect(screen.queryByText('Due today')).toBeNull();
+});

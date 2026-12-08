@@ -136,3 +136,15 @@ it('exports the planned visit in remarks while preserving the due date and print
  expect(sheet.E4.v).toBe(live.notes+'\nScheduled: 25/11/2026 · 2:30 PM (MYT)\nSchedule notes: Confirmed visit');
  expect(xml(result.bytes,'xl/worksheets/sheet2.xml')).toContain(nativePageSetup);
 });
+
+
+it('prints both independent Pest Control schedules in the approved shared worksheet heading', () => {
+  const records=printRecords('servicing',['AB','CD'].map((scope,index)=>({
+    title:`Pest Control Activity — Block ${scope}`,next_due_date:'2026-12-01',notes:null,template_row:null,
+    compliance_cycles:[{status:'open',due_date:'2026-12-01',notes:null,template_row:null,completed_at:null,scheduled_on:`2026-12-${18+index}`}],
+  })));
+  expect(records).toHaveLength(1);
+  expect(records[0].title).toBe('Pest Control Activity');
+  expect(records[0].notes).toContain('Block AB: Due 2026-12-01\nScheduled: 18/12/2026');
+  expect(records[0].notes).toContain('Block CD: Due 2026-12-01\nScheduled: 19/12/2026');
+});

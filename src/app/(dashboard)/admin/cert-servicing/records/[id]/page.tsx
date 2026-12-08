@@ -177,7 +177,7 @@ export default async function ComplianceDetailPage({
     : invoices.length ? "Pending Invoice Verification" : "Awaiting Invoice";
   const status = invoiceNeeded
     ? { label: invoiceStatus, tone: "pending" }
-    : dueStatus(current?.due_date ?? record.next_due_date, record.status);
+    : dueStatus(current?.due_date ?? record.next_due_date, record.status, undefined, current?.scheduled_on);
   const sourceAlreadyLinked = selectedArchive && currentDocs.some(document => document.supplier_document_id === selectedArchive);
   const candidateIds = new Set(currentDocs.flatMap(document => document.supplier_document_id ?? []));
   const candidates = picker.choices.filter(choice => !candidateIds.has(choice.id));
