@@ -16,9 +16,9 @@ export async function deliverMembershipEmails(memberId?: string) {
     if (claimError) throw new Error("Unable to claim membership email.");
     if (!claim) return;
     try {
-      const {data: member,error: memberError} = await db.from("memberships").select("id,full_name,email,status,expires_on,token_ciphertext").eq("id",item.member_id).single();
+      const {data: member,error: memberError} = await db.from("memberships").select("id,full_name,email,member_type,status,expires_on,token_ciphertext").eq("id",item.member_id).single();
       if (memberError || !member) throw new Error("Unable to load email recipient.");
-      if (item.kind === "registered" || (member.status === "cancelled" && item.kind !== "cancelled") || (item.kind === "reminder" && member.expires_on && member.expires_on >= item.period_start)) {
+      if ((item.kind === "reminder" && member.member_type === "outsider") || item.kind === "registered" || (member.status === "cancelled" && item.kind !== "cancelled") || (item.kind === "reminder" && member.expires_on && member.expires_on >= item.period_start)) {
         const {error:skipError} = await db.from("membership_emails").update({status:"skipped"}).eq("id",item.id);
         if (skipError) throw new Error("Unable to record skipped email.");
         return;

@@ -17,6 +17,7 @@ function doPost(e){
  if(request.action==='billing-capabilities')return klgReply({ok:sender===KLG_BILLING_FROM,version:3,sender:sender,capabilities:['cc','billingPdf','idempotency']});
  if(request.action==='po-capabilities')return klgReply({ok:sender===KLG_BILLING_FROM,version:2,sender:sender,capabilities:['poPdf','officePoPdf','cc','idempotency']});
  if(request.action==='gym-payments-capabilities')return klgReply({ok:sender===KLG_BILLING_FROM,sender:sender,capabilities:['paymentEvidencePdfs','idempotency']});
+ if(request.action==='gym-expiry-reminder-capabilities')return klgGymExpiryCapabilities(sender);
  if(request.action==='finance-capabilities')return klgReply({ok:sender===KLG_BILLING_FROM,version:3,sender:sender,capabilities:['financePdf','customerInvoicePdf','idempotency']});
  if(request.action==='compliance-capabilities')return klgReply({ok:sender===KLG_BILLING_FROM,sender:sender,invoiceCc:KLG_BILLING_TO,capabilities:['compliancePdf','invoiceCc','idempotency']});
  if(request.action==='flex-inspection-capabilities')return klgReply({
@@ -26,6 +27,8 @@ function doPost(e){
  if(request.action==='compliance-send')return klgComplianceSend(request,props,sender);
  if(request.action==='flex-inspection-send')return klgFlexInspectionSend(request,props,sender);
  if(request.action==='gym-payments-send')return klgGymPaymentsSend(request,props,sender);
+ if(request.action==='gym-expiry-reminder-send')return klgGymExpiryReminder(request,props,sender,false);
+ if(request.action==='gym-expiry-reminder-status')return klgGymExpiryReminder(request,props,sender,true);
  if(request.action==='finance-send')return klgFinanceSend(request,props,sender);
  if(request.action==='po-send')return klgPoSend(request,props,sender);
  if(request.action==='billing-send')return klgBillingSend(request,props,sender);
@@ -34,6 +37,69 @@ function doPost(e){
  if(sender!==KLG_BILLING_FROM)throw new Error('Authorize this gateway under klgcr.noreply@gmail.com');
  MailApp.sendEmail({to:String(request.to),subject:String(request.subject),body:String(request.text),htmlBody:request.html||undefined,name:'KLG Campus Residence',replyTo:KLG_REPLY_TO});
  return klgReply({ok:true,sender:sender});
+}
+
+// Renewal notices have no attachments. Keep their delivery namespace independent
+// of finance documents, and never fall back to the unkeyed transactional action.
+// Self-contained so these helpers can be appended without replacing a live gateway.
+var KLG_GYM_EXPIRY_FROM='klgcr.noreply@gmail.com';
+var KLG_GYM_EXPIRY_REPLY_TO='klgresidenceenquiry@gmail.com';
+function klgGymExpiryReply(value){return ContentService.createTextOutput(JSON.stringify(value)).setMimeType(ContentService.MimeType.JSON);}
+function klgGymExpiryCapabilities(sender){return klgGymExpiryReply({ok:sender===KLG_GYM_EXPIRY_FROM,version:1,sender:sender,capabilities:['gymExpiryReminder','idempotency','renewalQr']});}
+function klgGymExpiryIdentity(request,sender){
+ return sender===KLG_GYM_EXPIRY_FROM&&request.from===KLG_GYM_EXPIRY_FROM&&
+  typeof request.key==='string'&&/^gym_expiry_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(request.key)&&
+  typeof request.to==='string'&&request.to===request.to.trim()&&request.to.length<=254&&
+  /^[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+$/.test(request.to)&&
+  typeof request.sha256==='string'&&/^[0-9a-f]{64}$/.test(request.sha256)&&
+  !['attachments','pdfBase64','fileName','inlineImages','cc','bcc'].some(function(field){return Object.prototype.hasOwnProperty.call(request,field);});
+}
+
+function klgGymExpiryDigest(request){
+ // The app and PostgreSQL use this same unambiguous UTF-8 byte-length framing.
+ // Do not use JavaScript string.length: names and message text can be Unicode.
+ var canonical=[request.to,request.subject,request.text,request.html].map(function(value){
+  return Utilities.newBlob(value).getBytes().length+':'+value;
+ }).join('');
+ return Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,canonical)
+  .map(function(byte){return ('0'+((byte+256)%256).toString(16)).slice(-2);}).join('');
+}
+
+function klgGymExpiryReminder(request,props,sender,statusOnly){
+ if(!klgGymExpiryIdentity(request,sender))return klgGymExpiryReply({ok:false,status:'rejected'});
+ var key=request.key,to=request.to,hash=request.sha256;
+ if(!statusOnly&&(
+  typeof request.subject!=='string'||!request.subject.trim()||request.subject.length>200||/[\r\n]/.test(request.subject)||
+  typeof request.text!=='string'||!request.text.trim()||request.text.length>100000||
+  typeof request.html!=='string'||!request.html.trim()||request.html.length>200000||
+  /<(?:script|iframe|object|embed|form|input)\b/i.test(request.html)||
+  klgGymExpiryDigest(request)!==hash))return klgGymExpiryReply({ok:false,status:'rejected',key:key});
+ var property='gym_expiry_delivery_'+key,lock=LockService.getScriptLock();
+ if(!lock.tryLock(10000))return klgGymExpiryReply(statusOnly
+  ?{ok:false,status:'busy',key:key}
+  :{ok:false,status:'busy',code:'gateway_busy',noSend:true,key:key,sender:sender,to:to,sha256:hash});
+ try{
+  var prior=props.getProperty(property),saved;
+  if(prior){
+   try{saved=JSON.parse(prior);}catch(error){return klgGymExpiryReply({ok:false,status:'uncertain',key:key});}
+   if(!saved||saved.key!==key||saved.sender!==sender||saved.to!==to||saved.sha256!==hash)
+    return klgGymExpiryReply({ok:false,status:'rejected',key:key});
+   if(saved.status==='sent'&&saved.ok===true&&typeof saved.sentAt==='string'&&isFinite(Date.parse(saved.sentAt)))return klgGymExpiryReply(saved);
+   // A started write survives even if MailApp or the execution is interrupted.
+   return klgGymExpiryReply({ok:false,status:'uncertain',key:key,sender:sender,to:to,sha256:hash});
+  }
+  if(statusOnly)return klgGymExpiryReply({ok:true,status:'missing',key:key,sender:sender,to:to,sha256:hash});
+  if(MailApp.getRemainingDailyQuota()<1)return klgGymExpiryReply({ok:false,status:'rejected',code:'quota_exceeded',noSend:true,key:key,sender:sender,to:to,sha256:hash});
+  props.setProperty(property,JSON.stringify({status:'started',key:key,sender:sender,to:to,sha256:hash,startedAt:new Date().toISOString()}));
+  try{
+   MailApp.sendEmail({to:to,subject:request.subject,body:request.text,htmlBody:request.html,
+    name:'KLG Campus Residence',replyTo:KLG_GYM_EXPIRY_REPLY_TO});
+  }catch(error){return klgGymExpiryReply({ok:false,status:'uncertain',key:key,sender:sender,to:to,sha256:hash});}
+  var receipt={ok:true,status:'sent',key:key,sender:sender,to:to,sha256:hash,sentAt:new Date().toISOString()};
+  try{props.setProperty(property,JSON.stringify(receipt));}
+  catch(error){return klgGymExpiryReply({ok:false,status:'uncertain',key:key,sender:sender,to:to,sha256:hash});}
+  return klgGymExpiryReply(receipt);
+ }finally{lock.releaseLock();}
 }
 
 function klgFlexInspectionAddress(address){

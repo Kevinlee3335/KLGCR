@@ -25,3 +25,31 @@ it.each([[true,false],[false,false],[true,true],[false,true]])('marks Gym member
  if(withReceipt){expect(mocks.archive).toHaveBeenCalledOnce();expect(mocks.archive.mock.invocationCallOrder[0]).toBeLessThan(fetcher.mock.invocationCallOrder[0]);}
  else expect(mocks.archive).not.toHaveBeenCalled();
 });
+
+it.each([
+ ['resident','2026-11-30',true,'sent'],
+ ['resident','2026-12-31',false,'skipped'],
+ ['outsider','2026-11-30',false,'skipped'],
+] as const)('preserves legacy Residence reminders and skips old Non Residence rows: %s/%s',async(memberType,expiresOn,shouldSend,finalStatus)=>{
+ const writes:{table:string;value:Record<string,unknown>}[]=[];
+ const replies=[
+  {data:[{id:'reminder',member_id:'member',kind:'reminder',period_start:'2026-12-01',payment_id:null,attempts:0}]},
+  {data:{id:'reminder'}},
+  {data:{id:'member',full_name:'Test Member',email:'member@example.test',member_type:memberType,status:'active',expires_on:expiresOn,token_ciphertext:'test'}},
+  {data:null},
+ ];
+ mocks.db.mockReturnValue({from(table:string){const q:Record<string,unknown>={};for(const name of ['select','eq','gt','order','limit'])q[name]=()=>q;q.update=(value:Record<string,unknown>)=>{writes.push({table,value});return q};const next=()=>Promise.resolve(replies.shift()||{data:[]});q.single=q.maybeSingle=next;q.then=(resolve:(v:unknown)=>unknown,reject:(v:unknown)=>unknown)=>next().then(resolve,reject);return q}});
+ vi.stubEnv('KLGCR_GMAIL_WEB_APP_URL','https://script.google.com/test/exec');vi.stubEnv('KLGCR_GMAIL_WEB_APP_SECRET','test-secret');
+ const fetcher=vi.fn(async(_url:unknown,init:RequestInit)=>{
+  const payload=JSON.parse(String(init.body));
+  expect(payload.subject).toContain('Membership renewal reminder');
+  expect(payload.text).toContain('Please renew your membership for 2026-12');
+  expect(payload.text).not.toContain('forfeited');
+  expect(payload.action).toBeUndefined();
+  return Response.json({ok:true});
+ });
+ vi.stubGlobal('fetch',fetcher);
+ expect(await deliverMembershipEmails('member')).toBe(shouldSend?1:0);
+ expect(fetcher).toHaveBeenCalledTimes(shouldSend?1:0);
+ expect(writes.at(-1)?.value.status).toBe(finalStatus);
+});

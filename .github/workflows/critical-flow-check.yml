@@ -117,6 +117,19 @@ jobs:
             src/lib/supplier-quotation-reviewed-pdf.test.ts \
             src/lib/membership-profile.database.test.ts \
             src/components/membership-renewal-details.test.tsx
+      - name: Check Gym expiry schedules, card returns and private renewal emails
+        run: |
+          npm test -- --maxWorkers=2 --testTimeout=15000 \
+            src/lib/gym-expiry-reminders.database.test.ts \
+            src/lib/gym-expiry-reminder-email.test.ts \
+            src/lib/gym-expiry-reminder-delivery.test.ts \
+            src/lib/gym-expiry-reminder-gateway.test.ts \
+            src/app/api/cron/gym-expiry-reminders/route.test.ts \
+            'src/app/api/membership/renewal-qr/[token]/route.test.ts' \
+            src/app/api/membership/expiry-reminders/route.test.ts \
+            src/components/gym-expiry-reminder-status.test.tsx \
+            src/lib/membership-email-delivery.test.ts \
+            src/app/api/cron/membership/route.test.ts
       - name: Check WhatsApp contact destinations and affected pages
         run: |
           npm test -- --maxWorkers=2 \

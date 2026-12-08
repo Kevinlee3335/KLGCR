@@ -24,7 +24,7 @@ export async function GET(request: NextRequest) {
   if (dates.reminderDue) {
    let offset = 0;
    for (;;) {
-    const {data:members,error} = await db.from("memberships").select("id").eq("status","active").lt("expires_on",dates.nextMonth).order("id").range(offset,offset+499);
+    const {data:members,error} = await db.from("memberships").select("id").eq("status","active").eq("member_type","resident").lt("expires_on",dates.nextMonth).order("id").range(offset,offset+499);
     if (error) throw error;
     if (!members?.length) break;
     const {error:queuedError} = await db.from("membership_emails").upsert(members.map(m=>({member_id:m.id,event_key:`reminder:${m.id}:${dates.nextMonth}`,kind:"reminder",period_start:dates.nextMonth})),{onConflict:"event_key",ignoreDuplicates:true});
