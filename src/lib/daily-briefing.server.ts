@@ -72,7 +72,7 @@ export async function loadDailyBriefing(profile:Profile):Promise<DailyBriefingDa
   if(!isAdmin)visits=visits.eq('assigned_staff',profile.id);
   const [taskCount,appointmentCount]=await Promise.all([count(tasks),count(visits)]);
   const base=isAdmin?'/admin':'/staff';
-  const items=[{label:isAdmin?'Unfinished daily tasks':'My unfinished daily tasks',count:taskCount,href:base+'/daily-tasks',detail:'Due today and carried forward'},{label:'Today’s appointments',count:appointmentCount,href:base+(isAdmin?'/calendar':'/appointments')}];
+  const items=[{label:isAdmin?'Unfinished daily tasks':'My unfinished daily tasks',count:taskCount,href:base+'/daily-tasks',detail:'Due today and carried forward'},{label:'Today’s appointments',count:appointmentCount,href:base+(isAdmin||cleaner?'/calendar':'/appointments')}];
   if(!cleaner){let requests=db.from('material_requests').select('id',head).in('status',isAdmin?['pending']:['pending','approved']);if(!isAdmin)requests=requests.eq('requested_by',profile.id);items.push({label:isAdmin?'Material requests awaiting review':'My pending / approved material requests',count:await count(requests),href:base+(isAdmin?'/material-requests':'/material-request'),detail:'Approved material is not necessarily issued'});}
   return items;
  }));

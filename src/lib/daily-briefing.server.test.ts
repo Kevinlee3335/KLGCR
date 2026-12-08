@@ -20,7 +20,8 @@ describe('daily briefing reads',()=>{
   expect(result.sections.some(s=>s.error)).toBe(false);expect(h.calls.some(c=>c.table==='payment_mail_messages')).toBe(false);expect(h.docs).not.toHaveBeenCalled();
  });
  it('uses cleaner handover ownership and never reads payment queues',async()=>{
-  await loadDailyBriefing(profile('cleaner','cleaner-a'));
+  const result=await loadDailyBriefing(profile('cleaner','cleaner-a'));
+  expect(result.sections.flatMap(s=>s.items).find(i=>i.label==='Today’s appointments')?.href).toBe('/staff/calendar');
   expect(h.calls.find(c=>c.table==='checkout_rooms')?.filters).toContainEqual(['eq',['cleaner_id','cleaner-a']]);expect(h.docs).not.toHaveBeenCalled();
  });
  it('shows James only his current approval queues and reads documents without side effects',async()=>{
