@@ -149,10 +149,17 @@ export function useNotificationSession(userId: string | null) {
     navigator.serviceWorker?.addEventListener?.('message', onMailPush);
     let hasSubscribed = false;
     const channel = supabase.channel(`notifications-${userId}`)
-      .on("postgres_changes", { event: "INSERT", schema: "public", table: "app_notifications", filter: `recipient_id=eq.${userId}` }, (event) => {
+      .on("postgres_changes", { event: "*", schema: "public", table: "app_notifications", filter: `recipient_id=eq.${userId}` }, (event) => {
         if (!active) return;
+        if (event.eventType === 'DELETE') return;
         const item = event.new as AppNotification;
         if (isIncomingMailNotice(item.type)) window.dispatchEvent(new Event(incomingMailEvent));
+        if (event.eventType === 'UPDATE') {
+          // Verification by another Admin resolves the existing arrival alert.
+          // Queue this change behind any older list response; do not push it again.
+          updateItems(userId, (items) => items.map((entry) => entry.id === item.id ? item : entry));
+          return;
+        }
         updateItems(userId, (items) => items.some((entry) => entry.id === item.id) ? items : [item, ...items].slice(0, 30));
         if ("serviceWorker" in navigator && browserPermission() === "granted") {
           void navigator.serviceWorker.ready.then((registration) => {

@@ -1,5 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import {IncomingMailFollowUp} from "./incoming-mail-follow-up";
 import { NotificationBell } from "./notification-bell";
 import { DashboardNotificationSession } from "./notification-session";
 
@@ -9,7 +10,7 @@ const state = vi.hoisted(() => ({
   load: vi.fn(),
   update: vi.fn(),
   channel: vi.fn(),
-  insert: new Map<string, (event: {new: unknown}) => void>(),
+  insert: new Map<string, (event: {new: unknown;eventType?:string}) => void>(),
   subscribe: new Map<string, (status: string) => void>(),
 }));
 vi.mock("@/lib/supabase/client", () => ({
@@ -22,7 +23,7 @@ vi.mock("@/lib/supabase/client", () => ({
     }),
     channel: (name: string) => {
       state.channel(name);
-      return { on: (_event: string, _filter: unknown, callback: (event: {new: unknown}) => void) => {
+      return { on: (_event: string, _filter: unknown, callback: (event: {new: unknown;eventType?:string}) => void) => {
         state.insert.set(name, callback);
         return { subscribe: (callback: (status: string) => void) => {
           state.subscribe.set(name, callback);
@@ -157,6 +158,24 @@ describe("notification session during dashboard navigation", () => {
     expect(screen.getByText("Realtime notification").closest("a")).not.toHaveClass("unread");
     expect(screen.getByText("Initial notification").closest("a")).not.toHaveClass("unread");
     expect(state.load).toHaveBeenCalledTimes(2);
+  });
+
+
+  it("resolves an arrival alert from another Admin during an older fetch without repeating phone alerts", async () => {
+    const incoming = {...notice("mail", "New payment email"), type:"incoming_email"};
+    state.items = [incoming];
+    const view = render(<DashboardNotificationSession><NotificationBell userId="staff-resolved"/><IncomingMailFollowUp userId="staff-resolved"/></DashboardNotificationSession>);
+    await screen.findByRole("region", {name:"New incoming emails"});
+    let finish: (rows: typeof state.items) => void = () => {};
+    state.load.mockReturnValueOnce(new Promise<typeof state.items>(resolve => {finish=resolve;}));
+    fireEvent(window, new Event("focus"));
+    act(() => state.insert.get("notifications-staff-resolved")?.({eventType:"UPDATE", new:{...incoming, read_at:"2026-12-08T03:56:40Z"}}));
+    expect(screen.queryByRole("region", {name:"New incoming emails"})).not.toBeInTheDocument();
+    await act(async () => finish([incoming]));
+    expect(screen.queryByRole("region", {name:"New incoming emails"})).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", {name:"Open notifications"}));
+    expect(screen.getByText("New payment email").closest("a")).not.toHaveClass("unread");
+    view.unmount();
   });
 
   it("drops delayed phone alerts from the old account and handles rejected device notifications", async () => {
