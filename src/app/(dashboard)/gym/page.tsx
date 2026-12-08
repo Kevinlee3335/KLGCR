@@ -1,3 +1,4 @@
+import {DailyBriefing} from "@/components/daily-briefing";
 import { Suspense, type ReactNode } from "react";
 import { DirectPageLink } from "@/components/direct-page-link";
 import { WhatsAppPhoneLink } from "@/components/whatsapp-phone-link";
@@ -50,7 +51,7 @@ export default async function GymPage({searchParams}:{searchParams:Promise<{q?:s
  const selected=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(search.id||"") ? search.id! : null;
  const today=malaysiaDay();
  const url=(options:{group?:GymGroup;page?:number;id?:string;payments?:number}={})=>"/gym?"+new URLSearchParams({group:options.group||group,q,page:String(options.page||page),...(options.id?{id:options.id,payments:String(options.payments||1)}:{})});
- const shell=(content:React.ReactNode)=><main className="gym-patrol"><header className="gym-header"><DirectPageLink href="/gym" aria-label="Gym member check home"><img src="/klg-logo.svg" alt="KLG Campus Residence" width="224" height="48"/></DirectPageLink><div className="gym-account"><span>{profile.full_name}<small>Gym member check · Read only</small></span><LogoutForm/></div></header><div className="gym-content">{content}</div><footer className="gym-footer"><DirectPageLink href="/account">Change password</DirectPageLink>{profile.role==="admin" && <DirectPageLink href="/admin/members">Back to Membership Admin</DirectPageLink>}</footer></main>;
+ const shell=(content:React.ReactNode)=><main className="gym-patrol"><header className="gym-header"><DirectPageLink href="/gym" aria-label="Gym member check home"><img src="/klg-logo.svg" alt="KLG Campus Residence" width="224" height="48"/></DirectPageLink><div className="gym-account"><span>{profile.full_name}<small>Gym member check · Read only</small></span><DailyBriefing key={profile.id} userId={profile.id}/><LogoutForm/></div></header><div className="gym-content">{content}</div><footer className="gym-footer"><DirectPageLink href="/account">Change password</DirectPageLink>{profile.role==="admin" && <DirectPageLink href="/admin/members">Back to Membership Admin</DirectPageLink>}</footer></main>;
  if(!membershipEnabled()) return shell(<section className="gym-panel"><h1>Gym member check</h1><p>Membership access is not enabled yet.</p></section>);
  const db=createAdminClient();
  const members = Promise.resolve(memberQuery(db, group, today, q).order("full_name").order("id").range((page-1)*30,page*30-1));

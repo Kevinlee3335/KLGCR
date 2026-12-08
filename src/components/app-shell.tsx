@@ -1,4 +1,5 @@
 /* eslint-disable @next/next/no-html-link-for-pages -- Main menu links start a browser navigation without waiting for the client router. */
+import {DailyBriefing} from "./daily-briefing";
 import {canCaptureUtilityPhotos} from "@/lib/utility-photo-access";
 import { assistantEnabled } from "@/lib/ai-assistant";
 import { complianceListPaths } from "@/lib/compliance-workflow";
@@ -118,7 +119,7 @@ export function AppShell({ profile, children, title }: { profile: Profile; child
     <main className="main">
       <header className="topbar">
         <div><span className="topbar-label">KLG Campus Residence</span><h1>{title}</h1></div>
-        <div className="topbar-actions"><span className="topbar-date">{date}</span><NotificationBell userId={profile.id}/><span className="badge">{profile.blocks?.map((block) => `Block ${block.code}`).join(" · ") || "All blocks"}</span></div>
+        <div className="topbar-actions"><span className="topbar-date">{date}</span><DailyBriefing key={profile.id} userId={profile.id}/><NotificationBell userId={profile.id}/><span className="badge">{profile.blocks?.map((block) => `Block ${block.code}`).join(" · ") || "All blocks"}</span></div>
       </header>
       <div className="content">{children}</div>
     </main>

@@ -60,7 +60,7 @@ describe("notification read persistence", () => {
     expect(button).not.toBeDisabled();
     fireEvent.click(button);
     await waitFor(()=>expect(button).toBeDisabled());
-    expect(screen.getByText("Task assigned").closest("a")).not.toHaveClass("unread");
+    await waitFor(()=>expect(screen.getByText("Task assigned").closest("a")).not.toHaveClass("unread"));
     expect(state.update).toHaveBeenCalledWith("recipient_id","staff-read-test");
   });
 

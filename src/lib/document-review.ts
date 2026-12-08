@@ -13,7 +13,7 @@ export async function documentVerification(type:string,id:string):Promise<Verifi
  if(result.error)throw Error('Unable to load document verification');
  return result.data?.entries||[];
 }
-export async function pendingDocumentReviews(userId:string):Promise<ReviewDocument[]>{
+export async function pendingDocumentReviews(userId:string, options:{readOnly?:boolean}={}):Promise<ReviewDocument[]>{
  const reviewer=documentReviewers.find(r=>r.id===userId);
  if(!reviewer)return [];
  const isVerifier=reviewer!==documentReviewers[2];
@@ -35,7 +35,7 @@ export async function pendingDocumentReviews(userId:string):Promise<ReviewDocume
 
  // The daily job runs these as well. A reviewer visit still provides a fallback
  // for schedules later in the day and for notifications awaiting retry.
- try {
+ if(!options.readOnly) try {
   after(async()=>{
    if(!isVerifier)await ensureDueRentalInvoice(clock).catch(error=>console.error('Automatic rental generation pending retry',error));
    await dispatchDocumentReviewPushes().catch(error=>console.error('Document phone notification pending retry',error));
@@ -47,7 +47,7 @@ export async function pendingDocumentReviews(userId:string):Promise<ReviewDocume
  db.from('gym_monthly_approvals').select('id,month,kind,snapshot').is('approved_at',null).order('month').order('id'),
  billingReviews(),
  reviewStages(),
- isVerifier?ensureRentalForVerifier().catch(error=>{console.error('Automatic rental generation pending retry',error);return null;}):null,
+ isVerifier&&!options.readOnly?ensureRentalForVerifier().catch(error=>{console.error('Automatic rental generation pending retry',error);return null;}):null,
  ]);
  // A new pack can commit after the first list query starts. Read the billing
  // queue and verification state again so it appears during this visit.
