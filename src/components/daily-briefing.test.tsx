@@ -29,3 +29,8 @@ it('skips loading counts when the account already opened the daily briefing',asy
 it('rejects another owner’s stale response',async()=>{
  vi.stubGlobal('fetch',vi.fn((url:string)=>url.includes('check=1')?reply({owner:'owner',due:true}):reply({...sample,owner:'other'})));render(<DailyBriefing userId="owner"/>);await waitFor(()=>expect(fetch).toHaveBeenCalledTimes(2));expect(screen.queryByText('Hello, Ariffin')).not.toBeInTheDocument();
 });
+
+it('does not auto-open when another device claims the day between eligibility and source loading',async()=>{
+ const fetch=vi.fn((url:string)=>url.includes('check=1')?reply({owner:'owner',due:true}):reply({...sample,due:false}));vi.stubGlobal('fetch',fetch);
+ render(<DailyBriefing userId="owner"/>);await waitFor(()=>expect(fetch).toHaveBeenCalledTimes(2));expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+});

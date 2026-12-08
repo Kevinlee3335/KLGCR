@@ -18,7 +18,7 @@ export function DailyBriefing({userId}:{userId:string}){
    const response=await fetch('/api/daily-briefing',{cache:'no-store',signal:controller.signal});
    const result=await response.json() as DailyBriefingData;
    if(!response.ok||result.owner!==userId||!Array.isArray(result.sections))throw Error('Unable to refresh Daily Briefing. Please retry.');
-   if(!alive.current)return;
+   if(!alive.current||auto&&!result.due)return;
    // A failed source must not consume the daily appearance. Display its error
    // explicitly; retry can load the real counts without manufacturing zeros.
    if(result.due&&!result.sections.some(s=>s.error)){
