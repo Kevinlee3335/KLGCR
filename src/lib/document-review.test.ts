@@ -115,3 +115,10 @@ it("keeps signature display slots tied to the signer when Kevin signs first", ()
   expect(documentVerificationSlots([kevinSignature])).toEqual([undefined, kevinSignature]);
   expect(documentVerificationSlots([kevinSignature, fikriSignature])).toEqual([fikriSignature, kevinSignature]);
 });
+
+it.each(documentReviewers)("reads $name's Daily Briefing queue without generation, mail or push maintenance",async reviewer=>{
+ mockQueries({current:false,verifiedBy:reviewer.id===documentReviewers[2].id?documentReviewers.slice(0,2).map(r=>r.id):[]});
+ const docs=await pendingDocumentReviews(reviewer.id,{readOnly:true});
+ expect(docs).toHaveLength(1);
+ expect(ensureDueRentalInvoice).not.toHaveBeenCalled();expect(dispatchDocumentReviewPushes).not.toHaveBeenCalled();expect(after).not.toHaveBeenCalled();
+});

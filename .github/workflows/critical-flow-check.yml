@@ -59,6 +59,8 @@ jobs:
       - run: npm ci
       - name: Check TypeScript
         run: npm run typecheck
+      - name: Check Daily Briefing access, counts and once-per-day display
+        run: npm test -- --maxWorkers=2 src/lib/daily-briefing.test.ts src/lib/daily-briefing.server.test.ts src/lib/daily-briefing.database.test.ts src/components/daily-briefing.test.tsx src/app/api/daily-briefing/route.test.ts src/lib/document-review.test.ts
       - name: Check rental, approvals, email, supplier PDFs and membership
         run: |
           npm test -- --maxWorkers=2 --testTimeout=15000 \
