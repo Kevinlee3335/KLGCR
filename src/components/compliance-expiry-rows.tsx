@@ -14,7 +14,7 @@ export type ExpiryFollowUp = {
   location: string | null;
   due_date: string;
   days_remaining: number;
-  stage: "month_before" | "fifteen_days" | "daily";
+  stage: "month_before" | "fifteen_days" | "daily" | "scheduled" | "scheduled_overdue";
 };
 
 const previewCount = 3;
@@ -23,6 +23,8 @@ const typeLabels = { certificate_license: "Cert & License", servicing: "Servicin
 const dateFormat = new Intl.DateTimeFormat("en-MY", { timeZone: "UTC", day: "numeric", month: "short", year: "numeric" });
 
 function expiryLabel({ stage, days_remaining: days }: ExpiryFollowUp) {
+  if (stage === "scheduled") return "Scheduled";
+  if (stage === "scheduled_overdue" && days === 0) return "Overdue today";
   if (stage === "month_before") return "One month before";
   if (stage === "fifteen_days") return "15 days before";
   if (days < 0) return `Overdue ${-days} day${days === -1 ? "" : "s"}`;
@@ -56,7 +58,7 @@ export function ComplianceExpiryRows({ records }: { records: ExpiryFollowUp[] })
           </td>
           <td data-label="Type"><span className={styles.staff}>{typeLabels[record.record_type]}</span></td>
           <td data-label="Expiry">
-            <span className={`${styles.status} ${record.days_remaining < 0 ? styles.overdue : styles.today}`}><i/>{expiryLabel(record)}</span>
+            <span className={`${styles.status} ${(record.days_remaining < 0 || record.stage === "scheduled_overdue") ? styles.overdue : styles.today}`}><i/>{expiryLabel(record)}</span>
             <time className={styles.date} dateTime={record.due_date}>{dateFormat.format(new Date(record.due_date))}</time>
           </td>
           <td><Link className={styles.action} href={`/admin/cert-servicing/records/${record.record_id}`}>
