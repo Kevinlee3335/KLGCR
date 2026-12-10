@@ -214,6 +214,7 @@ function History({ source, updates, orderId, initialSearch, delivery, busy, canC
                 <a className="button secondary-button" href={`/api/purchase-orders/${order.id}/pdf?view=1`} target="_blank" rel="noopener noreferrer"><Eye aria-hidden="true" />Review PO</a>
               </div>
               <small className="po-item-code">Revision {order.revision || 1} · {receipts.every(line => line.remaining === 0) ? 'Fully Received' : receipts.some(line => line.received > 0) ? 'Partially Received' : 'Awaiting Delivery'}</small>
+              {receipts.filter(line=>line.excess>0).map(line=><small className="po-item-code" key={line.itemId}>{line.code} · Excess received: {line.excess} {line.unit}</small>)}
             </td>
           </tr>;
         })}</tbody>

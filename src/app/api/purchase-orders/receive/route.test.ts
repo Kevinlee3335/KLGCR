@@ -1,6 +1,7 @@
 import { NextRequest } from 'next/server';
 import { beforeEach, expect, it, vi } from 'vitest';
-import { GET } from './route';
+import { GET, POST } from './route';
+import { syncGoodsReceipt } from '@/lib/purchase-orders/receipt-sync';
 
 const { getSessionProfile, createClient } = vi.hoisted(() => ({
   getSessionProfile: vi.fn(),
@@ -62,4 +63,18 @@ it('reports a read error distinctly from an order without deliveries', async () 
   };
   createClient.mockResolvedValue({ from: vi.fn().mockReturnValue(query) });
   expect((await GET(request(orderId))).status).toBe(503);
+});
+
+it('passes a 575 KG actual arrival to the atomic receipt RPC and syncs its saved balance',async()=>{
+ const payload={action:'receive',orderId,requestId:'1cae1123-1111-4111-8111-111111111111',expectedRevision:2,note:'DN 575 KG',items:[{itemId:'1cae1123-2222-4222-8222-222222222222',quantity:575}]};
+ const saved={order:{id:orderId,items:[{quantity:500}],received_quantities:{[payload.items[0].itemId]:575}},receipt:{id:'receipt',sheet_status:'pending',items:[{quantity:575,excessQuantity:75}]}};
+ const rpc=vi.fn().mockResolvedValue({data:saved});
+ createClient.mockResolvedValue({rpc});
+ vi.mocked(syncGoodsReceipt).mockResolvedValue({...saved.receipt,sheet_status:'synced'} as never);
+ const req=new NextRequest('https://klgcr.example/api/purchase-orders/receive',{method:'POST',headers:{origin:'https://klgcr.example','content-type':'application/json'},body:JSON.stringify(payload)});
+ const result=await POST(req);
+ expect(result.status).toBe(200);
+ expect(rpc).toHaveBeenCalledWith('receive_inventory_purchase_order',{payload});
+ expect(syncGoodsReceipt).toHaveBeenCalledWith(saved.receipt);
+ expect((await result.json()).message).toContain('Inventory and Google Sheet are updated');
 });

@@ -22,6 +22,7 @@ beforeAll(async()=>{
  const original=readFileSync('supabase/migrations/202609010001_phase4_material_inventory.sql','utf8');
  await db.exec(original.slice(original.indexOf('create function public.adjust_inventory_item'),original.indexOf('revoke all on function public.create_material_request')));
  await db.exec(readFileSync('supabase/migrations/20261022032100_inventory_po_receipts.sql','utf8'));
+ await db.exec(readFileSync('supabase/migrations/20261210114500_po_actual_receiving.sql','utf8'));
  await db.query("insert into inventory_purchase_orders(id,request_id,po_no,order_date,requested_by,items,created_by) values($1,$2,'KH/KLG/PO/2026-0030','2026-10-22','Kevin',$3,$4)",[order,crypto.randomUUID(),JSON.stringify([{itemId:item,code:'B00001',description:'Window Handle',unit:'pcs',quantity:10},{itemId:item,code:'B00001',description:'Window Handle',unit:'pcs',quantity:10}]),staff]);
 },30000);
 afterAll(()=>db.close());
@@ -36,8 +37,8 @@ it('retries the same receipt without adding inventory twice',async()=>{
  await receive(request);expect((await db.query('select * from inventory_po_receipts')).rows).toHaveLength(1);
  expect((await db.query<{balance_qty:string}>('select balance_qty from inventory_items where id=$1',[item])).rows[0].balance_qty).toBe('13');
 });
-it('rejects excess, duplicate, stale and nonpositive receipts atomically',async()=>{
- for(const patch of [{items:[{itemId:item,quantity:13}]},{items:[{itemId:item,quantity:0}]},{items:[{itemId:item,quantity:1},{itemId:item,quantity:1}]},{expectedRevision:99}])await expect(receive({...request,requestId:crypto.randomUUID(),...patch})).rejects.toThrow();
+it('rejects unknown, duplicate, stale and nonpositive receipts atomically',async()=>{
+ for(const patch of [{items:[{itemId:crypto.randomUUID(),quantity:13}]},{items:[{itemId:item,quantity:0}]},{items:[{itemId:item,quantity:1},{itemId:item,quantity:1}]},{expectedRevision:99}])await expect(receive({...request,requestId:crypto.randomUUID(),...patch})).rejects.toThrow();
  expect((await db.query('select * from inventory_po_receipts')).rows).toHaveLength(1);
 });
 it('protects pending delivery balances from an old Google import',async()=>{
@@ -50,10 +51,9 @@ it('protects the live service-role import while a receipt is pending',async()=>{
  expect((await db.query<{balance_qty:string}>('select balance_qty from inventory_items where id=$1',[item])).rows[0].balance_qty).toBe('13');
  await db.exec('reset role');
 });
-it('receives remaining 12, prevents over-receiving and prevents editing below delivered quantity',async()=>{
+it('receives remaining 12 and prevents editing below delivered quantity',async()=>{
  await receive({...request,requestId:crypto.randomUUID(),items:[{itemId:item,quantity:12}]});
  expect((await db.query<{balance_qty:string}>('select balance_qty from inventory_items where id=$1',[item])).rows[0].balance_qty).toBe('25');
- await expect(receive({...request,requestId:crypto.randomUUID(),items:[{itemId:item,quantity:1}]})).rejects.toThrow('exceeds remaining');
  await expect(db.query('update inventory_purchase_orders set items=$1 where id=$2',[JSON.stringify([{itemId:item,quantity:19}]),order])).rejects.toThrow('below its received');
 });
 it('serializes outgoing Google sync per item',async()=>{
@@ -62,4 +62,25 @@ it('serializes outgoing Google sync per item',async()=>{
 });
 it('rejects non-admin receiving and protects receipts from public access',async()=>{
  await db.exec("set app.admin='no'");await expect(receive({...request,requestId:crypto.randomUUID()})).rejects.toThrow('Administrator access');await db.exec("set app.admin='yes';set role anon");await expect(db.query('select * from inventory_po_receipts')).rejects.toThrow('permission denied');await db.exec('reset role');
+});
+
+it('receives 575 against 500, preserves the PO, audits excess, retries once and accepts later deliveries',async()=>{
+ await db.exec('begin');
+ try{
+  const po=crypto.randomUUID();
+  await db.query("insert into inventory_purchase_orders(id,request_id,po_no,order_date,requested_by,items,created_by) values($1,$2,'TEST-OVER','2026-12-10','Kevin',$3,$4)",[po,crypto.randomUUID(),JSON.stringify([{itemId:item,code:'B00001',description:'Window Handle',unit:'KG',quantity:500}]),staff]);
+  const payload={...request,orderId:po,requestId:crypto.randomUUID(),items:[{itemId:item,quantity:575}]};
+  const result=(await receive(payload)).rows[0].r;
+  expect(result.order.received_quantities[item]).toBe(575);
+  const snapshot=await db.query<{items:{quantity:number}[]}>('select items from inventory_purchase_orders where id=$1',[po]);
+  expect(snapshot.rows[0].items[0].quantity).toBe(500);
+  const detail=await db.query<{items:{quantity:number;excessQuantity:number;orderedQuantity:number;receivedBefore:number}[]}>('select items from inventory_po_receipts where order_id=$1',[po]);
+  expect(detail.rows[0].items[0]).toMatchObject({quantity:575,excessQuantity:75,orderedQuantity:500,receivedBefore:0});
+  const balance=await db.query('select balance_qty from inventory_items where id=$1',[item]);
+  expect((await receive(payload)).rows[0].r.receipt.id).toBe(result.receipt.id);
+  expect((await db.query('select balance_qty from inventory_items where id=$1',[item])).rows).toEqual(balance.rows);
+  await db.query('update inventory_purchase_orders set items=items where id=$1',[po]);
+  await receive({...payload,requestId:crypto.randomUUID(),items:[{itemId:item,quantity:0.25}]});
+  expect((await db.query<{items:{excessQuantity:number}[]}>('select items from inventory_po_receipts where order_id=$1 and request_id<>$2',[po,payload.requestId])).rows[0].items[0].excessQuantity).toBe(0.25);
+ }finally{await db.exec('rollback');}
 });
