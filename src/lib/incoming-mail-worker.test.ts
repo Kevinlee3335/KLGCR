@@ -9,5 +9,5 @@ it('shows the same replacement tag and updates open windows even when realtime i
  handlers.get('push')!({data:{json:()=>({title:'New payment email',body:'Review it',href:'/admin/payment-verification?id=example',tag:'incoming-mail-notice'})},waitUntil:(pending:Promise<unknown>)=>{work=pending;}});
  await work;
  expect(show).toHaveBeenCalledWith('New payment email',expect.objectContaining({tag:'incoming-mail-notice'}));
- expect(post).toHaveBeenCalledWith({type:'incoming-mail'});
+ expect(post).toHaveBeenCalledWith({type:'incoming-mail',href:'/admin/payment-verification?id=example'});
 });
