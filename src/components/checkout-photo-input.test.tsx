@@ -82,3 +82,63 @@ it("uses the prepared image size for signing and transfers the prepared file",as
  expect(state.upload.mock.calls[0][2]).toBe(prepared);
  expect(action.mock.calls[0][0].getAll("photoPaths")).toEqual(["room/completion/photo0"]);
 });
+
+it("retries only the failed photo and saves a single complete ordered batch", async () => {
+  const originals = Array.from({ length: 20 }, (_, i) => new File([String(i)], `image-${i}.jpg`, { type: "image/jpeg" }));
+  state.prepare.mockImplementation(async (_room, _kind, files: unknown[]) => ({
+    uploads: files.map((_, i) => ({ path: files.length === 1 ? "retry/19" : `first/${i}`, token: "token" })),
+  }));
+  state.upload.mockImplementation(async path => ({ error: path === "first/19" ? { message: "Network offline" } : null }));
+  const action = vi.fn<(data: FormData) => Promise<void>>(async () => {});
+  render(<CheckoutCompletionForm roomId="room" kind="cleaning" action={action} buttonLabel="Complete"><input name="note" defaultValue="cleaned"/></CheckoutCompletionForm>);
+  fireEvent.change(screen.getByLabelText("Upload Photos"), { target: { files: originals } });
+  const form = screen.getByRole("button", {name: "Complete"}).closest("form")!;
+  fireEvent.submit(form);
+  expect(await screen.findByRole("alert")).toHaveTextContent("Photo 20 could not upload");
+  expect(action).not.toHaveBeenCalled();
+  fireEvent.submit(form);
+  await waitFor(() => expect(action).toHaveBeenCalledTimes(1));
+  expect(state.upload).toHaveBeenCalledTimes(21);
+  expect(state.preparePhotos.mock.calls[1][0]).toEqual([originals[19]]);
+  expect(action.mock.calls[0][0].getAll("photoPaths")).toEqual([...originals.slice(0, 19).map((_, i) => `first/${i}`), "retry/19"]);
+});
+
+it("drops removed photos from a retry, including when their replacements have identical metadata", async () => {
+  const original = new File(["old"], "camera.jpg", { type: "image/jpeg", lastModified: 10 });
+  const replacement = new File(["new"], "camera.jpg", { type: "image/jpeg", lastModified: 10 });
+  const other = new File(["x"], "other.jpg", { type: "image/jpeg" });
+  const action = vi.fn<(data: FormData) => Promise<void>>(async () => {});
+  state.prepare.mockResolvedValueOnce({ uploads: [{ path: "old", token: "t" }, { path: "fail", token: "t" }] })
+    .mockResolvedValueOnce({ uploads: [{ path: "other", token: "t" }, { path: "new", token: "t" }] });
+  state.upload.mockImplementation(async path => ({ error: path === "fail" ? { message: "Network offline" } : null }));
+  const props = { kind: "completion" as const, action, buttonLabel: "Complete", children: null };
+  const {rerender} = render(<CheckoutCompletionForm roomId="one" {...props}/>);
+  const input = screen.getByLabelText("Upload Photos");
+  fireEvent.change(input, { target: { files: [original, other] } });
+  fireEvent.submit(screen.getByRole("button", { name: "Complete" }).closest("form")!);
+  await screen.findByRole("alert");
+  fireEvent.click(screen.getByRole("button", { name: "Remove photo 1" }));
+  fireEvent.change(input, { target: { files: [replacement] } });
+  fireEvent.submit(screen.getByRole("button", { name: "Complete" }).closest("form")!);
+  await waitFor(() => expect(action).toHaveBeenCalledTimes(1));
+  expect(state.preparePhotos.mock.calls[1][0][1]).toBe(replacement);
+  expect(action.mock.calls[0][0].getAll("photoPaths")).toEqual(["other", "new"]);
+  rerender(<CheckoutCompletionForm roomId="two" {...props}/>);
+  expect(screen.getByRole("status")).toHaveTextContent("0 / 20 photos selected");
+});
+
+it("can save only the already uploaded evidence after removing the failed selection", async () => {
+  state.upload.mockImplementation(async path => ({error: path.endsWith("6") ? {message: "Offline"} : null}));
+  const action = vi.fn<(data: FormData) => Promise<void>>(async () => {});
+  render(<CheckoutCompletionForm roomId="one" kind="completion" action={action} buttonLabel="Complete">Notes</CheckoutCompletionForm>);
+  seven();
+  const form = screen.getByRole("button", { name: "Complete" }).closest("form")!;
+  fireEvent.submit(form);
+  await screen.findByRole("alert");
+  fireEvent.click(screen.getByRole("button", { name: "Remove photo 7" }));
+  fireEvent.submit(form);
+  await waitFor(() => expect(action).toHaveBeenCalledTimes(1));
+  expect(state.prepare).toHaveBeenCalledTimes(1);
+  expect(state.upload).toHaveBeenCalledTimes(7);
+  expect(action.mock.calls[0][0].getAll("photoPaths")).toEqual(Array.from({length: 6}, (_, i) => `room/completion/photo${i}`));
+});

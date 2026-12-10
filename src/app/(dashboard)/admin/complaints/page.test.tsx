@@ -44,9 +44,8 @@ it("shows the heading first and streams clickable complaints while counts, filte
   createClient.mockResolvedValue(database((input, init) => {
     const url = new URL(String(input));
     const table = url.pathname.split("/").pop()!;
-    const columns = url.searchParams.get("select");
     const isTotal = init?.method === "HEAD";
-    const key = isTotal ? url.search : table === "complaints" && columns === "category" ? "categories" : table;
+    const key = isTotal ? url.search : table === "visible_complaint_categories" ? "categories" : table;
     if (key === "complaints") rowQuery = url;
     return new Promise<Response>(resolve => pending.set(key, (rows = []) => resolve(isTotal
       ? new Response(null, { headers: { "content-range": "0-0/9" } }) : Response.json(rows))));
@@ -74,7 +73,7 @@ it("shows the heading first and streams clickable complaints while counts, filte
     expect(page.html()).not.toContain("Report summary ready");
     for (const [key, resolve] of pending) {
       if (key === "blocks") resolve([{ id: "blk-a", code: "A" }]);
-      else if (key === "categories") resolve([{ category: "Filter fixture" }]);
+      else if (key === "categories") resolve(["Filter fixture"]);
       else if (key === "profiles") resolve([{ id: "staff1", full_name: "Filter staff" }]);
       else if (key !== "complaints") resolve();
     }
@@ -146,4 +145,30 @@ it("keeps search, multi-status, sorting and paging on the active request", async
     expect(page.html()).not.toContain("Add complaint");
     expect(page.errors).toEqual([]);
   } finally { page.close(); }
+});
+
+it.each([
+  ["2026-12-31T15:59:59.999Z", "2026-12-31", "2027-01-01"],
+  ["2026-12-31T16:00:00.000Z", "2027-01-01", "2027-01-02"],
+])("counts only currently assigned complaints in the Malaysia calendar day at %s", async (now, start, end) => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date(now));
+  requireRole.mockResolvedValue({ role: "admin" });
+  let assigned: URLSearchParams | undefined;
+  createClient.mockResolvedValue(database(async (input, init) => {
+    const params = new URL(String(input)).searchParams;
+    if (init?.method === "HEAD") {
+      if (params.get("status") === "eq.assigned") assigned = params;
+      return new Response(null, { headers: { "content-range": "*/0" } });
+    }
+    return Response.json([]);
+  }));
+  try {
+    const page = await streamPage();
+    try {
+      await vi.waitFor(() => expect(assigned?.getAll("assigned_at")).toEqual([
+        `gte.${start}T00:00:00+08:00`, `lt.${end}T00:00:00+08:00`,
+      ]));
+    } finally { page.close(); }
+  } finally { vi.useRealTimers(); }
 });

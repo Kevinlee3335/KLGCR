@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { DashboardActionFollowUp } from './dashboard-action-follow-up';
 import type { PaymentMailList } from '@/lib/payment-mail/types';
 import styles from './monitoring-follow-up.module.css';
-import {incomingMailEvent} from '@/lib/incoming-mail-events';
+import {incomingMailArea, incomingMailEvent} from '@/lib/incoming-mail-events';
 
 const money = new Intl.NumberFormat('en-MY', { style: 'currency', currency: 'MYR' });
 const receivedDate = new Intl.DateTimeFormat('en-GB', {
@@ -44,7 +44,15 @@ export function PaymentMailFollowUp() {
         if (queued && !stopped) { queued = false; void refresh(); }
       }
     }
-    const onMail = () => { if (running) queued = true; else void refresh(); };
+    let mailTimer: ReturnType<typeof setTimeout> | undefined;
+    const onMail = (event: Event) => {
+      const area = incomingMailArea(event);
+      if (area !== 'payment' && area !== 'all' || mailTimer) return;
+      mailTimer = setTimeout(() => {
+        mailTimer = undefined;
+        if (running) queued = true; else void refresh();
+      }, 500);
+    };
     void refresh();
     const interval = window.setInterval(refresh, 30_000);
     window.addEventListener('focus', refresh);
@@ -54,6 +62,7 @@ export function PaymentMailFollowUp() {
       stopped = true;
       controller?.abort();
       if (deadline) clearTimeout(deadline);
+      clearTimeout(mailTimer);
       window.clearInterval(interval);
       window.removeEventListener('focus', refresh);
       document.removeEventListener('visibilitychange', refresh);

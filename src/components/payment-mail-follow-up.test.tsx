@@ -1,7 +1,7 @@
 import { act, cleanup, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { PaymentMailFollowUp } from './payment-mail-follow-up';
-import {incomingMailEvent} from '@/lib/incoming-mail-events';
+import {incomingMailEvent,signalIncomingMail} from '@/lib/incoming-mail-events';
 
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); });
 
@@ -42,7 +42,7 @@ it('shows an OCR-failed incoming payment on notification without waiting for its
   vi.stubGlobal('fetch',fetcher);
   render(<PaymentMailFollowUp/>);
   await act(async()=>{});
-  await act(async()=>{window.dispatchEvent(new Event(incomingMailEvent));});
+  await act(async()=>{window.dispatchEvent(new Event(incomingMailEvent));vi.advanceTimersByTime(500);});
   expect(screen.getByText('Example Tenant Sdn Bhd')).toBeInTheDocument();
   expect(screen.getByText(/Needs review/)).toBeInTheDocument();
   expect(fetcher).toHaveBeenCalledTimes(2);
@@ -54,7 +54,16 @@ it('rechecks after a mail event arrives during an older in-flight queue read', a
   const stale = new Promise<Response>(resolve => {finish=resolve;});
   const fetcher=vi.fn().mockReturnValueOnce(stale).mockResolvedValueOnce(response([pending]));
   vi.stubGlobal('fetch',fetcher);render(<PaymentMailFollowUp/>);
-  await act(async()=>{window.dispatchEvent(new Event(incomingMailEvent));finish(response([]));});
+  await act(async()=>{window.dispatchEvent(new Event(incomingMailEvent));vi.advanceTimersByTime(500);finish(response([]));});
   expect(fetcher).toHaveBeenCalledTimes(2);
   expect(screen.getByText('Example Tenant Sdn Bhd')).toBeInTheDocument();
+});
+
+it('ignores supplier mail while coalescing payment email bursts',async()=>{
+ vi.useFakeTimers();const fetcher=vi.fn().mockResolvedValueOnce(response([])).mockResolvedValueOnce(response([pending]));
+ vi.stubGlobal('fetch',fetcher);render(<PaymentMailFollowUp/>);await act(async()=>{});
+ await act(async()=>{signalIncomingMail('/documents/suppliers/company/emails/id');vi.advanceTimersByTime(500);});
+ expect(fetcher).toHaveBeenCalledTimes(1);
+ await act(async()=>{signalIncomingMail('/admin/payment-verification?id=1');signalIncomingMail('/admin/payment-verification?id=2');vi.advanceTimersByTime(500);});
+ expect(fetcher).toHaveBeenCalledTimes(2);expect(screen.getByText('Example Tenant Sdn Bhd')).toBeInTheDocument();
 });

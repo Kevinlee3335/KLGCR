@@ -10,7 +10,7 @@ self.addEventListener("push", (event) => {
   });
   const update = typeof data.tag === 'string' && (data.tag.startsWith('incoming-mail-') || data.tag.startsWith('document-review-'))
     ? clients.matchAll({type: 'window', includeUncontrolled: true}).then(windows => {
-      windows.forEach(client => client.postMessage({type: 'incoming-mail'}));
+      windows.forEach(client => client.postMessage({type: 'incoming-mail', href: data.href}));
     }) : Promise.resolve();
   event.waitUntil(Promise.all([notification, update]));
 });
