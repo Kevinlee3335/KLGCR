@@ -88,3 +88,34 @@ it('preserves a saved receipt if the earlier history response arrives after stoc
   expect(screen.getAllByText('Second delivery')).toHaveLength(1);
   expect(screen.getByText('First delivery')).toBeInTheDocument();
 });
+
+it('shows 75 KG excess for a 575 KG arrival against 500 KG, confirms and posts the actual arrival', async () => {
+  const kgOrder = {...order,items:[{...order.items[0],unit:'KG',quantity:500}],received_quantities:{}};
+  const fetcher=vi.fn().mockResolvedValueOnce(json({receipts:[]})).mockResolvedValueOnce(json({order:{...kgOrder,received_quantities:{[itemId]:575}},receipt:{...receipt,items:[{...receipt.items[0],quantity:575,excessQuantity:75,unit:'KG'}]},message:'Inventory and Google Sheet updated'}));
+  vi.stubGlobal('fetch',fetcher);
+  const confirm=vi.spyOn(window,'confirm').mockReturnValueOnce(false).mockReturnValue(true);
+  render(<GoodsReceiving order={kgOrder} onUpdate={vi.fn()} onClose={vi.fn()}/>);
+  await screen.findByText('No deliveries recorded yet.');
+  const input=screen.getByRole('spinbutton');
+  fireEvent.change(input,{target:{value:'575'}});
+  expect(input).toBeValid();
+  expect(screen.getByText('Excess after arrival: 75 KG')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button',{name:'Confirm Received & Update Stock'}));
+  expect(fetcher).toHaveBeenCalledTimes(1);
+  fireEvent.click(screen.getByRole('button',{name:'Confirm Received & Update Stock'}));
+  await screen.findByText('Inventory and Google Sheet updated');
+  expect(JSON.parse(fetcher.mock.calls[1][1].body).items).toEqual([{itemId,quantity:575}]);
+  expect(screen.getByText('Excess on this delivery: 75 KG')).toBeInTheDocument();
+  confirm.mockRestore();
+});
+it('keeps fully received orders open for additional deliveries and lists saved excess', async()=>{
+ vi.stubGlobal('requestAnimationFrame',vi.fn());
+ vi.stubGlobal('fetch',vi.fn().mockResolvedValue(json({receipts:[]})));
+ const kgOrder={...order,items:[{...order.items[0],quantity:500,unit:'KG'}],received_quantities:{[itemId]:575}};
+ render(<PurchaseOrders items={[]} orders={[kgOrder]} requester="Kevin" canCreate/>);
+ expect(screen.getByText('B001 · Excess received: 75 KG')).toBeInTheDocument();
+ fireEvent.click(screen.getByRole('button',{name:'Receive Goods'}));
+ expect(screen.getByRole('spinbutton',{name:'Arrival quantity B001'})).toBeEnabled();
+ expect(screen.getByRole('button',{name:'Confirm Received & Update Stock'})).toBeEnabled();
+ await screen.findByText('No deliveries recorded yet.');
+});
