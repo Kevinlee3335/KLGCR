@@ -9,8 +9,23 @@ import { validateEvidenceFiles } from "@/lib/photo-limits";
 import { CHECKOUT_PHOTO_UPLOAD_CONCURRENCY, mapCheckoutPhotos } from "@/lib/checkout-photo-uploads";
 import { prepareOperationalEvidencePhotos } from "@/lib/operational-evidence-compression";
 
-export function CheckoutCompletionForm({ roomId, kind, action, children, buttonLabel }: { roomId: string; kind: "inspection" | "completion" | "cleaning"; action: (data: FormData) => Promise<void>; children: ReactNode; buttonLabel: string }) {
-  const [photos, setPhotos] = useState<File[]>([]);
+type CompletionProps = { roomId: string; kind: "inspection" | "completion" | "cleaning"; action: (data: FormData) => Promise<void>; children: ReactNode; buttonLabel: string };
+type SelectedPhoto = { file: File; uploadedPath?: string };
+
+export function CheckoutCompletionForm(props: CompletionProps) {
+  return <CompletionForm key={`${props.roomId}/${props.kind}`} {...props}/>;
+}
+
+function CompletionForm({ roomId, kind, action, children, buttonLabel }: CompletionProps) {
+  const [selection, setSelection] = useState<SelectedPhoto[]>([]);
+  const photos = selection.map(entry => entry.file);
+  function selectPhotos(files: File[]) {
+    const previous = [...selection];
+    setSelection(files.map(file => {
+      const index = previous.findIndex(entry => entry.file === file);
+      return index < 0 ? { file } : previous.splice(index, 1)[0];
+    }));
+  }
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [progress, setProgress] = useState("");
@@ -27,28 +42,38 @@ export function CheckoutCompletionForm({ roomId, kind, action, children, buttonL
     setBusy(true);
     setError("");
     setProgress(photos.length ? "Preparing photos…" : "Saving inspection…");
+    const attempt = selection.map(entry => ({ ...entry }));
     try {
       data.delete("photoPaths");
-      const files = await prepareOperationalEvidencePhotos(photos);
-      if (files.length) setProgress("Preparing photo uploads…");
-      const descriptors = files.map(file => ({ type: file.type, size: file.size }));
-      const prepared = kind === "inspection"
-        ? await prepareAdminInspectionEvidence(roomId, descriptors)
-        : await prepareCheckoutEvidence(roomId, kind, descriptors);
-      if ("error" in prepared) throw new Error(prepared.error);
-      const storage = createClient().storage.from("checkout-evidence");
-      let uploaded = 0;
-      if (files.length) setProgress(`Uploaded ${uploaded} of ${files.length} photos…`);
-      const paths = await mapCheckoutPhotos(files, CHECKOUT_PHOTO_UPLOAD_CONCURRENCY, async (photo, index) => {
-        const { path, token } = prepared.uploads[index];
-        const { error: uploadError } = await storage.uploadToSignedUrl(path, token, photo);
-        if (uploadError) throw new Error(`Photo ${index + 1} could not upload: ${uploadError.message}`);
-        uploaded += 1;
-        setProgress(`Uploaded ${uploaded} of ${files.length} photos…`);
-        return path;
-      });
-      for (const path of paths) data.append("photoPaths", path);
+      const missing = attempt.flatMap((entry, index) => entry.uploadedPath ? [] : [index]);
+      if (missing.length || !attempt.length) {
+        const files = await prepareOperationalEvidencePhotos(missing.map(index => attempt[index].file));
+        if (files.length) setProgress("Preparing photo uploads…");
+        const descriptors = files.map(file => ({ type: file.type, size: file.size }));
+        const prepared = kind === "inspection"
+          ? await prepareAdminInspectionEvidence(roomId, descriptors)
+          : await prepareCheckoutEvidence(roomId, kind, descriptors);
+        if ("error" in prepared) throw new Error(prepared.error);
+        const storage = createClient().storage.from("checkout-evidence");
+        let uploaded = attempt.length - missing.length;
+        if (files.length) setProgress(`Uploaded ${uploaded} of ${attempt.length} photos…`);
+        await mapCheckoutPhotos(files, CHECKOUT_PHOTO_UPLOAD_CONCURRENCY, async (photo, index) => {
+          const { path, token } = prepared.uploads[index];
+          const { error: uploadError } = await storage.uploadToSignedUrl(path, token, photo);
+          if (uploadError) throw new Error(`Photo ${missing[index] + 1} could not upload: ${uploadError.message}`);
+          attempt[missing[index]].uploadedPath = path;
+          uploaded += 1;
+          setProgress(`Uploaded ${uploaded} of ${attempt.length} photos…`);
+        });
+      }
+      for (const entry of attempt) {
+        if (!entry.uploadedPath) throw new Error("Photo upload is incomplete. Please retry.");
+        data.append("photoPaths", entry.uploadedPath);
+      }
+      // The next submit after saving is a new action, even if the form stays mounted.
+      setSelection(photos.map(file => ({ file })));
     } catch (cause) {
+      setSelection(attempt);
       setError(cause instanceof Error ? cause.message : "Unable to upload photos. Please try again.");
       setBusy(false);
       setProgress("");
@@ -72,7 +97,7 @@ export function CheckoutCompletionForm({ roomId, kind, action, children, buttonL
         <EvidencePhotoPicker
           label={kind === "inspection" ? "Inspection photos (optional)" : "Completion photos *"}
           photos={photos}
-          onChange={setPhotos}
+          onChange={selectPhotos}
           disabled={busy}
         />
         {error && <p className="error" role="alert">{error}</p>}

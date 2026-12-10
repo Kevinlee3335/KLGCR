@@ -2,7 +2,7 @@
 
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { createClient } from "@/lib/supabase/client";
-import {incomingMailEvent, isIncomingMailNotice} from '@/lib/incoming-mail-events';
+import {signalIncomingMail, isIncomingMailNotice} from '@/lib/incoming-mail-events';
 
 type AppNotification = {
   id: string;
@@ -142,7 +142,7 @@ export function useNotificationSession(userId: string | null) {
     window.addEventListener("focus", refresh);
     const onMailPush = (event: MessageEvent) => {
       if (event.data?.type === 'incoming-mail') {
-        window.dispatchEvent(new Event(incomingMailEvent));
+        signalIncomingMail(event.data?.href);
         void load();
       }
     };
@@ -153,7 +153,7 @@ export function useNotificationSession(userId: string | null) {
         if (!active) return;
         if (event.eventType === 'DELETE') return;
         const item = event.new as AppNotification;
-        if (isIncomingMailNotice(item.type)) window.dispatchEvent(new Event(incomingMailEvent));
+        if (isIncomingMailNotice(item.type)) signalIncomingMail(item.href);
         if (event.eventType === 'UPDATE') {
           // Verification by another Admin resolves the existing arrival alert.
           // Queue this change behind any older list response; do not push it again.
@@ -178,7 +178,7 @@ export function useNotificationSession(userId: string | null) {
         if (!active || status !== "SUBSCRIBED") return;
         if (hasSubscribed) {
           void load();
-          window.dispatchEvent(new Event(incomingMailEvent));
+          signalIncomingMail();
         }
         hasSubscribed = true;
       });

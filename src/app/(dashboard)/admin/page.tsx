@@ -1,21 +1,15 @@
+import {renderDashboardMailCard} from "@/components/dashboard-mail-cards";
+import type {MailCardKey} from "@/lib/incoming-mail-events";
 import { CheckoutDefectFollowUp } from "@/components/checkout-defect-follow-up";
 import { Suspense, type ReactNode } from "react";
 import { AppShell } from "@/components/app-shell";
-import { ComplianceExpiryFollowUp } from "@/components/compliance-expiry-follow-up";
-import { ComplianceReviewFollowUp } from "@/components/compliance-review-follow-up";
 import { AdminDashboardFrame, DashboardMetrics, InventoryAlerts, JobsOverview, RecentComplaints, TenantAlerts, TodayTasks, type AdminDashboardData } from "@/components/dashboard";
 import { DashboardActionFollowUp } from "@/components/dashboard-action-follow-up";
-import { DocumentReviewQueue } from "@/components/document-review-queue";
 import { MonitoringFollowUp } from "@/components/monitoring-follow-up";
 import { PaymentMailFollowUp } from "@/components/payment-mail-follow-up";
-import { IncomingMailDashboardRefresh } from '@/components/incoming-mail-dashboard-refresh';
+import { DashboardMailCard, IncomingMailDashboardRefresh } from '@/components/incoming-mail-dashboard-refresh';
 import { IncomingMailFollowUp } from '@/components/incoming-mail-follow-up';
 import { PoApprovalQueue } from "@/components/po-approval-queue";
-import { SupplierQuotationFollowUp } from "@/components/supplier-quotation-follow-up";
-import { SupplierMailSummary } from "@/components/supplier-mail-summary";
-import { UnifiPaymentFollowUp } from "@/components/unifi-payment-follow-up";
-import { UnifiInvoiceFollowUp } from "@/components/unifi-invoice-follow-up";
-import { UnifiReviewFollowUp } from "@/components/unifi-review-follow-up";
 import { loadAdminDashboardWorkload } from "@/lib/admin-dashboard-workload";
 import { loadTenantNoShows } from "@/lib/tenant-no-shows.server";
 import { requireRole } from "@/lib/auth";
@@ -189,25 +183,28 @@ export default async function AdminPage() {
   const cleanerQueue = isCleanerCoordinator ? loadCleanerQueue(supabase) : null;
   const gymSummary = isAdmin && membershipEnabled() ? loadGymFollowUps() : null;
 
-  return <AppShell profile={profile} title="Dashboard">
-    {isAdmin && <IncomingMailDashboardRefresh/>}
+  const card = (key: MailCardKey) => <DashboardMailCard name={key}>{renderDashboardMailCard(key, profile.id)}</DashboardMailCard>;
+  const content = <>
     {isAdmin && <IncomingMailFollowUp userId={profile.id}/>}
     {isPoApprover && <Suspense fallback={null}><PurchaseOrderFollowUp supabase={supabase}/></Suspense>}
     {flexReviewer(profile) && !isFlexPreview() && <Suspense fallback={null}><FlexInspectionFollowUp userId={profile.id}/></Suspense>}
-    <Suspense fallback={null}><DocumentReviewQueue userId={profile.id}/></Suspense>
-    {isAdmin && <Suspense fallback={null}><ComplianceReviewFollowUp userId={profile.id}/></Suspense>}
-    {isAdmin && <Suspense fallback={null}><SupplierQuotationFollowUp userId={profile.id}/></Suspense>}
-    {isAdmin && <Suspense fallback={null}><UnifiReviewFollowUp userId={profile.id}/></Suspense>}
-    {isAdmin && <Suspense fallback={null}><UnifiInvoiceFollowUp/></Suspense>}
-    {isAdmin && <Suspense fallback={null}><UnifiPaymentFollowUp/></Suspense>}
-    <Suspense fallback={null}><SupplierMailSummary/></Suspense>
+    {card("documents")}
+    {isAdmin && card("compliance")}
+    {isAdmin && card("quotations")}
+    {isAdmin && card("unifiReview")}
+    {isAdmin && card("unifiInvoices")}
+    {isAdmin && card("unifiPayments")}
+    {card("suppliers")}
     <DashboardContent name={profile.full_name} db={supabase}>
       {cleanerQueue && <Suspense fallback={null}><CleanerAssignmentFollowUp queue={cleanerQueue}/></Suspense>}
       {gymSummary && <Suspense fallback={null}><GymFollowUps summary={gymSummary}/></Suspense>}
       {isAdmin && <PaymentMailFollowUp/>}
-      {isAdmin && <Suspense fallback={null}><ComplianceExpiryFollowUp/></Suspense>}
+      {isAdmin && card("expiry")}
         <Suspense fallback={null}><CheckoutDefectFollowUp/></Suspense>
         <Suspense fallback={null}><MonitoringFollowUp/></Suspense>
     </DashboardContent>
-  </AppShell>;
+  </>;
+  return <AppShell profile={profile} title="Dashboard">{isAdmin
+    ? <IncomingMailDashboardRefresh key={profile.id} userId={profile.id}>{content}</IncomingMailDashboardRefresh>
+    : content}</AppShell>;
 }

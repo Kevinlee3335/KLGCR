@@ -8,6 +8,7 @@ import { ColumnFilter, DateColumnFilter, StatusColumnFilter, type PreservedValue
 import { requireRole } from "@/lib/auth";
 import { complaintStatuses, formatDate, priorities, sources, titleCase, type ComplaintRow } from "@/lib/phase2";
 import { createClient } from "@/lib/supabase/server";
+import { dateRange, malaysiaDate } from "@/lib/complaint-summary";
 
 const complaintSortOptions = [
   ["submitted_at:desc", "Submitted time · Descending"],
@@ -98,11 +99,13 @@ export default async function ComplaintsPage({ searchParams }: { searchParams: P
 }
 
 async function ComplaintMetrics({ supabase }: { supabase: Database }) {
+  const today = malaysiaDate(new Date());
+  const { startUtc, endUtc } = dateRange(today, today, today);
   const [{ count: newCount }, { count: reviewCount }, { count: kivCount }, { count: assignedToday }, { count: urgentCount }] = await Promise.all([
     supabase.from("complaints").select("*", { count: "exact", head: true }).eq("status", "new"),
     supabase.from("complaints").select("*", { count: "exact", head: true }).eq("status", "under_review"),
     supabase.from("complaints").select("*", { count: "exact", head: true }).eq("status", "kiv"),
-    supabase.from("complaints").select("*", { count: "exact", head: true }).eq("status", "assigned").gte("assigned_at", new Date().toISOString().slice(0, 10)),
+    supabase.from("complaints").select("*", { count: "exact", head: true }).eq("status", "assigned").gte("assigned_at", startUtc).lt("assigned_at", endUtc),
     supabase.from("complaints").select("*", { count: "exact", head: true }).eq("priority", "urgent").not("status", "in", "(rejected,closed)"),
   ]);
   return <MetricCards counts={[newCount, reviewCount, kivCount, assignedToday, urgentCount]}/>;
@@ -232,8 +235,9 @@ async function ComplaintResults({ supabase, filters, blocks, canDelete }: Filter
   }
 
   async function CategoryFilter() {
-    const { data } = await supabase.from("complaints").select("category").order("category");
-    const categories = [...new Set((data || []).map(row => row.category).filter(Boolean))];
+    const { data, error } = await supabase.rpc("visible_complaint_categories");
+    if (error) return <span role="status">Category filter unavailable. Refresh to retry.</span>;
+    const categories: string[] = data ?? [];
     return <ColumnFilter label="Category / description" action="/admin/complaints" name="category" selectedValue={q.category} options={categories.map(value => ({ value, label: value }))} preserved={preservedExcept("category")} />;
   }
 
