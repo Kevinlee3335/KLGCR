@@ -5,3 +5,13 @@
 .scopes{display:flex;flex-wrap:wrap;gap:8px}.scopes a{display:grid;gap:4px;min-height:44px;padding:9px 12px;text-decoration:none;color:#625d51;background:#f5edda;border:1px solid #ddcfa9;border-radius:8px;font-size:12px}.scopes b{color:#866629;font-size:12px}
 .history{color:#866629;font-size:12px;font-weight:650;min-height:44px;display:inline-flex;align-items:center}.checking a:focus-visible{outline:2px solid #ad8739;outline-offset:3px}.checking p{margin:12px 0 0;font-size:12px;line-height:1.5;color:#625d51}
 @media(max-width:600px){.checking{padding:16px}.checking li{padding:12px}.scopes{width:100%}.scopes a{flex:1 1 120px}.history{width:100%}}
+
+.scopes a:has(time) {
+  background: #ccfbf1;
+  border-color: #5eead4;
+  color: #115e59;
+}
+
+.scopes a:has(time) b {
+  color: inherit;
+}
