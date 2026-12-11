@@ -48,8 +48,7 @@ export function AdminDashboardFrame({ name, summary, tenantAlerts, monitoringFol
     {summary}
     {tenantAlerts}
     {monitoringFollowUp}
-    <DashboardQuickActionPress/>
-    <section className="quick-section"><div className="dashboard-section-title"><div><span>Quick Actions</span><small>Common operational workflows</small></div></div><div className="quick-actions">{quickActions.map(([label, href, Icon]) => <a href={href} key={label}><Icon size={18}/><span>{label}</span><ArrowRight size={15}/></a>)}</div></section>
+    <section className="quick-section"><div className="dashboard-section-title"><div><span>Quick Actions</span><small>Common operational workflows</small></div></div><div className="quick-actions">{quickActions.map(([label, href, Icon]) => <a href={href} key={label}><Icon size={18}/><span>{label}</span><ArrowRight size={15}/></a>)}</div><DashboardQuickActionPress/></section>
     <div className="operations-grid">{children}</div>
   </div>;
 }

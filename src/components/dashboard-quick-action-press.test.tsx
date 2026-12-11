@@ -4,17 +4,23 @@ import { DashboardQuickActionPress } from "./dashboard-quick-action-press";
 
 function shortcut() {
   const { container, getByRole } = render(<>
-    <DashboardQuickActionPress/>
-    <section style={{ color: "red" }}><div className="quick-actions"><a href="/admin/material-requests">Material Requests</a></div></section>
+    <section style={{ color: "red" }}><div className="quick-actions"><a href="/admin/material-requests">Material Requests</a></div><DashboardQuickActionPress/></section>
   </>);
   // jsdom does not run SSR inline scripts. Execute the exact pre-hydration bytes.
   const script = container.querySelector("script");
   if (!script?.textContent) throw new Error("Missing dashboard shortcut bootstrap");
-  new Function(script.textContent)();
+  const currentScript = Object.getOwnPropertyDescriptor(document, "currentScript");
+  Object.defineProperty(document, "currentScript", { configurable: true, value: script });
+  try { new Function(script.textContent)(); }
+  finally {
+    if (currentScript) Object.defineProperty(document, "currentScript", currentScript);
+    else Reflect.deleteProperty(document, "currentScript");
+  }
   const link = getByRole("link") as HTMLAnchorElement;
   const grid = link.parentElement!;
   const section = grid.parentElement!;
   const originalStyle = section.getAttribute("style");
+  expect(grid).toHaveProperty("klgcrDashboardPressReady", true);
   return { link, grid, section, originalStyle };
 }
 

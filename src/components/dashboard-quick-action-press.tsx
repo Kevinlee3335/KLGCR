@@ -1,16 +1,15 @@
-import Script from "next/script";
+"use client";
 
 // A server-streamed alert can move the link between a pointer press and release.
 // Keep native click handling, including touch-generated clicks and browser Back.
 const install = `(() => {
-  const root = document.documentElement;
-  if (root.hasAttribute('data-dashboard-press-ready')) return;
-  root.setAttribute('data-dashboard-press-ready', '');
-  document.addEventListener('pointerdown', event => {
+  const grid = document.currentScript.parentElement.previousElementSibling;
+  if (!grid || !grid.matches('.quick-actions') || grid.klgcrDashboardPressReady) return;
+  grid.klgcrDashboardPressReady = true;
+  grid.addEventListener('pointerdown', event => {
     if (!event.isPrimary || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
     const link = event.target instanceof Element && event.target.closest('.quick-actions a[href]');
     if (!link || (link.target && link.target.toLowerCase() !== '_self') || link.hasAttribute('download')) return;
-    const grid = link.parentElement;
     const section = grid.parentElement;
     const rect = grid.getBoundingClientRect();
     const target = link.getBoundingClientRect();
@@ -44,10 +43,17 @@ const install = `(() => {
   }, { passive: true });
 })();`;
 
+// An HTML parser runs the inline bootstrap immediately on a document visit.
+// React inserts inert markup on client navigation. Activate that new grid at mount.
+function activateOnClient(host: HTMLSpanElement | null) {
+  const grid = host?.previousElementSibling;
+  if (!host || !grid || "klgcrDashboardPressReady" in grid) return;
+  const script = document.createElement("script");
+  script.textContent = install;
+  host.appendChild(script);
+  script.remove();
+}
+
 export function DashboardQuickActionPress() {
-  return <>
-    {/* Install before hydration on a document visit and on a client transition into Dashboard. */}
-    <script dangerouslySetInnerHTML={{ __html: install }}/>
-    <Script id="dashboard-quick-action-client">{install}</Script>
-  </>;
+  return <span hidden ref={activateOnClient} dangerouslySetInnerHTML={{ __html: `<script>${install}</script>` }}/>;
 }
