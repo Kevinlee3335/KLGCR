@@ -1,5 +1,6 @@
 /* eslint-disable @next/next/no-html-link-for-pages -- Dashboard entries open their destination directly, including before hydration. */
 import type { ReactNode } from "react";
+import { DashboardQuickActionPress } from "./dashboard-quick-action-press";
 import {
   AlertTriangle, ArrowRight, Boxes, CheckCircle2, ClipboardCheck,
   ClipboardList, Clock3, FileBarChart, PackageOpen, PlayCircle,
@@ -47,6 +48,7 @@ export function AdminDashboardFrame({ name, summary, tenantAlerts, monitoringFol
     {summary}
     {tenantAlerts}
     {monitoringFollowUp}
+    <DashboardQuickActionPress/>
     <section className="quick-section"><div className="dashboard-section-title"><div><span>Quick Actions</span><small>Common operational workflows</small></div></div><div className="quick-actions">{quickActions.map(([label, href, Icon]) => <a href={href} key={label}><Icon size={18}/><span>{label}</span><ArrowRight size={15}/></a>)}</div></section>
     <div className="operations-grid">{children}</div>
   </div>;

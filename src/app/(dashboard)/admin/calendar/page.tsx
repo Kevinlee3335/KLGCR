@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { Suspense } from "react";
 import { companyHolidayItems } from "@/lib/company-holidays";
 import { sendMeetingReminders } from "@/lib/send-meeting-reminders";
@@ -7,6 +8,7 @@ import { redirect } from "next/navigation";
 import { AppShell } from "@/components/app-shell";
 import { CalendarBody, CalendarHeading, type CalendarItem } from "@/components/appointment-calendar";
 import { CalendarEventForm } from "@/components/calendar-event-form";
+import { CalendarTool } from "@/components/calendar-tool";
 import { requireRole } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
 import { createAppNotifications } from "@/lib/app-notifications";
@@ -92,15 +94,43 @@ export default async function AdminCalendar({ searchParams }: { searchParams: Pr
     revalidatePath("/admin/calendar"); redirect(`/admin/calendar?month=${month}`);
   }
 
+  async function loadRecipients() {
+    "use server";
+    await requireRole(["admin"]);
+    const db = await createClient();
+    const { data, error } = await db.from("profiles").select("id,full_name").eq("is_active", true).is("deleted_at", null).order("full_name");
+    if (error) throw new Error("Unable to load calendar recipients.");
+    return { content: <section className="calendar-event-card"><div><p className="eyebrow">Add to calendar</p><h2>Leave, Meeting or Other</h2><p className="subtle">All staff arrangements are shown together with maintenance work.</p></div><CalendarEventForm staff={data ?? []} action={createCalendarEvent}/></section> };
+  }
+
+  async function loadSettings() {
+    "use server";
+    await requireRole(["admin"]);
+    const db = await createClient();
+    const events: CalendarEvent[] = [];
+    const pageSize = 500;
+    for (let from = 0; ; from += pageSize) {
+      const { data, error } = await db.from("calendar_events")
+        .select("id,assigned_to,created_by,subject_staff_id,title,notes,starts_at,ends_at,event_type,audience,staff:profiles!calendar_events_assigned_to_fkey(full_name),subject:profiles!calendar_events_subject_staff_id_fkey(full_name)")
+        .order("starts_at", { ascending: false }).order("id").range(from, from + pageSize - 1);
+      if (error) throw new Error("Unable to load saved calendar settings.");
+      events.push(...(data ?? []) as unknown as CalendarEvent[]);
+      if (!data || data.length < pageSize) break;
+    }
+    const groups = groupCalendarEvents(events);
+    return { count: groups.length, content: <CalendarSettings savedEventGroups={groups} remove={deleteCalendarEvent}/> };
+  }
+
+  // A successful create/delete redirects to this same month. Discard panels from the previous render.
+  const toolKey = randomUUID();
+
   return <AppShell profile={profile} title="Calendar">
     <p className="subtle">KLG company holidays: 12 days per year. Sunday holidays are replaced on the next available working day. {Number(month.slice(0,4)) > 2027 ? "Future dates are provisional; some festival dates await publication." : "Festival dates are subject to official changes."}</p>
-    {profile.role === "admin" && <details className="calendar-tools"><summary>Add calendar item</summary><section className="calendar-event-card"><div><p className="eyebrow">Add to calendar</p><h2>Leave, Meeting or Other</h2><p className="subtle">All staff arrangements are shown together with maintenance work.</p></div><Suspense fallback={<p className="subtle" role="status">Loading recipients…</p>}><AddEventForm db={supabase} action={createCalendarEvent}/></Suspense></section></details>}
+    {profile.role === "admin" && <CalendarTool key={`add-${toolKey}`} title="Add calendar item" loadingLabel="calendar recipients" loadAction={loadRecipients}/>}
     {profile.role === "admin" && malaysiaDate(new Date().toISOString()) === "2026-10-16" && <form action={sendTodayMeetingReminder} className="calendar-event-card"><div><strong>Today&apos;s meeting reminder</strong><p className="subtle">Send once to participants of today&apos;s upcoming meetings. Already notified participants are skipped.</p></div><button type="submit" className="button">Send today&apos;s meeting reminders</button></form>}
     {query.reminders !== undefined && <p role="status">Meeting reminders processed: {query.reminders}. Previously notified participants and meetings already started were skipped.</p>}
     {query.error && <p className="error">{query.error}</p>}
-    {profile.role === "admin" && <Suspense fallback={<p className="subtle" role="status">Loading calendar settings…</p>}>
-      <CalendarSettings db={supabase} remove={deleteCalendarEvent}/>
-    </Suspense>}
+    {profile.role === "admin" && <CalendarTool key={`settings-${toolKey}`} title="Calendar Settings" loadingLabel="calendar settings" loadAction={loadSettings}/>}
     <section className="calendar-panel calendar-compact" key={month}>
       <CalendarHeading month={month}/>
       <Suspense fallback={<p className="subtle" role="status">Loading this month’s schedule…</p>}>
@@ -113,23 +143,14 @@ export default async function AdminCalendar({ searchParams }: { searchParams: Pr
 type CalendarDb = Awaited<ReturnType<typeof createClient>>;
 type CalendarAction = (form: FormData) => Promise<void>;
 
-async function AddEventForm({ db, action }: { db: CalendarDb; action: CalendarAction }) {
-  const { data, error } = await db.from("profiles").select("id,full_name").eq("is_active", true).is("deleted_at", null).order("full_name");
-  if (error) return <p className="error">Unable to load calendar recipients. Please refresh.</p>;
-  return <CalendarEventForm staff={data ?? []} action={action}/>;
-}
-
-async function CalendarSettings({ db, remove }: { db: CalendarDb; remove: CalendarAction }) {
-  const { data, error } = await db.from("calendar_events").select("id,assigned_to,created_by,subject_staff_id,title,notes,starts_at,ends_at,event_type,audience,staff:profiles!calendar_events_assigned_to_fkey(full_name),subject:profiles!calendar_events_subject_staff_id_fkey(full_name)").order("starts_at", { ascending: false });
-  if (error) return <p className="error">Unable to load saved calendar settings.</p>;
-  const savedEventGroups = groupCalendarEvents((data ?? []) as unknown as CalendarEvent[]);
-  return <details className="calendar-tools"><summary>Calendar Settings ({savedEventGroups.length})</summary><section className="calendar-settings"><header><div><p className="eyebrow">Saved calendar settings</p><h2>My Calendar Settings</h2></div><span>{savedEventGroups.length} items</span></header>{savedEventGroups.length ? <div className="calendar-settings-list">{savedEventGroups.map(group => {
+function CalendarSettings({ savedEventGroups, remove }: { savedEventGroups: ReturnType<typeof groupCalendarEvents<CalendarEvent>>; remove: CalendarAction }) {
+  return <section className="calendar-settings"><header><div><p className="eyebrow">Saved calendar settings</p><h2>My Calendar Settings</h2></div><span>{savedEventGroups.length} items</span></header>{savedEventGroups.length ? <div className="calendar-settings-list">{savedEventGroups.map(group => {
       const event=group.event;
       const deleteForm=(member: CalendarEvent)=><form action={remove}><input type="hidden" name="event_id" value={member.id}/><button className="delete-calendar-event" type="submit">Delete</button></form>;
       return <article key={group.key} className="calendar-setting-row"><div><strong>{event.title}</strong><span>{eventLabels[event.event_type]} · {malaysiaDate(event.starts_at)}{event.ends_at && malaysiaDate(event.ends_at) !== malaysiaDate(event.starts_at) ? ` to ${malaysiaDate(event.ends_at)}` : ""}</span><small>Publish: {group.members.length>1 ? `${group.members.length} employees` : calendarRecipients(group.members)}{event.subject ? ` · On leave: ${event.subject.full_name}` : ""}{event.notes ? ` · ${event.notes}` : ""}</small>
         {group.members.length>1 && <details><summary>View employees ({group.members.length})</summary>{group.members.map(member=><div className="list-row" key={member.id}><span>{member.staff?.full_name || "Selected staff"}</span>{deleteForm(member)}</div>)}</details>}
       </div>{group.members.length===1 && deleteForm(event)}</article>;
-    })}</div> : <p className="subtle">No calendar settings yet.</p>}</section></details>;
+    })}</div> : <p className="subtle">No calendar settings yet.</p>}</section>;
 }
 
 async function CalendarMonth({ db, month }: { db: CalendarDb; month: string }) {

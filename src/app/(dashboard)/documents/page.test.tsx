@@ -8,11 +8,11 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import DocumentsPage from "./page";
 
 const mocks = vi.hoisted(() => ({
-  from: vi.fn(), quotationSelect: vi.fn(), documentRange: vi.fn(),
+  from: vi.fn(), quotationSelect: vi.fn(), documentPage: vi.fn(),
   listSupplierCompanies: vi.fn(), supplierResult: vi.fn(), requireRole: vi.fn(),
 }));
 vi.mock("@/lib/auth", () => ({ requireRole: mocks.requireRole }));
-vi.mock("@/lib/supabase/server", () => ({ createClient: async () => ({ from: mocks.from }) }));
+vi.mock("@/lib/supabase/server", () => ({ createClient: async () => ({ from: mocks.from, rpc: mocks.documentPage }) }));
 vi.mock("@/lib/supplier-mail/queries", () => ({ listSupplierCompanies: mocks.listSupplierCompanies }));
 vi.mock("@/components/app-shell", () => ({ AppShell: ({ children }: { children: ReactNode }) => <>{children}</> }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
@@ -20,12 +20,13 @@ vi.mock("./actions", () => ({
   prepareDocument: vi.fn(), saveDocument: vi.fn(), documentUrl: vi.fn(), deleteDocument: vi.fn(), updateDocumentCategories: vi.fn(),
 }));
 
-const file = { id: "doc-1", file_name: "Plan.pdf", size_bytes: 128, created_at: "2026-11-12", category: null };
+const file = { id: "doc-1", file_name: "Plan.pdf", size_bytes: 128, created_at: "2026-11-12", category: null, effective_category: "Other Documents" };
+const firstPage = { documents: [file], counts: { "Other Documents": 1 }, total: 1, matched: 1, page: 1, pages: 1, selection: null };
 const companies = [{ id: "sigma", name: "Sigma" }, { id: "mfe", name: "MFE" }, { id: "lab-testing", name: "Lab Testing" }];
 
 beforeEach(() => {
   mocks.requireRole.mockReset().mockResolvedValue({ role: "admin" });
-  mocks.documentRange.mockReset().mockResolvedValue({ data: [file], error: null });
+  mocks.documentPage.mockReset().mockResolvedValue({ data: firstPage, error: null });
   mocks.listSupplierCompanies.mockReset().mockResolvedValue(companies);
   mocks.supplierResult.mockReset().mockResolvedValue({
     data: companies.map((company, index) => ({ ...company, documents: [{ count: index }] })), error: null,
@@ -35,10 +36,6 @@ beforeEach(() => {
   });
   mocks.from.mockReset().mockImplementation((table: string) => {
     switch (table) {
-      case "system_documents": {
-        const query = { order: () => query, range: mocks.documentRange };
-        return { select: () => query };
-      }
       case "supplier_mail_suppliers":
         return { select: () => ({ order: () => ({ order: mocks.supplierResult }) }) };
       case "quotation_registry":
@@ -75,10 +72,10 @@ async function streamPage(onChunk: (html: string) => void) {
 }
 
 it("opens folder links, search and upload while files and folder counts load, then shows files independently", async () => {
-  const files = Promise.withResolvers<{ data: typeof file[]; error: null }>();
+  const files = Promise.withResolvers<{ data: typeof firstPage; error: null }>();
   const suppliers = Promise.withResolvers<{ data: never[]; error: null }>();
   const quotations = Promise.withResolvers<{ data: { quotes: never[] }; error: null }>();
-  mocks.documentRange.mockReturnValueOnce(files.promise);
+  mocks.documentPage.mockReturnValueOnce(files.promise);
   mocks.supplierResult.mockReturnValueOnce(suppliers.promise);
   mocks.quotationSelect.mockReturnValueOnce({ eq: () => ({ maybeSingle: () => quotations.promise }) });
 
@@ -95,10 +92,10 @@ it("opens folder links, search and upload while files and folder counts load, th
     expect(received).not.toContain("No documents uploaded yet.");
     expect(mocks.supplierResult).toHaveBeenCalledOnce();
     expect(mocks.quotationSelect).toHaveBeenCalledWith("quotes:value->quotes");
-    files.resolve({ data: [file], error: null });
+    files.resolve({ data: firstPage, error: null });
     await vi.waitFor(() => expect(received).toContain(file.file_name));
   } finally {
-    files.resolve({ data: [file], error: null });
+    files.resolve({ data: firstPage, error: null });
     suppliers.resolve({ data: [], error: null });
     quotations.resolve({ data: { quotes: [] }, error: null });
     await rendering;
@@ -109,7 +106,8 @@ it("keeps all business and supplier folders in order, loading all supplier count
   mocks.requireRole.mockResolvedValue({ role: "management_viewer" });
   await renderPage();
   expect(screen.getByText("1 files")).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "Upload" })).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Upload" })).toBeNull();
+  expect(screen.queryByText("Delete")).toBeNull();
   expect(screen.getAllByRole("link").map(link => [link.querySelector("span")?.textContent, link.querySelector("strong")?.textContent])).toEqual([
     ["Check-out Batch Reports", "—"], ["Utility Reading History", "—"], ["Receipts", "—"], ["Deposit Receipts", "—"],
     ["Payment Vouchers", "—"], ["TM Unifi Payment Receipts", "—"], ["Rental", "3"], ["Utilities", "0"], ["Purchase Orders", "5"],
@@ -142,7 +140,8 @@ it("preserves legacy supplier folders and distinguishes failed counts from zero"
 it.each(["cleaner", "maintenance_staff"])("skips management folders and editing controls for %s", async role => {
   mocks.requireRole.mockResolvedValue({ role });
   await renderPage();
-  expect(mocks.from.mock.calls).toEqual([["system_documents"]]);
+  expect(mocks.from).not.toHaveBeenCalled();
+  expect(mocks.documentPage).toHaveBeenCalledOnce();
   expect(mocks.listSupplierCompanies).not.toHaveBeenCalled();
   expect(screen.getByText(file.file_name)).toBeInTheDocument();
   expect(screen.getByText("Download")).toBeInTheDocument();
@@ -154,25 +153,22 @@ it.each(["cleaner", "maintenance_staff"])("skips management folders and editing 
 });
 
 it("keeps folder links usable if the document list fails and does not present partial data as a complete list", async () => {
-  mocks.documentRange.mockResolvedValueOnce({ data: Array(1000).fill(file), error: null })
-    .mockResolvedValueOnce({ data: null, error: { message: "Unable to read archive" } });
+  mocks.documentPage.mockResolvedValueOnce({ data: null, error: { message: "Unable to read archive" } });
   await renderPage();
-  expect(mocks.documentRange.mock.calls).toEqual([[0, 999], [1000, 1999]]);
+  expect(mocks.documentPage).toHaveBeenCalledOnce();
   expect(screen.getByRole("alert")).toHaveTextContent("Unable to read archive");
   expect(screen.getByRole("link", { name: /Check-out Batch Reports/ })).toBeInTheDocument();
   expect(screen.queryByText(file.file_name)).toBeNull();
   expect(screen.queryByText("No documents uploaded yet.")).toBeNull();
 });
 
-it("continues beyond the first thousand files so historical documents remain available", async () => {
+it("streams only the first page of metadata and shows archive-wide counts for more than a thousand files", async () => {
   mocks.requireRole.mockResolvedValue({ role: "cleaner" });
-  const first = Array.from({ length: 1000 }, (_, index) => ({ ...file, id: `doc-${index}`, file_name: `File-${index}.pdf` }));
-  mocks.documentRange.mockResolvedValueOnce({ data: first, error: null })
-    .mockResolvedValueOnce({ data: [{ ...file, id: "oldest", file_name: "Original approval.dwg" }], error: null });
-  const page = await DocumentsPage();
-  const { prelude } = await prerenderToNodeStream(page);
-  const html = await text(prelude);
-  expect(html).toContain("Original approval.dwg");
-  expect(html).toContain("1001 files");
-  expect(mocks.documentRange.mock.calls).toEqual([[0, 999], [1000, 1999]]);
+  const documents = Array.from({ length: 25 }, (_, index) => ({ ...file, id: `doc-${index}`, file_name: `File-${index}.pdf` }));
+  mocks.documentPage.mockResolvedValueOnce({ data: { ...firstPage, documents, counts: { "Other Documents": 1001 }, total: 1001, matched: 1001, pages: 41 }, error: null });
+  await renderPage();
+  expect(screen.getByText("1001 files")).toBeInTheDocument();
+  expect(screen.getByText("Page 1 of 41")).toBeInTheDocument();
+  expect(screen.getAllByText("Download")).toHaveLength(25);
+  expect(mocks.documentPage).toHaveBeenCalledExactlyOnceWith("document_library_page", expect.objectContaining({ p_page: 1, p_selection: false }));
 });
