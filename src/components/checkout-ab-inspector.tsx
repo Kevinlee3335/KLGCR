@@ -12,6 +12,8 @@ import {getRecentRoomInspection,prepareInspectionPhotos,submitABInspection} from
 import type {ImportedCheckoutReport} from "@/lib/checkout-imported-summary";
 
 type SavedInspection={checklist:unknown;created_at:string;rectifiedItems?:string[]};
+type InspectionPhoto = {url:string; path?:string};
+type DraftUploads = {scope:string; photos:InspectionPhoto[]};
 const EMPTY_INSPECTIONS:SavedInspection[]=[];
 const EMPTY_IMPORTED_REPORTS:ImportedCheckoutReport[]=[];
 export function CheckoutABInspector({isAdmin=true,initialInspections=EMPTY_INSPECTIONS,importedReports=EMPTY_IMPORTED_REPORTS,loadError=false,blocks="AB"}:{blocks?:"AB"|"CD";isAdmin?:boolean;initialInspections?:SavedInspection[];importedReports?:ImportedCheckoutReport[];loadError?:boolean}){
@@ -28,6 +30,7 @@ export function CheckoutABInspector({isAdmin=true,initialInspections=EMPTY_INSPE
  const recentLookup=useRef(0);
  const [inspections,setInspections]=useState(initialInspections);
  const frame=useRef<HTMLIFrameElement>(null),pending=useRef(false);
+ const draftUploads=useRef<DraftUploads|null>(null);
  const [progress,setProgress]=useState(""),[error,setError]=useState(""),[saved,setSaved]=useState<{id:string;reference_no:string}|null>(null),[round,setRound]=useState(0);
  useEffect(()=>{
   setInspections(initialInspections);
@@ -73,25 +76,40 @@ export function CheckoutABInspector({isAdmin=true,initialInspections=EMPTY_INSPE
     if(!blocks.includes(record.b))throw new Error("Invalid inspection block.");
     const findings=blocks==="CD"?cdInspectionFindings(record as CDInspection):inspectionFindings(record as ABInspection);
     const images=findings.flatMap((f,index)=>f.photos.map(url=>({url,index})));
-    const blobs=await Promise.all(images.map(async image=>{
-     if(!/^data:image\/(jpeg|png|webp);base64,/.test(image.url))throw new Error("Invalid photo. Please upload the photo again.");
-     return (await fetch(image.url)).blob();
-    }));
-    const prepared=await prepareInspectionPhotos(record.id,blobs.map(b=>({type:b.type,size:b.size})));
-    if("error" in prepared)throw new Error(prepared.error);
-    const uploaded=findings.map(f=>({description:f.description,photos:[] as string[]}));
-    const storage=createClient().storage.from("checkout-evidence");
-    let count=0;
-    const showUploadProgress=()=>setProgress(isAdmin?`Uploaded ${count} of ${blobs.length} photos…`:`${count} daripada ${blobs.length} gambar dimuat naik…`);
-    if(blobs.length)showUploadProgress();
-    const paths=await mapCheckoutPhotos(blobs,CHECKOUT_PHOTO_UPLOAD_CONCURRENCY,async(blob,index)=>{
-     const {path,token}=prepared.uploads[index];
-     const {error}=await storage.uploadToSignedUrl(path,token,blob);
-     if(error)throw new Error(`Photo ${index+1} failed: ${error.message}`);
-     count+=1;
-     showUploadProgress();
-     return path;
+    const scope=JSON.stringify([record.b,record.room,record.id]);
+    // A postMessage retry supplies new objects, so match the actual image bytes and consume each previous upload once.
+    const previous=draftUploads.current?.scope===scope?draftUploads.current.photos.filter(photo=>photo.path):[];
+    const photos:InspectionPhoto[]=images.map(({url})=>{
+     const found=previous.findIndex(photo=>photo.url===url);
+     return found<0?{url}:previous.splice(found,1)[0];
     });
+    draftUploads.current={scope,photos};
+    const missing=photos.flatMap((photo,index)=>photo.path?[]:[{photo,index}]);
+    const storage=createClient().storage.from("checkout-evidence");
+    let count=photos.length-missing.length;
+    const showUploadProgress=()=>setProgress(isAdmin?`Uploaded ${count} of ${photos.length} photos…`:`${count} daripada ${photos.length} gambar dimuat naik…`);
+    if(missing.length){
+     const blobs=await Promise.all(missing.map(async({photo})=>{
+      if(!/^data:image\/(jpeg|png|webp);base64,/.test(photo.url))throw new Error("Invalid photo. Please upload the photo again.");
+      return (await fetch(photo.url)).blob();
+     }));
+     const prepared=await prepareInspectionPhotos(record.id,blobs.map(blob=>({type:blob.type,size:blob.size})));
+     if("error" in prepared)throw new Error(prepared.error);
+     showUploadProgress();
+     await mapCheckoutPhotos(blobs,CHECKOUT_PHOTO_UPLOAD_CONCURRENCY,async(blob,i)=>{
+      const {path,token}=prepared.uploads[i];
+      const {error}=await storage.uploadToSignedUrl(path,token,blob);
+      if(error)throw new Error(`Photo ${missing[i].index+1} failed: ${error.message}`);
+      missing[i].photo.path=path;
+      count+=1;
+      showUploadProgress();
+     });
+    }
+    const paths=photos.map(photo=>{
+     if(!photo.path)throw new Error("Photo upload is incomplete. Please retry.");
+     return photo.path;
+    });
+    const uploaded=findings.map(f=>({description:f.description,photos:[] as string[]}));
     paths.forEach((path,index)=>uploaded[images[index].index].photos.push(path));
     setProgress(isAdmin?"Creating check-out room defect form…":"Menyediakan borang kerosakan bilik…");
     // Store the complete checklist without inline image data; evidence remains in private storage.
@@ -100,7 +118,11 @@ export function CheckoutABInspector({isAdmin=true,initialInspections=EMPTY_INSPE
      checklist.ph=cdUploadedPhotoGroups(record as CDInspection,images,paths);
     }
     const result=await submitABInspection({id:record.id,block:record.b,room:String(record.room).replace(/^[ABCD]/,""),pax:"t" in record?record.t:record.p,notes:`${record.date} · ${record.by} · ${record.reason}`,checklist,findings:uploaded});
-    if("error" in result)throw new Error(result.error);
+    if("error" in result){
+     if(result.retryPhotos)draftUploads.current=null;
+     throw new Error(result.error);
+    }
+    draftUploads.current=null;
     const displayChecklist=structuredClone(checklist);
     if(blocks==="CD"){
      try{

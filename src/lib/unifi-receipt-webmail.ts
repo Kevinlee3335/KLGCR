@@ -1,6 +1,6 @@
 import type { ImapFlow, MessageStructureObject } from 'imapflow';
 import { isUnifiReceiptSubject, unifiEmailText, unifiReceiptDetails } from './unifi-receipt-details';
-import { listUnifiReceipts, storeUnifiReceipt } from './unifi-receipts';
+import { listUnifiReceiptSources, storeUnifiReceipt } from './unifi-receipts';
 import { unifiPdfText, unifiWebmailPdfLimit } from './unifi-invoice-pdf';
 
 function leaves(node?: MessageStructureObject): MessageStructureObject[] {
@@ -20,7 +20,7 @@ async function download(client: ImapFlow, uid: number, part: string, limit: numb
 
 export async function syncUnifiReceiptFolder(client: ImapFlow, folder: string, senders: string[]) {
   const result = { imported:0, errors:0, remaining:0 };
-  const archived = new Set((await listUnifiReceipts()).flatMap(receipt=>[receipt.source_message_id,...receipt.source_aliases || []]));
+  const archived = new Set((await listUnifiReceiptSources()).flatMap(receipt=>[receipt.source_message_id,...receipt.source_aliases || []]));
   const ids = await client.search({since:new Date('2026-09-01T00:00:00Z'),or:senders.map(from=>({from}))},{uid:true});
   if (!ids || !ids.length) return result;
   const messages = await client.fetchAll(ids,{envelope:true,bodyStructure:true,internalDate:true},{uid:true});

@@ -2,7 +2,7 @@
 import type { ImapFlow } from 'imapflow';
 import { beforeEach, expect, it, vi } from 'vitest';
 const mocks=vi.hoisted(()=>({list:vi.fn(),store:vi.fn(),pdfText:vi.fn()}));
-vi.mock('./unifi-receipts',()=>({listUnifiReceipts:mocks.list,storeUnifiReceipt:mocks.store}));
+vi.mock('./unifi-receipts',()=>({listUnifiReceiptSources:mocks.list,storeUnifiReceipt:mocks.store}));
 vi.mock('./unifi-invoice-pdf',()=>({unifiPdfText:mocks.pdfText,unifiWebmailPdfLimit:16777216}));
 import { syncUnifiReceiptFolder } from './unifi-receipt-webmail';
 function client(){

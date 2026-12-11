@@ -15,30 +15,32 @@ afterEach(() => { vi.clearAllMocks(); });
 const rows = {
   inventory_items: [{ id: 'one', item_code: 'OFF-001', description: 'Office paper', unit: 'boxes', balance_qty: 2 }],
   inventory_purchase_orders: [{
-    id: 'po', po_no: '2026-0030', approved_at: '2026-10-01T10:00:00Z', approved_by: 'Mary', order_date: '2026-10-01',
+    id: '00000000-0000-0000-0000-000000000001', po_no: '2026-0030', approved_at: '2026-10-01T10:00:00Z', approved_by: 'Mary', order_date: '2026-10-01',
     created_at: '2026-10-01T10:00:00Z', revision: 2, requested_by: 'Kevin', requested_date: '2026-10-01', approved_date: '',
     items: [{ itemId: 'one', code: 'OFF-001', description: 'Office paper', unit: 'boxes', quantity: 8, location: '', specification: '' }],
     received_quantities: { one: 3 },
   }],
   inventory_po_dispatch: [
-    { order_id: 'po', revision: 1, status: 'previous_revision' },
-    { order_id: 'po', revision: 2, status: 'sent' },
+    { order_id: '00000000-0000-0000-0000-000000000001', revision: 1, status: 'previous_revision' },
+    { order_id: '00000000-0000-0000-0000-000000000001', revision: 2, status: 'sent' },
   ],
 };
 type Table = keyof typeof rows;
 function database() {
   const gates = new Map<Table, ReturnType<typeof Promise.withResolvers<{ data: unknown[] | null; error?: string }>>>();
-  const from = vi.fn((table: Table) => ({
-    select: vi.fn().mockReturnThis(), eq: vi.fn().mockReturnThis(), order: vi.fn().mockReturnThis(),
-    range() {
-      const gate = Promise.withResolvers<{ data: unknown[] | null; error?: string }>();
-      gates.set(table, gate);
-      return gate.promise;
-    },
-  }));
+  const equal=vi.fn(), range=vi.fn(), dispatchFilter=vi.fn();
+  const from = vi.fn((table: Table) => {
+    const gate = Promise.withResolvers<{data: unknown[]|null; error?:string}>();
+    gates.set(table,gate);
+    return {
+      select:vi.fn().mockReturnThis(), eq(...args: unknown[]){equal(...args);return this;}, order:vi.fn().mockReturnThis(), limit:()=>gate.promise,
+      range(...args: unknown[]){range(...args);return gate.promise;},
+      or(filter: string){dispatchFilter(filter);return gate.promise;},
+    };
+  });
   createClient.mockResolvedValue({ from });
   const finish = (table: Table, failure = false) => gates.get(table)?.resolve(failure ? { data: null, error: 'Failed' } : { data: rows[table] });
-  return { from, finish, finishAll: () => { for (const table of gates.keys()) finish(table); } };
+  return { from, equal, range, dispatchFilter, finish };
 }
 async function streamPage(query: { po?: string; draft?: string } = {}) {
   const page = await Page({ searchParams: Promise.resolve(query) });
@@ -52,50 +54,42 @@ async function streamPage(query: { po?: string; draft?: string } = {}) {
   return { html: () => html, complete };
 }
 
-it('streams the linked order, actions and current receipt balance while inventory and dispatch are pending', async () => {
-  requireRole.mockResolvedValue({ id: 'admin', role: 'admin', full_name: 'Kevin' });
-  const db = database();
-  const page = await streamPage({ po: 'po', draft: '[{"itemId":"one","quantity":2}]' });
-  try {
-    expect(db.from.mock.calls.map(([table]) => table)).toEqual(['inventory_items', 'inventory_purchase_orders', 'inventory_po_dispatch']);
-    await vi.waitFor(() => expect(page.html()).toContain('Back to Inventory'));
-    db.finish('inventory_purchase_orders');
-    await vi.waitFor(() => expect(page.html()).toContain('2026-0030'));
-    expect(page.html()).toContain('value="2026-0030"');
-    for (const text of ['Review PO', 'Receive Goods', 'Edit', 'Partially Received']) expect(page.html()).toContain(text);
-    expect(page.html()).not.toContain('Type win or item code');
-    expect(page.html()).not.toContain('Not queued (historical PO)');
-    db.finish('inventory_items');
-    await vi.waitFor(() => expect(page.html()).toContain('aria-label="Item 1"'));
-    expect(page.html()).toMatch(/aria-label="Item 1"[^>]*value="Office paper"/);
-    expect(page.html()).toMatch(/aria-label="Quantity 1"[^>]*value="2"/);
-  } finally { db.finishAll(); }
-  const html = await page.complete;
+it('fetches only the linked order and its current delivery, without loading any catalog or all order history', async () => {
+  requireRole.mockResolvedValue({id:'admin',role:'admin',full_name:'Kevin'});
+  const db=database(), id=rows.inventory_purchase_orders[0].id, page=await streamPage({po:id});
+  expect(db.from.mock.calls.map(([table])=>table)).toEqual(['inventory_purchase_orders']);
+  expect(db.equal).toHaveBeenCalledWith('id',id);
+  expect(db.range).not.toHaveBeenCalled();
+  db.finish('inventory_purchase_orders');
+  await vi.waitFor(()=>expect(page.html()).toContain('Partially Received'));
+  for(const label of ['Review PO','Receive Goods','Edit'])expect(page.html()).toContain(label);
+  expect(db.dispatchFilter).toHaveBeenCalledWith('and(order_id.eq.'+id+',revision.eq.2)');
+  db.finish('inventory_po_dispatch');
+  const html=await page.complete;
   expect(html).toMatch(/Delivery: (?:<!-- -->)?sent/);
+  expect(html).not.toContain('aria-label="Item 1"');
   expect(html).not.toContain('previous revision');
 });
 
-it('keeps the create form usable when saved orders fail and dispatch is pending', async () => {
-  requireRole.mockResolvedValue({ id: 'admin', role: 'admin', full_name: 'Kevin' });
-  const db = database(), page = await streamPage();
-  try {
-    db.finish('inventory_items');
-    await vi.waitFor(() => expect(page.html()).toContain('aria-label="Item 1"'));
-    expect(page.html()).toContain('Save PO');
-    db.finish('inventory_purchase_orders', true);
-    await vi.waitFor(() => expect(page.html()).toContain('Purchase Order storage is unavailable.'));
-  } finally { db.finishAll(); }
-  await page.complete;
+it('streams the empty editor before the bounded list resolves', async () => {
+  requireRole.mockResolvedValue({id:'admin',role:'admin',full_name:'Kevin'});
+  const db=database(), page=await streamPage();
+  expect(db.range).toHaveBeenCalledWith(0,25);
+  await vi.waitFor(()=>expect(page.html()).toContain('aria-label="Item 1"'));
+  expect(db.from).toHaveBeenCalledTimes(1);
+  db.finish('inventory_purchase_orders',true);
+  expect(await page.complete).toContain('Purchase Order storage is unavailable.');
 });
 
-it('skips the create-only catalog for a viewer and isolates dispatch errors from PDF review', async () => {
-  requireRole.mockResolvedValue({ id: 'viewer', role: 'management_viewer', full_name: 'Viewer' });
-  const db = database(), page = await streamPage();
-  expect(db.from.mock.calls.map(([table]) => table)).toEqual(['inventory_purchase_orders', 'inventory_po_dispatch']);
+it('keeps management viewer read-only and PDF review available if dispatch status fails', async () => {
+  requireRole.mockResolvedValue({id:'viewer',role:'management_viewer',full_name:'Viewer'});
+  const db=database(),page=await streamPage();
   db.finish('inventory_purchase_orders');
-  db.finish('inventory_po_dispatch', true);
-  const html = await page.complete;
+  await vi.waitFor(()=>expect(db.dispatchFilter).toHaveBeenCalled());
+  db.finish('inventory_po_dispatch',true);
+  const html=await page.complete;
   expect(html).toContain('Review PO');
   expect(html).toContain('Status unavailable');
-  for (const text of ['Create Purchase Order', 'Receive Goods', '>Approve<', '>Edit<']) expect(html).not.toContain(text);
+  expect(db.from.mock.calls.map(([table])=>table)).toEqual(['inventory_purchase_orders','inventory_po_dispatch']);
+  for(const text of ['Create Purchase Order','Receive Goods','>Approve<','>Edit<']) expect(html).not.toContain(text);
 });

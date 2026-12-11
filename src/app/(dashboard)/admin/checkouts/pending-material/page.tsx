@@ -1,10 +1,8 @@
 import Link from "next/link";
 import { AppShell } from "@/components/app-shell";
-import { checkoutMaintenanceKey, type CheckoutStatusReport } from "@/components/checkout-status-dashboard";
 import styles from "@/components/checkout-status-table.module.css";
 import { requireRole } from "@/lib/auth";
-import { malaysiaDate } from "@/lib/checkout-occupancy-report";
-import { loadCheckoutOverviewRooms } from "@/lib/checkout-progress.server";
+import { isUUID } from "@/lib/checkout-inspection";
 import { materialLineStatus, type MaterialLine } from "@/lib/material-request-state";
 import { createClient } from "@/lib/supabase/server";
 
@@ -22,19 +20,46 @@ type OpenRequest = {
   })[];
 };
 
-async function loadRequests(db: Awaited<ReturnType<typeof createClient>>, roomIds: string[]) {
+type PendingRoom = { id: string; block: string; room_no: string; maintenance: string };
+type Database = Awaited<ReturnType<typeof createClient>>;
+
+async function loadPendingRooms(db: Database, roomId?: string, staff?: string) {
+  const rooms: PendingRoom[] = [];
+  if ((roomId && !isUUID(roomId)) || (staff && staff !== "name:Unassigned" && !isUUID(staff))) {
+    return { rooms, error: null };
+  }
+  for (let offset = 0; ; offset += 1000) {
+    let query = db.from("checkout_pending_material_rooms").select("id,block,room_no,maintenance");
+    if (roomId) query = query.eq("id", roomId);
+    if (staff === "name:Unassigned") query = query.is("assigned_to", null);
+    else if (staff) query = query.eq("assigned_to", staff);
+    const { data, error } = await query.order("id").range(offset, offset + 999);
+    if (error) return { rooms: [], error };
+    rooms.push(...data);
+    if (data.length < 1000) break;
+  }
+  rooms.sort((a, b) => a.block.localeCompare(b.block) || a.room_no.localeCompare(b.room_no, undefined, { numeric: true }));
+  return { rooms, error: null };
+}
+
+async function loadRequests(db: Database, roomIds: string[]) {
   const batchSize = 100;
   const batches = Array.from({ length: Math.ceil(roomIds.length / batchSize) }, (_, index) =>
     roomIds.slice(index * batchSize, (index + 1) * batchSize));
-  const results = await Promise.all(batches.map(ids => db.from("material_requests")
-    .select(requestColumns)
-    .in("checkout_room_id", ids)
-    .in("status", ["pending", "approved"])
-    .order("request_no")
-    .order("id")
-    .overrideTypes<OpenRequest[], { merge: false }>()));
+  const results = await Promise.all(batches.map(async ids => {
+    const requests: OpenRequest[] = [];
+    for (let offset = 0; ; offset += 1000) {
+      const { data, error } = await db.from("material_requests").select(requestColumns)
+        .in("checkout_room_id", ids).in("status", ["pending", "approved"])
+        .order("request_no").order("id").range(offset, offset + 999)
+        .overrideTypes<OpenRequest[], { merge: false }>();
+      if (error) return { requests, error };
+      requests.push(...data);
+      if (data.length < 1000) return { requests, error: null };
+    }
+  }));
   return {
-    requests: results.flatMap(result => result.data ?? []),
+    requests: results.flatMap(result => result.requests),
     error: results.some(result => result.error),
   };
 }
@@ -43,17 +68,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
   const profile = await requireRole(["admin", "management_viewer"]);
   const { staff, room: roomId } = await searchParams;
   const db = await createClient();
-  const [report, overview] = await Promise.all([
-    db.rpc("checkout_status_report", { p_date: malaysiaDate(), p_group: "ALL" }),
-    staff ? loadCheckoutOverviewRooms(db) : null,
-  ]);
-  const reportError = report.error || overview?.error || !report.data;
-  const defectRooms = new Set(overview?.rooms.filter(room => room.defect_count > 0).map(room => room.id));
-  const rooms = reportError ? [] : (report.data as CheckoutStatusReport).rooms
-    .filter(room => room.maintenance_status === "Pending Material"
-      && (!roomId || room.id === roomId)
-      && (!staff || (checkoutMaintenanceKey(room) === staff && defectRooms.has(room.id))))
-    .sort((a, b) => a.block.localeCompare(b.block) || a.room_no.localeCompare(b.room_no, undefined, { numeric: true }));
+  const { rooms, error: reportError } = await loadPendingRooms(db, roomId, staff);
   const { requests, error: requestError } = await loadRequests(db, rooms.map(room => room.id));
   const requestsByRoom = new Map<string, typeof requests>();
   for (const request of requests) {
