@@ -3,24 +3,14 @@ import { Suspense, type ReactNode } from "react";
 import Link from "next/link";
 import { FolderOpen } from "lucide-react";
 import { AppShell } from "@/components/app-shell";
-import { DocumentsPanel, type DocumentLibrary } from "@/components/documents-panel";
+import { DocumentsPanel } from "@/components/documents-panel";
+import { loadDocumentPage } from "@/lib/document-library.server";
 import { requireRole } from "@/lib/auth";
 import { FIRE_SAFETY_ARCHIVE_PATH, FIRE_SAFETY_ARCHIVE_ROLES, FIRE_SAFETY_ARCHIVE_TITLE } from "@/lib/fire-safety-inspection-folders";
 import { listSupplierCompanies } from "@/lib/supplier-mail/queries";
 import { createClient } from "@/lib/supabase/server";
 
 type Database = Awaited<ReturnType<typeof createClient>>;
-
-async function loadDocuments(db: Database): Promise<DocumentLibrary> {
-  const documents: DocumentLibrary["documents"] = [];
-  for (let offset = 0; ; offset += 1000) {
-    const { data, error } = await db.from("system_documents").select("id,file_name,size_bytes,created_at,category")
-      .order("created_at", { ascending: false }).order("id").range(offset, offset + 999);
-    if (error) return { documents: [], error: error.message };
-    documents.push(...(data ?? []));
-    if (!data || data.length < 1000) return { documents, error: null };
-  }
-}
 
 const businessFolders = [
   ["Check-out Batch Reports", "/documents/check-out-batches"],
@@ -73,11 +63,11 @@ function ManagementFolders({ db }: { db: Database }) {
 export default async function DocumentsPage() {
   const profile = await requireRole(["admin", "management_viewer", "maintenance_staff", "cleaner"]);
   const db = await createClient();
-  const canManage = ["admin", "management_viewer"].includes(profile.role);
+  const showManagementFolders = ["admin", "management_viewer"].includes(profile.role);
   return <AppShell profile={profile} title="Documents">
-    <DocumentsPanel documents={loadDocuments(db)} canManage={canManage}
+    <DocumentsPanel documents={loadDocumentPage(db)} canManage={profile.role === "admin"}
       companyFolders={<>
-        {canManage ? <ManagementFolders db={db}/> : null}
+        {showManagementFolders ? <ManagementFolders db={db}/> : null}
         {FIRE_SAFETY_ARCHIVE_ROLES.includes(profile.role)
           ? <Folder name={FIRE_SAFETY_ARCHIVE_TITLE} href={FIRE_SAFETY_ARCHIVE_PATH}/> : null}
       </>} />

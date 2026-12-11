@@ -1,5 +1,5 @@
 import { createClient } from '@/lib/supabase/server';
-import { isSupplierId, suppliers, type Supplier } from './rules';
+import { isSupplierId, suppliers, type Folder, type Supplier } from './rules';
 
 type Client = Awaited<ReturnType<typeof createClient>>;
 type SupplierCompany = { id: string; name: string };
@@ -9,6 +9,18 @@ export async function listSupplierCompanies(db?: Client): Promise<SupplierCompan
   const client = db ?? await createClient();
   const result = await client.from('supplier_mail_suppliers').select('id,name').order('name').order('id');
   return result.error ? legacyCompanies : result.data ?? [];
+}
+
+type SupplierFolderCounts = Record<string, Partial<Record<Folder, number>>>;
+
+export async function loadSupplierFolderCounts(db: Client): Promise<{ companies: SupplierCompany[]; counts: SupplierFolderCounts | null }> {
+  const companies = await listSupplierCompanies(db);
+  if (companies.length === 0) return { companies, counts: {} };
+  const { data, error } = await db.rpc('supplier_document_folder_counts', {
+    p_companies: companies.map(company => company.id),
+  });
+  const valid = !error && data !== null && typeof data === 'object' && !Array.isArray(data);
+  return { companies, counts: valid ? data as SupplierFolderCounts : null };
 }
 
 export async function getSupplierCompany(id: string, db?: Client): Promise<SupplierCompany | null> {

@@ -15,3 +15,16 @@ it('keeps a typed receipt during automatic refresh and sends the original value 
  const form=mocks.save.mock.calls[0][0] as FormData;
  expect(form.get('receipt')).toBe('KLGCR / 18002');expect(form.get('expected')).toBe('KLGCR / 17801');expect(mocks.refresh).toHaveBeenCalled();
 });
+
+it.each([false,true])('accepts another admin’s receipt after the original draft is restored (correction arrived during edit: %s)', duringEdit => {
+ const view=render(<MembershipReceiptNumber id="record" receipt="Old" name="Revert test"/>);
+ const input=screen.getByRole('textbox',{name:'Receipt number for Revert test'});
+ fireEvent.change(input,{target:{value:'Draft'}});
+ const corrected=<MembershipReceiptNumber id="record" receipt="Corrected" name="Revert test"/>;
+ if(duringEdit)view.rerender(corrected);
+ expect(input).toHaveValue('Draft');
+ fireEvent.change(input,{target:{value:'Old'}});
+ if(!duringEdit)view.rerender(corrected);
+ expect(input).toHaveValue('Corrected');
+ expect(input.closest('form')).not.toHaveAttribute('data-unsaved-receipt');
+});

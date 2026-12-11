@@ -56,3 +56,24 @@ it('opens saved reports and the eligible-month form while the current-month prev
     expect(read.mock.calls.some(([url]) => new URL(url).pathname.endsWith('/gym_monthly_approvals'))).toBe(false);
   });
 });
+
+it('aborts a slow initial version check and still streams the month ledger', async () => {
+  let signal: AbortSignal | undefined;
+  read.mockImplementation(async (input: string, init: RequestInit) => {
+    if (new URL(input).pathname.endsWith('/membership_payment_list_version')) {
+      signal = init.signal ?? undefined;
+      return await new Promise<Response>((_, reject) => {
+        if (signal?.aborted) reject(new DOMException('Aborted', 'AbortError'));
+        else signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')), { once: true });
+      });
+    }
+    return Response.json([]);
+  });
+  const page = await PaymentList({searchParams: Promise.resolve({month:'2026-11'})});
+  await checkStream(page, Promise.withResolvers<void>(), async html => {
+    await vi.waitFor(() => expect(html()).toContain('Monthly payment lists'));
+    expect(html()).not.toContain('No approved payments recorded for this month.');
+    await vi.waitFor(() => expect(html()).toContain('No approved payments recorded for this month.'), {timeout: 3500});
+    expect(signal?.aborted).toBe(true);
+  });
+});

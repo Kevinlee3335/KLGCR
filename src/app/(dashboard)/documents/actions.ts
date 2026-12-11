@@ -3,10 +3,9 @@ import { requireRole } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
 import { revalidatePath } from "next/cache";
 import { documentCategories } from "@/lib/document-classification";
-const managers = ["admin", "management_viewer"] as const;
 const bucket = "system-documents";
 export async function prepareDocument(name: string, size: number) {
-  const profile = await requireRole([...managers]);
+  const profile = await requireRole(["admin"]);
   if (!name || name.length > 255 || size <= 0 || size > 50 * 1024 * 1024) throw new Error("Choose a file up to 50 MB.");
   const id = crypto.randomUUID();
   const extension = name.split(".").pop()?.toLowerCase();
@@ -18,7 +17,7 @@ export async function prepareDocument(name: string, size: number) {
   return { id, path, token: data.token };
 }
 export async function saveDocument(id: string, path: string, name: string, category: string | null = null) {
-  const profile = await requireRole([...managers]);
+  const profile = await requireRole(["admin"]);
   if (!/^[0-9a-f-]{36}$/.test(id) || !path.startsWith(`${profile.id}/${id}/file.`) || !name || name.length > 255) throw new Error("Invalid document.");
   validateCategory(category);
   const supabase = await createClient();
@@ -42,7 +41,7 @@ export async function documentUrl(id: string, download: boolean) {
   return result.data.signedUrl;
 }
 export async function deleteDocument(id: string) {
-  await requireRole([...managers]);
+  await requireRole(["admin"]);
   const supabase = await createClient();
   const { data, error } = await supabase.from("system_documents").select("storage_path").eq("id",id).single();
   if (error || !data) throw new Error("Document not found.");
@@ -60,12 +59,11 @@ function validateCategory(category: string | null) {
   if (category !== null && !documentCategories.some(value => value === category)) throw new Error("Invalid document category.");
 }
 export async function updateDocumentCategories(ids: string[], category: string | null) {
-  await requireRole([...managers]);
+  await requireRole(["admin"]);
   validateCategory(category);
   if (!Array.isArray(ids) || !ids.length || ids.length > 1000 || ids.some(id => !/^[0-9a-f-]{36}$/i.test(id))) throw new Error("Invalid document selection.");
   const supabase = await createClient();
-  const {data,error} = await supabase.from("system_documents").update({category}).in("id",ids).select("id");
+  const {error} = await supabase.rpc("set_document_library_categories", { p_ids: ids, p_category: category });
   if (error) throw new Error(error.message);
-  if (data.length !== new Set(ids).size) throw new Error("Some documents could not be updated. Refresh and try again.");
   revalidatePath("/documents");
 }
