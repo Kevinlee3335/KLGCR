@@ -42,7 +42,7 @@ it('renders PO receiving progress before fetching receipt history, and reads onl
   const fetchHistory = vi.fn().mockResolvedValue(json({ receipts: [receipt] }));
   vi.stubGlobal('fetch', fetchHistory);
   vi.stubGlobal('requestAnimationFrame', vi.fn());
-  render(<PurchaseOrders items={[]} orders={[order]} requester="Kevin" canCreate/>);
+  render(<PurchaseOrders orders={[order]} requester="Kevin" canCreate/>);
   expect(screen.getByText(/Partially Received/)).toBeInTheDocument();
   expect(fetchHistory).not.toHaveBeenCalled();
 
@@ -112,7 +112,7 @@ it('keeps fully received orders open for additional deliveries and lists saved e
  vi.stubGlobal('requestAnimationFrame',vi.fn());
  vi.stubGlobal('fetch',vi.fn().mockResolvedValue(json({receipts:[]})));
  const kgOrder={...order,items:[{...order.items[0],quantity:500,unit:'KG'}],received_quantities:{[itemId]:575}};
- render(<PurchaseOrders items={[]} orders={[kgOrder]} requester="Kevin" canCreate/>);
+ render(<PurchaseOrders orders={[kgOrder]} requester="Kevin" canCreate/>);
  expect(screen.getByText('B001 · Excess received: 75 KG')).toBeInTheDocument();
  fireEvent.click(screen.getByRole('button',{name:'Receive Goods'}));
  expect(screen.getByRole('spinbutton',{name:'Arrival quantity B001'})).toBeEnabled();

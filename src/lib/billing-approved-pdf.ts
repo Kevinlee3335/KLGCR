@@ -1,8 +1,6 @@
 import {readFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {createHash} from 'node:crypto';
-import chromium from '@sparticuz/chromium';
-import puppeteer from 'puppeteer-core';
 import {PDFDocument} from 'pdf-lib';
 import {validBillingApproval} from './billing-approval';
 import {buildBillingPrintHtml} from './billing-print-template';
@@ -20,6 +18,10 @@ export async function validateBillingPdf(bytes:Buffer,minimumPages:number){
 /** Print the existing approved A4 template, with no network or script execution. */
 export async function renderApprovedBillingPdf(snapshot:BillingSnapshot):Promise<Buffer>{
  if(!validBillingApproval(snapshot.approval)||!snapshot.lines.length)throw Error('James approval and invoice entries are required.');
+ return renderBillingPdf(snapshot);
+}
+
+export async function renderBillingPdf(snapshot:BillingSnapshot):Promise<Buffer>{
  const letterhead=await readFile(join(process.cwd(),'public/billing/receipt-letterhead.png'));
  let html=buildBillingPrintHtml(snapshot,'/billing/logo.jpg');
  html=html.replaceAll('/billing/receipt-letterhead.png','data:image/png;base64,'+letterhead.toString('base64'));
@@ -28,6 +30,8 @@ export async function renderApprovedBillingPdf(snapshot:BillingSnapshot):Promise
  const fonts=await Promise.all(fontFiles.map(name=>readFile(join(process.cwd(),name.startsWith('LiberationSerif')?'src/lib/billing-fonts':'node_modules/pdfjs-dist/standard_fonts',name))));
  const css=fonts.map((font,i)=>`@font-face{font-family:'${i<2?'Times New Roman':'Arial'}';font-weight:${i%2?'bold':'normal'};src:url(data:font/ttf;base64,${font.toString('base64')})}`).join('');
  html=html.replace('</style>',css+'</style>');
+ if (!snapshot.approval) html=html.replace('<div class="toolbar">','<div style="position:fixed;top:2mm;right:8mm;font:8pt Arial;color:#555">Pending James approval</div><div class="toolbar">');
+ const [{default:chromium},{default:puppeteer}]=await Promise.all([import('@sparticuz/chromium'),import('puppeteer-core')]);
  const browser=await puppeteer.launch({args:chromium.args,executablePath:await chromium.executablePath(),headless:true,timeout:20000});
  try{
   const page=await browser.newPage();
@@ -52,20 +56,32 @@ export async function renderApprovedBillingPdf(snapshot:BillingSnapshot):Promise
  }finally{await browser.close();}
 }
 
-/** Persist before delivery. Retries and concurrent workers reuse immutable winning bytes. */
-export async function approvedBillingPdf(db:ReturnType<typeof createAdminClient>,runId:string,snapshot:BillingSnapshot){
+export function approvedPackPath(runId:string,snapshot:BillingSnapshot) {
  const hash=createHash('sha256').update(JSON.stringify(snapshot)).digest('hex');
- const path=`approved-packs/${runId}/pdf-v1-${hash}.pdf`;
- const storage=db.storage.from('billing-customer-invoices');
+ return `approved-packs/${runId}/pdf-v1-${hash}.pdf`;
+}
+
+type PdfStorage = ReturnType<ReturnType<typeof createAdminClient>['storage']['from']>;
+
+export async function readArchivedBillingPdf(storage:PdfStorage,path:string,minimumPages:number){
  const read=await storage.download(path);
- if(!read.error&&read.data)return validateBillingPdf(Buffer.from(await read.data.arrayBuffer()),snapshot.lines.length);
- if(read.error&&String(read.error.statusCode)!=='404'&&!/not found|not_found/i.test(read.error.message))throw Error('Unable to read archived approved invoice PDF.');
- const bytes=await renderApprovedBillingPdf(snapshot);
+ if(!read.error&&read.data)return validateBillingPdf(Buffer.from(await read.data.arrayBuffer()),minimumPages);
+ if(read.error&&String(read.error.statusCode)!=='404'&&!/not found|not_found/i.test(read.error.message))throw Error('Unable to read archived invoice PDF.');
+ return null;
+}
+
+/** Persist before delivery. Retries and concurrent workers reuse immutable winning bytes. */
+export async function cachedBillingPdf(storage:PdfStorage,path:string,minimumPages:number,render:()=>Promise<Buffer>){
+ const existing=await readArchivedBillingPdf(storage,path,minimumPages);
+ if(existing)return existing;
+ const bytes=await render();
  const saved=await storage.upload(path,bytes,{contentType:'application/pdf',upsert:false});
- if(saved.error){
-  const winner=await storage.download(path);
-  if(winner.error||!winner.data)throw Error('Unable to archive approved invoice PDF.');
-  return validateBillingPdf(Buffer.from(await winner.data.arrayBuffer()),snapshot.lines.length);
- }
- return bytes;
+ if(!saved.error)return bytes;
+ const winner=await readArchivedBillingPdf(storage,path,minimumPages);
+ if(!winner)throw Error('Unable to archive invoice PDF.');
+ return winner;
+}
+
+export async function approvedBillingPdf(db:ReturnType<typeof createAdminClient>,runId:string,snapshot:BillingSnapshot){
+ return cachedBillingPdf(db.storage.from('billing-customer-invoices'),approvedPackPath(runId,snapshot),snapshot.lines.length,()=>renderApprovedBillingPdf(snapshot));
 }

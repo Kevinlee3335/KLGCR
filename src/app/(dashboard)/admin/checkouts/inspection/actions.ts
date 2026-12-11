@@ -26,7 +26,7 @@ export async function submitABInspection(input:{id:string;block:string;room:stri
  }
  const db=await createClient();
  const {data,error}=await db.rpc("submit_ab_checkout_inspection",{p_id:input.id,p_block:input.block,p_room:input.room,p_pax:input.pax,p_notes:input.notes,p_checklist:input.checklist,p_findings:input.findings});
- if(error)return {error:error.message};
+ if(error)return {error:error.message,retryPhotos:error.message==="Photo upload is incomplete. Retry before submitting."};
  revalidatePath("/admin/checkouts");
  return {ok:true,room:data as {id:string;reference_no:string}};
 }

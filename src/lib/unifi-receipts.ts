@@ -6,20 +6,29 @@ import { listUnifiInvoices } from './unifi-invoices';
 export const unifiReceiptsPath = '/documents/unifi-receipts';
 export const unifiReceiptBucket = 'unifi-payment-receipts';
 export type UnifiReceiptAttachment = { name: string; mime_type: string; storage_path: string; size_bytes: number };
-export type UnifiReceipt = ReturnType<typeof unifiReceiptDetails> & {
+type ReceiptDetails = ReturnType<typeof unifiReceiptDetails>;
+export type UnifiReceipt = ReceiptDetails & {
   id: string; source_message_id: string; source_aliases: string[]; source_folder: string; sender: string; subject: string;
   received_at: string; body_text: string; extracted_text?: string; invoice_id: string | null; match_method: 'auto' | 'manual' | null;
   email_path: string; attachments: UnifiReceiptAttachment[];
 };
-export async function listUnifiReceipts(): Promise<UnifiReceipt[]> {
+async function readReceiptPages<Row>(columns: string): Promise<Row[]> {
   const db = createAdminClient();
-  const rows: UnifiReceipt[] = [];
+  const rows: Row[] = [];
   for (let offset = 0; ; offset += 1000) {
-    const result = await db.from('unifi_payment_receipts').select('*').order('received_at', { ascending: false }).order('id').range(offset,offset+999);
+    const result = await db.from('unifi_payment_receipts').select(columns).order('received_at', { ascending: false })
+      .order('id').range(offset,offset+999).overrideTypes<Row[], { merge: false }>();
     if (result.error) throw Error('Unable to load Unifi payment receipts.');
-    rows.push(...result.data as UnifiReceipt[]);
+    rows.push(...result.data);
     if (result.data.length < 1000) return rows;
   }
+}
+export function listUnifiReceipts() {
+  return readReceiptPages<UnifiReceipt>('*');
+}
+
+export function listUnifiReceiptSources() {
+  return readReceiptPages<Pick<UnifiReceipt, 'source_message_id' | 'source_aliases'>>('source_message_id,source_aliases');
 }
 // The invoice register needs only the existence of a matched receipt for each invoice.
 export async function listMatchedUnifiInvoiceIds(): Promise<Set<string>> {
@@ -39,6 +48,26 @@ export async function getUnifiReceipt(id: string): Promise<UnifiReceipt | null> 
   if (result.error) throw Error('Unable to load the receipt.');
   return result.data as UnifiReceipt | null;
 }
+
+async function rememberArchivedSource(db: ReturnType<typeof createAdminClient>, contentHash: string, sourceId: string) {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const {data, error} = await db.from('unifi_payment_receipts').select('id,source_message_id,source_aliases')
+      .eq('content_hash', contentHash).maybeSingle();
+    if (error) throw Error('Unable to check existing receipts.');
+    if (!data) return false;
+    const aliases: string[] = data.source_aliases;
+    if (sourceId === data.source_message_id || aliases.includes(sourceId)) return true;
+
+    // Aliases are append-only. If the next array slot is already occupied,
+    // a concurrent import added an alias; reread so neither source is lost.
+    const saved = await db.from('unifi_payment_receipts').update({source_aliases: [...aliases, sourceId]})
+      .eq('id', data.id).is('source_aliases->>' + aliases.length, null).select('id').maybeSingle();
+    if (saved.error) throw Error('Unable to record a duplicate receipt email.');
+    if (saved.data) return true;
+  }
+  throw Error('Receipt sources changed during import. Please retry.');
+}
+
 export async function storeUnifiReceipt(input: {
   source_message_id: string; source_folder: string; sender: string; subject: string; received_at: string; body_text: string; extracted_text: string;
   details: ReturnType<typeof unifiReceiptDetails>; source: Uint8Array;
@@ -47,14 +76,7 @@ export async function storeUnifiReceipt(input: {
   const db = createAdminClient();
   const pdfHashes = input.attachments.filter(file=>file.mime_type==='application/pdf').map(file=>createHash('sha256').update(file.bytes).digest('hex')).sort().join('\n');
   const contentHash = createHash('sha256').update(pdfHashes || input.source).digest('hex');
-  const previous = await db.from('unifi_payment_receipts').select('id,source_aliases').eq('content_hash',contentHash).maybeSingle();
-  if (previous.error) throw Error('Unable to check existing receipts.');
-  if (previous.data) {
-    const aliases = [...new Set([...(previous.data.source_aliases || []) as string[],input.source_message_id])];
-    const saved = await db.from('unifi_payment_receipts').update({source_aliases:aliases}).eq('id',previous.data.id);
-    if (saved.error) throw Error('Unable to record a duplicate receipt email.');
-    return false;
-  }
+  if (await rememberArchivedSource(db, contentHash, input.source_message_id)) return false;
   const bucket = db.storage.from(unifiReceiptBucket);
   const put = async (path: string, bytes: Uint8Array, contentType: string) => {
     const result = await bucket.upload(path,bytes,{contentType,upsert:false});
@@ -78,8 +100,12 @@ export async function storeUnifiReceipt(input: {
   void source; void files;
   const saved = await db.from('unifi_payment_receipts').insert({ ...mail, ...details, content_hash:contentHash,
     email_path:emailPath,attachments,invoice_id:invoiceId,match_method:invoiceId?'auto':null,matched_at:invoiceId?new Date().toISOString():null });
-  if (saved.error && saved.error.code !== '23505') throw Error('Unable to save the receipt record.');
-  return !saved.error;
+  if (saved.error?.code === '23505') {
+    await rememberArchivedSource(db, contentHash, input.source_message_id);
+    return false;
+  }
+  if (saved.error) throw Error('Unable to save the receipt record.');
+  return true;
 }
 export async function matchUnifiReceiptToInvoice(receiptId: string, invoiceId: string, actorId: string) {
   const db = createAdminClient();
@@ -93,15 +119,34 @@ export async function matchUnifiReceiptToInvoice(receiptId: string, invoiceId: s
   if (result.error || !result.data) throw Error('Unable to link this receipt. Refresh and try again.');
 }
 
+function sameReceiptDetails(saved: ReceiptDetails, parsed: ReceiptDetails) {
+  // Postgres DATE is YYYY-MM-DD. NUMERIC may be returned as decimal text.
+  const savedAmount = saved.amount === null ? null : Number(saved.amount);
+  return saved.account_number === parsed.account_number
+    && saved.payment_date === parsed.payment_date
+    && savedAmount === parsed.amount
+    && saved.receipt_number === parsed.receipt_number
+    && saved.confirmed === parsed.confirmed
+    && saved.invoice_references.length === parsed.invoice_references.length
+    && parsed.invoice_references.every(reference => saved.invoice_references.includes(reference));
+}
+
 export async function rematchUnifiReceipts() {
-  const [receipts,invoices] = await Promise.all([listUnifiReceipts(),listUnifiInvoices()]);
+  const receipts = await readReceiptPages<ReceiptDetails & Pick<UnifiReceipt, 'id' | 'invoice_id' | 'extracted_text'>>(
+    'id,invoice_id,extracted_text,account_number,payment_date,amount,receipt_number,invoice_references,confirmed',
+  );
+  const invoices = receipts.some(receipt => !receipt.invoice_id) ? await listUnifiInvoices() : [];
+  const db = createAdminClient();
   for (const receipt of receipts) {
-    const details = receipt.extracted_text ? unifiReceiptDetails(receipt.extracted_text) : receipt;
-    const invoiceId = receipt.invoice_id || matchUnifiReceipt(details,invoices);
-    const match = !receipt.invoice_id && invoiceId ? {invoice_id:invoiceId,match_method:'auto',matched_at:new Date().toISOString()} : {};
-    let update = createAdminClient().from('unifi_payment_receipts').update({account_number:details.account_number,payment_date:details.payment_date,amount:details.amount,receipt_number:details.receipt_number,invoice_references:details.invoice_references,confirmed:details.confirmed,...match})
-      .eq('id',receipt.id);
-    if (!receipt.invoice_id) update = update.is('invoice_id',null);
+    const parsed = receipt.extracted_text ? unifiReceiptDetails(receipt.extracted_text) : null;
+    const corrected = parsed && !sameReceiptDetails(receipt, parsed) ? parsed : null;
+    const newInvoice = receipt.invoice_id ? null : matchUnifiReceipt(parsed ?? receipt, invoices);
+    if (!corrected && !newInvoice) continue;
+
+    const match = newInvoice ? {invoice_id: newInvoice, match_method: 'auto', matched_at: new Date().toISOString()} : null;
+    let update = db.from('unifi_payment_receipts').update({...corrected, ...match}).eq('id', receipt.id);
+    // A manual assignment made after our read takes precedence.
+    if (newInvoice) update = update.is('invoice_id', null);
     const result = await update;
     if (result.error) throw Error('Unable to match archived Unifi receipts.');
   }

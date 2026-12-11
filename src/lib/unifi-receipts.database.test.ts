@@ -26,6 +26,13 @@ it('keeps receipt archives private, unique and tied to a real invoice',async()=>
     const insert=(message:string,hash:string)=>db.query<{id:string}>(`insert into unifi_payment_receipts(source_message_id,source_folder,sender,subject,received_at,body_text,content_hash,email_path)
       values($1,'Junk','noreply@unifi.com.my','Payment receipt',now(),'Receipt body',$2,'receipt.eml') returning id`,[message,hash.repeat(64)]);
     const row=(await insert('message-1','a')).rows[0];
+    // PostgREST's source_aliases->>index filter uses the JSON array slot (zero-based).
+    const appendAlias = (previousLength:number, source:string)=>db.query(
+      'update unifi_payment_receipts set source_aliases=array_append(source_aliases,$2) where id=$1 and (to_jsonb(source_aliases)->>$3::integer) is null returning source_aliases',
+      [row.id,source,previousLength]);
+    expect((await appendAlias(0,'moved-source')).rows).toEqual([{source_aliases:['moved-source']}]);
+    expect((await appendAlias(0,'other-source')).rows).toEqual([]);
+    expect((await appendAlias(1,'other-source')).rows).toEqual([{source_aliases:['moved-source','other-source']}]);
     await expect(insert('message-1','b')).rejects.toThrow('unique');
     await expect(insert('message-2','a')).rejects.toThrow('unique');
     await expect(db.query("update unifi_payment_receipts set invoice_id='99999999-9999-4999-8999-999999999999',match_method='manual',matched_at=now() where id=$1",[row.id])).rejects.toThrow('foreign key');
