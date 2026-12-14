@@ -101,7 +101,7 @@ async function JobsWorkspace({ filters: input }: { filters: Filters }) {
   if (roomSearch) archiveQuery = archiveQuery.or(roomSearchFilter(roomSearch));
   else if (filters.search) { const term = JSON.stringify(`%${filters.search}%`); archiveQuery=archiveQuery.or(`complaint_no.ilike.${term},room_no.ilike.${term},description.ilike.${term}`); }
   archiveQuery = archiveQuery.order(archiveStatus === "deleted" && sortBy === "created_at" ? "deleted_at" : "submitted_at", { ascending });
-  let query = supabase.from("maintenance_jobs").select("id,job_no,room_no,category,description,priority,status,checkout_date,assigned_at,updated_at,started_at,completed_at,block:blocks!block_id(id,code),assignee:profiles!assigned_to(id,full_name)");
+  let query = supabase.from("maintenance_jobs").select("id,job_no,room_no,category,description,priority,status,checkout_date,assigned_at,started_at,completed_at,block:blocks!block_id(code),assignee:profiles!assigned_to(full_name)");
   if (filters.scope === "today-active") query = query.eq("scheduled_for", today).in("status", ["assigned", "in_progress", "pending_material", "under_monitoring", "waiting_checkout"]);
   if (filters.scope === "completed-today") query = query.eq("status", "completed").gte("completed_at", `${today}T00:00:00+08:00`).lt("completed_at", `${today}T23:59:59.999+08:00`);
   if (filters.scope === "completion-photos") query = query.eq("status", "completed").gte("completed_at", "2026-09-27T00:00:00+08:00");
@@ -153,9 +153,7 @@ async function JobsWorkspace({ filters: input }: { filters: Filters }) {
   };
 
   return <>
-    <Suspense fallback={<p className="subtle" role="status">Loading job filters…</p>}>
-      <JobFilters filters={filters} blockOptions={blockOptions} staffOptions={staffOptions} archiveStatus={archiveStatus} selectedStatuses={selectedStatuses} sort={sort.value}/>
-    </Suspense>
+    <JobFilters filters={filters} blockOptions={blockOptions} staffOptions={staffOptions} archiveStatus={archiveStatus} selectedStatuses={selectedStatuses} sort={sort.value}/>
     <Suspense fallback={<p className="subtle" role="status">Loading maintenance jobs…</p>}>
       <JobResults result={archive ? archiveQuery.range((page - 1) * PAGE_SIZE, page * PAGE_SIZE) : query}
         filters={filters} blockOptions={blockOptions} archiveStatus={archiveStatus} statusFilter={statusFilter} columnFilters={columnFilters} page={page}/>
@@ -171,16 +169,35 @@ async function JobColumn({ label, name, options, extra, selectedValue, preserved
     options={name === "staff" ? [extra, ...choices] : [...choices, extra]} preserved={preserved}/>;
 }
 
-async function JobFilters({ filters, blockOptions, staffOptions, archiveStatus, selectedStatuses, sort }: {
+function JobFilterSelect({ name, options, selected, disabled = false }: {
+  name: "block" | "staff"; options: Options; selected?: string; disabled?: boolean;
+}) {
+  const label = name === "block" ? "Block" : "Staff";
+  async function LoadedSelect() {
+    const choices = await options;
+    return <select aria-label={label} disabled={disabled} name={name} defaultValue={selected || ""}>
+      <option value="">{name === "block" ? "All blocks" : "All staff"}</option>
+      {choices.map(choice => <option key={choice.value} value={choice.value}>{choice.label}</option>)}
+    </select>;
+  }
+
+  return <Suspense fallback={<>
+    {selected && !disabled && <input type="hidden" name={name} value={selected}/>}
+    <select aria-label={label} disabled><option>{name === "block" ? "Loading blocks…" : "Loading staff…"}</option></select>
+  </>}>
+    <LoadedSelect/>
+  </Suspense>;
+}
+
+function JobFilters({ filters, blockOptions, staffOptions, archiveStatus, selectedStatuses, sort }: {
   filters: Filters; blockOptions: Options; staffOptions: Options; archiveStatus: string; selectedStatuses: string[]; sort: string;
 }) {
-  const [blocks, staff] = await Promise.all([blockOptions, staffOptions]);
   const archive = Boolean(archiveStatus);
   return (
     <form className="panel filter-bar">
       <input name="search" defaultValue={filters.search} placeholder="Search A421, B511, job, description…" />
-      <select name="block" defaultValue={filters.block || ""}><option value="">All blocks</option>{blocks.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</select>
-      <select disabled={archive} name="staff" defaultValue={filters.staff || ""}><option value="">All staff</option>{staff.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</select>
+      <JobFilterSelect name="block" options={blockOptions} selected={filters.block}/>
+      <JobFilterSelect name="staff" options={staffOptions} selected={filters.staff} disabled={archive}/>
       {archiveStatus && <input type="hidden" name="status" value={archiveStatus} />}
       {!archive && selectedStatuses.map((status) => <input key={status} type="hidden" name={`status_${status}`} value={status} />)}
       <input type="hidden" name="sort" value={sort} />

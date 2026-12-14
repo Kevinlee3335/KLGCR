@@ -77,13 +77,14 @@ export default async function ComplaintsPage({ searchParams }: { searchParams: P
   const [supabase, input] = await Promise.all([createClient(), searchParams]);
   const blocks = getBlocks(supabase);
   const filters = resolveFilters(input, blocks);
+  const today = malaysiaDate(new Date());
   return <AppShell profile={profile} title="New Complaints">
     <div className="section-head">
       <div><h2>Complaint intake</h2><p className="subtle">Review, prioritise and assign incoming requests.</p></div>
       {profile.role === "admin" && <Link className="button button-link" href="/admin/complaints/new">Add complaint</Link>}
     </div>
     <Suspense fallback={<MetricCards/>}>
-      <ComplaintMetrics supabase={supabase}/>
+      <ComplaintMetrics supabase={supabase} today={today}/>
     </Suspense>
     <Suspense fallback={<p className="subtle" role="status">Loading report summary…</p>}>
       <ReportSummary filters={filters} blocks={blocks}/>
@@ -98,8 +99,14 @@ export default async function ComplaintsPage({ searchParams }: { searchParams: P
   </AppShell>;
 }
 
-async function ComplaintMetrics({ supabase }: { supabase: Database }) {
-  const today = malaysiaDate(new Date());
+async function ComplaintMetrics({ supabase, today }: { supabase: Database; today: string }) {
+  const { data, error } = await supabase.rpc("complaint_intake_counts", { p_day: today }, { get: true });
+  if (!error && data) {
+    const counts = [data.new, data.under_review, data.kiv, data.assigned_today, data.urgent];
+    if (counts.every(Number.isSafeInteger)) return <MetricCards counts={counts}/>;
+  }
+
+  // An unavailable aggregate should not hide the existing intake totals.
   const { startUtc, endUtc } = dateRange(today, today, today);
   const [{ count: newCount }, { count: reviewCount }, { count: kivCount }, { count: assignedToday }, { count: urgentCount }] = await Promise.all([
     supabase.from("complaints").select("*", { count: "exact", head: true }).eq("status", "new"),
@@ -114,7 +121,7 @@ async function ComplaintMetrics({ supabase }: { supabase: Database }) {
 function MetricCards({ counts }: { counts?: (number | null)[] }) {
   return <section className="metrics compact complaint-intake-metrics" aria-label="Complaint totals" aria-busy={!counts}>
     {["New", "Under review", "KIV", "Assigned today", "Urgent"].map((label, i) => (
-      <article className="panel metric" key={label}><span className="subtle">{label}</span><div className="value">{counts ? counts[i] ?? 0 : "—"}</div></article>
+      <article className="panel metric" key={label}><span className="subtle">{label}</span><div className="value">{counts?.[i] ?? "—"}</div></article>
     ))}
   </section>;
 }
@@ -199,7 +206,12 @@ async function ComplaintResults({ supabase, filters, blocks, canDelete }: Filter
     activeQuery = activeQuery.order(sort.sortBy, { ascending: sort.ascending }).order("id");
   }
 
-  const { data, error } = await (isDeleted ? deletedQuery : activeQuery).range(offset, offset + PAGE_SIZE);
+  const records = Promise.resolve((isDeleted ? deletedQuery : activeQuery).range(offset, offset + PAGE_SIZE));
+  // These filter options do not depend on the rows in this page.
+  const categoriesQuery = isDeleted ? null : Promise.resolve(supabase.rpc("visible_complaint_categories"));
+  const assigneesQuery = isDeleted ? null : Promise.resolve(supabase.from("profiles").select("id,full_name")
+    .eq("role", "maintenance_staff").eq("is_active", true).order("full_name"));
+  const { data, error } = await records;
   const deletedBlocks = isDeleted ? (await blocks).data : null;
   const hasNext = (data?.length ?? 0) > PAGE_SIZE;
   const pageHref = (nextPage: number) => {
@@ -235,14 +247,16 @@ async function ComplaintResults({ supabase, filters, blocks, canDelete }: Filter
   }
 
   async function CategoryFilter() {
-    const { data, error } = await supabase.rpc("visible_complaint_categories");
+    if (!categoriesQuery) return null;
+    const { data, error } = await categoriesQuery;
     if (error) return <span role="status">Category filter unavailable. Refresh to retry.</span>;
     const categories: string[] = data ?? [];
     return <ColumnFilter label="Category / description" action="/admin/complaints" name="category" selectedValue={q.category} options={categories.map(value => ({ value, label: value }))} preserved={preservedExcept("category")} />;
   }
 
   async function AssigneeFilter() {
-    const { data } = await supabase.from("profiles").select("id,full_name").eq("role", "maintenance_staff").eq("is_active", true).order("full_name");
+    if (!assigneesQuery) return null;
+    const { data } = await assigneesQuery;
     return <ColumnFilter label="Assigned" action="/admin/complaints" name="assigned" selectedValue={q.assigned} options={[{ value: "unassigned", label: "Unassigned" }, ...(data || []).map(member => ({ value: member.id, label: member.full_name }))]} preserved={preservedExcept("assigned")} />;
   }
 

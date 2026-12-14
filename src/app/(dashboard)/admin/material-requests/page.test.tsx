@@ -6,9 +6,9 @@ import { beforeEach, expect, it, vi } from "vitest";
 import Page from "./page";
 import { MaterialRequestResults } from "./material-request-results";
 
-const mocks = vi.hoisted(() => ({ requireRole: vi.fn(), from: vi.fn(), select: vi.fn(), eq: vi.fn(), range: vi.fn() }));
+const mocks = vi.hoisted(() => ({ requireRole: vi.fn(), rpc: vi.fn(), from: vi.fn(), select: vi.fn(), eq: vi.fn(), range: vi.fn() }));
 vi.mock("@/lib/auth", () => ({ requireRole: mocks.requireRole }));
-vi.mock("@/lib/supabase/server", () => ({ createClient: async () => ({ from: mocks.from }) }));
+vi.mock("@/lib/supabase/server", () => ({ createClient: async () => ({ rpc: mocks.rpc, from: mocks.from }) }));
 vi.mock("@/components/app-shell", () => ({ AppShell: ({ children }: { children: ReactNode }) => <>{children}</> }));
 
 const other = { inventory_item_id: null, item: null, approved_qty: null, issued_qty: 0, requested_qty: 2 };
@@ -27,6 +27,7 @@ const requests = [
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.rpc.mockResolvedValue({ data: null, error: { code: "PGRST202" } });
   mockRequests(requests);
 });
 
@@ -59,6 +60,51 @@ function mockRequests(data: typeof requests, { waitForTotals = Promise.resolve()
     return builder;
   });
 }
+
+it("loads review actions, history and all counts in one scoped read", async () => {
+  const history = [{
+    id: 7, action: "edit", actor: { full_name: "Reviewer" }, created_at: "2026-11-12T02:00:00Z",
+    old_values: { description: "Latch" }, new_values: { description: "Handle" }, reason: "Updated item",
+  }];
+  mocks.rpc.mockResolvedValueOnce({
+    data: { page: 2, counts: { pending: 26, approved: 3, all: 105 }, rows: [{ ...requests[0], history }] }, error: null,
+  });
+  await renderResults({ isAdmin: true, query: { status: "pending", page: "999" } });
+  expect(mocks.rpc).toHaveBeenCalledExactlyOnceWith("management_material_request_page", { p_status: "pending", p_page: 999 }, { get: true });
+  expect(mocks.from).not.toHaveBeenCalled();
+  expect(screen.getByRole("link", { name: /Approved 3/ })).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: /Total Records 105/ })).toBeInTheDocument();
+  expect(screen.getByText("26 requests · Showing 26–26")).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "Previous" })).toHaveAttribute("href", "/admin/material-requests?status=pending&page=1");
+  expect(screen.getByRole("button", { name: "Match Item · Window Handle" })).toBeInTheDocument();
+  expect(screen.getByText("Item history (1)")).toBeInTheDocument();
+  expect(screen.getByText("Reason: Updated item")).toBeInTheDocument();
+});
+
+it("normalizes invalid parameters before reading a viewer snapshot", async () => {
+  mocks.rpc.mockResolvedValueOnce({ data: { page: 1, counts: { pending: 1, approved: 1, all: 3 }, rows: requests }, error: null });
+  await renderResults({ isAdmin: false, query: { status: "unknown", page: "2.5" } });
+  expect(mocks.rpc).toHaveBeenCalledExactlyOnceWith("management_material_request_page", { p_status: "all", p_page: 1 }, { get: true });
+  expect(screen.getByText("MR-001")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /Match Item/ })).toBeNull();
+  expect(mocks.from).not.toHaveBeenCalled();
+});
+
+it("does not retry a denied snapshot or present it as an empty list", async () => {
+  mocks.rpc.mockResolvedValueOnce({ data: null, error: { code: "42501" } });
+  await renderResults({ isAdmin: false, query: {} });
+  expect(screen.getByText(/Unable to load material requests/)).toBeInTheDocument();
+  expect(screen.queryByText("No material requests yet.")).toBeNull();
+  expect(mocks.from).not.toHaveBeenCalled();
+});
+
+it("keeps the summary available on a data error without retrying the full page", async () => {
+  mocks.rpc.mockResolvedValueOnce({ data: null, error: { code: "XX000" } });
+  await renderResults({ isAdmin: true, query: {} });
+  expect(screen.getByText(/Unable to load material requests/)).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: /Total Records 3/ })).toBeInTheDocument();
+  expect(mocks.range).not.toHaveBeenCalled();
+});
 
 it("renders matching only for open unmatched lines without an initial inventory catalog", async () => {
   const isAdmin = true;

@@ -68,15 +68,19 @@ async function renderJobs(filters: Record<string, string> = {}, onChunk?: (html:
 }
 
 describe("Maintenance Jobs", () => {
-  it("streams jobs before the staff filter lookup completes", async () => {
+  it("keeps jobs and search usable with the selected staff value while that lookup is pending", async () => {
     let finish!: (value: unknown) => void;
     staffResult = new Promise(resolve => { finish = resolve; });
     let received = "";
-    const done = renderJobs({}, html => { received = html; });
+    const done = renderJobs({ staff: "staff-1" }, html => { received = html; });
     try {
       await vi.waitFor(() => expect(received).toContain("JOB-001: 0 appointments"));
       expect(received).toContain("Maintenance jobs");
-      expect(received).toContain("Loading job filters");
+      expect(received).toContain("Loading staff…");
+      expect(received).toContain('name="search"');
+      expect(received).toContain('name="staff" value="staff-1"');
+      expect(received).toContain("Block A");
+      expect(received).toContain(">Apply</button>");
       expect(received).not.toContain("Staff fixture");
     } finally {
       finish({ data: [{ id: "staff-1", full_name: "Staff fixture" }], error: null });
@@ -89,6 +93,8 @@ describe("Maintenance Jobs", () => {
     expect(jobsQuery.select).toHaveBeenCalledOnce();
     expect(jobsQuery.select.mock.calls[0][0]).not.toContain("appointments(");
     expect(jobsQuery.select.mock.calls[0][0]).not.toContain("complaint:");
+    expect(jobsQuery.select.mock.calls[0][0]).not.toContain("updated_at");
+    expect(jobsQuery.select.mock.calls[0][0]).toContain("assignee:profiles!assigned_to(full_name)");
     expect((await createClient()).from).not.toHaveBeenCalledWith("appointments");
   });
 
