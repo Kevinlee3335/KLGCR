@@ -6,8 +6,9 @@ const install = `(() => {
   const grid = document.currentScript.parentElement.previousElementSibling;
   if (!grid || !grid.matches('.quick-actions') || grid.klgcrDashboardPressReady) return;
   grid.klgcrDashboardPressReady = true;
-  grid.addEventListener('pointerdown', event => {
-    if (!event.isPrimary || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+  let held = false;
+  function hold(event, aiming) {
+    if (held || !event.isPrimary || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
     const link = event.target instanceof Element && event.target.closest('.quick-actions a[href]');
     if (!link || (link.target && link.target.toLowerCase() !== '_self') || link.hasAttribute('download')) return;
     const section = grid.parentElement;
@@ -23,13 +24,23 @@ const install = `(() => {
     };
     let timer;
     function release() {
+      held = false;
       listeners.abort();
       clearTimeout(timer);
       restoreStyle(grid, oldGridStyle);
       restoreStyle(section, oldSectionStyle);
     }
+    held = true;
     section.style.minHeight = section.getBoundingClientRect().height + 'px';
     Object.assign(grid.style, { position: 'fixed', left: rect.left + 'px', top: rect.top + 'px', width: rect.width + 'px', zIndex: '2' });
+    window.addEventListener('pointerdown', down => {
+      if (aiming && down.pointerId === event.pointerId && link.contains(down.target)) {
+        aiming = false;
+        return;
+      }
+      release();
+    }, options);
+    link.addEventListener('pointerleave', () => { if (aiming) release(); }, { signal: listeners.signal });
     window.addEventListener('pointermove', move => {
       if (move.pointerId === event.pointerId && (move.clientX < target.left || move.clientX > target.right || move.clientY < target.top || move.clientY > target.bottom)) release();
     }, options);
@@ -37,9 +48,17 @@ const install = `(() => {
     // in place through click dispatch, with cleanup if the click is suppressed.
     window.addEventListener('pointerup', () => { timer = setTimeout(release, 650); }, options);
     window.addEventListener('blur', release, { passive: true, signal: listeners.signal });
-    for (const name of ['click', 'pointerdown', 'pointercancel', 'contextmenu', 'dragstart', 'keydown', 'wheel', 'scroll', 'resize', 'pagehide']) {
+    for (const name of ['click', 'pointercancel', 'contextmenu', 'dragstart', 'keydown', 'wheel', 'scroll', 'resize', 'pagehide']) {
       window.addEventListener(name, release, options);
     }
+  }
+  // At the top of a page native scroll anchoring is inactive. Only protect a
+  // deliberate mouse movement onto a shortcut, never move the page for readers.
+  grid.addEventListener('pointermove', event => {
+    if (!held && event.pointerType === 'mouse' && !event.buttons && window.scrollY === 0) hold(event, true);
+  }, { passive: true });
+  grid.addEventListener('pointerdown', event => {
+    if (event.button === 0) hold(event, false);
   }, { passive: true });
 })();`;
 
