@@ -7,8 +7,10 @@ import { emptyFlexReview } from '@/lib/flex-inspection-review';
 import Page from './page';
 
 const mocks = vi.hoisted(() => ({ groups: vi.fn(), inspection: vi.fn(), review: vi.fn(), recipients: vi.fn() }));
+vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
 vi.mock('@/lib/auth', () => ({ requireRole: () => Promise.resolve({ role: 'admin' }) }));
 vi.mock('@/components/app-shell', () => ({ AppShell: ({ children }: { children: React.ReactNode }) => <main>{children}</main> }));
+vi.mock('@/components/fire-safety-completion-details', () => ({ FireSafetyCompletionDetails: () => null }));
 vi.mock('@/lib/flex-inspection-catalog', () => ({ loadFlexGroups: mocks.groups }));
 vi.mock('@/lib/flex-inspection-store', () => ({ loadFlexInspection: mocks.inspection }));
 vi.mock('@/lib/flex-inspection-review-store', () => ({ isFlexPreview: () => false, flexReviewer: () => 'kevin', loadFlexReview: mocks.review }));

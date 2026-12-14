@@ -39,7 +39,7 @@ async function streamPage(params: Record<string, string> = {}) {
 
 it("shows the heading first and streams clickable complaints while counts, filters and blocks are still pending", async () => {
   requireRole.mockResolvedValue({ role: "admin" });
-  const pending = new Map<string, (rows?: unknown[]) => void>();
+  const pending = new Map<string, (rows?: unknown) => void>();
   let rowQuery: URL | undefined;
   createClient.mockResolvedValue(database((input, init) => {
     const url = new URL(String(input));
@@ -58,6 +58,8 @@ it("shows the heading first and streams clickable complaints while counts, filte
       expect(page.html()).toContain("Search complaints");
       expect(page.html()).toContain("Loading blocks…");
       expect(rowQuery).toBeDefined();
+      expect(pending.has("categories")).toBe(true);
+      expect(pending.has("profiles")).toBe(true);
     });
     expect(requireRole).toHaveBeenCalledWith(["admin", "management_viewer"]);
     expect(rowQuery!.searchParams.get("select")).not.toContain("complainant_contact");
@@ -75,6 +77,7 @@ it("shows the heading first and streams clickable complaints while counts, filte
       if (key === "blocks") resolve([{ id: "blk-a", code: "A" }]);
       else if (key === "categories") resolve(["Filter fixture"]);
       else if (key === "profiles") resolve([{ id: "staff1", full_name: "Filter staff" }]);
+      else if (key === "complaint_intake_counts") resolve({ new: 1, under_review: 2, kiv: 3, assigned_today: 4, urgent: 0 });
       else if (key !== "complaints") resolve();
     }
     await vi.waitFor(() => {
@@ -82,7 +85,10 @@ it("shows the heading first and streams clickable complaints while counts, filte
       expect(page.html()).toContain("Filter staff");
       expect(page.html()).toContain("Report summary ready");
       expect(page.html()).toContain("Assigned today");
+      expect(page.html()).toContain('Assigned today</span><div class="value">4</div>');
+      expect(page.html()).toContain('Urgent</span><div class="value">0</div>');
     });
+    expect([...pending.keys()].sort()).toEqual(["blocks", "categories", "complaint_intake_counts", "complaints", "profiles"]);
     expect(page.errors).toEqual([]);
   } finally { page.close(); }
 });
@@ -150,13 +156,19 @@ it("keeps search, multi-status, sorting and paging on the active request", async
 it.each([
   ["2026-12-31T15:59:59.999Z", "2026-12-31", "2027-01-01"],
   ["2026-12-31T16:00:00.000Z", "2027-01-01", "2027-01-02"],
-])("counts only currently assigned complaints in the Malaysia calendar day at %s", async (now, start, end) => {
+])("uses the same Malaysia day for the count RPC and its fallback at %s", async (now, start, end) => {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(new Date(now));
   requireRole.mockResolvedValue({ role: "admin" });
   let assigned: URLSearchParams | undefined;
+  let requestedDay: string | null = null;
   createClient.mockResolvedValue(database(async (input, init) => {
-    const params = new URL(String(input)).searchParams;
+    const url = new URL(String(input));
+    const params = url.searchParams;
+    if (url.pathname.endsWith("/complaint_intake_counts")) {
+      requestedDay = params.get("p_day");
+      return Response.json({ message: "Aggregate unavailable" }, { status: 404 });
+    }
     if (init?.method === "HEAD") {
       if (params.get("status") === "eq.assigned") assigned = params;
       return new Response(null, { headers: { "content-range": "*/0" } });
@@ -169,6 +181,7 @@ it.each([
       await vi.waitFor(() => expect(assigned?.getAll("assigned_at")).toEqual([
         `gte.${start}T00:00:00+08:00`, `lt.${end}T00:00:00+08:00`,
       ]));
+      expect(requestedDay).toBe(start);
     } finally { page.close(); }
   } finally { vi.useRealTimers(); }
 });

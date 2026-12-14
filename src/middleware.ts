@@ -2,7 +2,7 @@ import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 import { gymRouteAllowed } from "@/lib/gym-patrol";
 import { checkoutSummaryRouteAllowed } from "@/lib/checkout-summary-access";
-import { authCookieOptions } from "@/lib/supabase/session";
+import { authCookieOptions, profileLookupHeader } from "@/lib/supabase/session";
 
 function clearSupabaseCookies(request: NextRequest, response: NextResponse) {
   for (const cookie of request.cookies.getAll()) {
@@ -14,6 +14,7 @@ function clearSupabaseCookies(request: NextRequest, response: NextResponse) {
 }
 
 export async function middleware(request: NextRequest) {
+  request.headers.delete(profileLookupHeader);
   let response = NextResponse.next({ request });
   response.headers.set("Cache-Control", "private, no-store");
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -60,6 +61,15 @@ export async function middleware(request: NextRequest) {
       const home=request.nextUrl.clone();home.pathname="/gym";home.search="";
       return NextResponse.redirect(home);
     }
+  }
+  if (user && !error) {
+    // Pass only the subject to the server, never permissions or profile fields.
+    // Rebuild the forwarded request after Supabase has rotated any cookies.
+    request.headers.set(profileLookupHeader, user.id);
+    const next = NextResponse.next({ request });
+    next.headers.set("Cache-Control", "private, no-store");
+    for (const cookie of response.cookies.getAll()) next.cookies.set(cookie);
+    return next;
   }
   return response;
 }

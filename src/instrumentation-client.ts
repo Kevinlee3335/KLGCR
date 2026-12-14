@@ -51,6 +51,7 @@ document.addEventListener("keydown", event => { if (event.key === "Escape") canc
 // Next calls this hook synchronously after a Link's click and onNavigate guards
 // have accepted the transition. Native anchors, prefetch and refresh never arm it.
 export function onRouterTransitionStart(href: string, type: "push" | "replace" | "traverse") {
+  if (type !== "traverse") window.dispatchEvent(new CustomEvent("klgcr:route-start", { detail: href }));
   const intent = click;
   click = null;
   if (type === "traverse" || !intent || intent.event.eventPhase === Event.NONE || document.visibilityState !== "visible") {

@@ -1,4 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { webcrypto } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {IncomingMailFollowUp} from "./incoming-mail-follow-up";
 import { NotificationBell } from "./notification-bell";
@@ -43,6 +44,7 @@ afterEach(() => {
   state.items = [];
   state.insert.clear();
   state.subscribe.clear();
+  localStorage.clear();
   Reflect.deleteProperty(navigator, "serviceWorker");
 });
 
@@ -180,7 +182,7 @@ describe("notification session during dashboard navigation", () => {
 
   it("drops delayed phone alerts from the old account and handles rejected device notifications", async () => {
     vi.stubGlobal("Notification", { permission: "granted" });
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true }));
+    vi.stubGlobal("fetch", vi.fn().mockImplementation(async () => Response.json({ ok: true })));
     const showNotification = vi.fn().mockRejectedValue(new Error("Device rejected notification"));
     const registration = {
       active: { scriptURL: new URL("/sw.js", window.location.origin).href },
@@ -203,13 +205,14 @@ describe("notification session during dashboard navigation", () => {
 
 describe("phone alert restoration", () => {
   it("reattaches an existing subscription to the signed-in user without requesting permission again", async () => {
+    vi.stubGlobal("crypto", webcrypto);
     const subscription = { endpoint: "https://push.example/device", keys: { p256dh: "key", auth: "auth" } };
     const getSubscription = vi.fn().mockResolvedValue(subscription);
     const requestPermission = vi.fn();
     const registration = { active: { scriptURL: new URL("/sw.js", window.location.origin).href }, pushManager: { getSubscription } };
     const register = vi.fn().mockResolvedValue(registration);
     const getRegistration = vi.fn().mockResolvedValueOnce(undefined).mockResolvedValue(registration);
-    const fetchMock = vi.fn().mockResolvedValue({ ok: true });
+    const fetchMock = vi.fn().mockImplementation(async () => Response.json({ ok: true }));
     vi.stubGlobal("Notification", { permission: "granted", requestPermission });
     vi.stubGlobal("fetch", fetchMock);
     Object.defineProperty(navigator, "serviceWorker", { configurable: true, value: { getRegistration, register } });
@@ -219,13 +222,15 @@ describe("phone alert restoration", () => {
 
     await waitFor(() => expect(screen.getByText("Phone alerts active on this device.")).toBeInTheDocument());
     expect(fetchMock).toHaveBeenCalledWith("/api/push/subscribe", {
-      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(subscription),
+      method: "POST", headers: { "content-type": "application/json", "x-klgcr-push-owner": "staff-1" }, body: JSON.stringify(subscription),
     });
     expect(requestPermission).not.toHaveBeenCalled();
     expect(screen.queryByRole("button", { name: /Enable phone alerts|Set up phone alerts/ })).not.toBeInTheDocument();
     view.unmount();
     render(<NotificationBell userId="staff-1"/>);
     await waitFor(() => expect(getSubscription).toHaveBeenCalledTimes(2));
+    fireEvent.click(screen.getByRole("button", { name: "Open notifications" }));
+    await screen.findByText("Phone alerts active on this device.");
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(register).toHaveBeenCalledTimes(1);
   });
@@ -235,7 +240,7 @@ describe("phone alert restoration", () => {
     const subscribe = vi.fn().mockResolvedValue(subscription);
     const requestPermission = vi.fn();
     vi.stubGlobal("Notification", { permission: "granted", requestPermission });
-    const fetchMock = vi.fn().mockResolvedValueOnce({ ok: true, json: async () => ({ publicKey: "YWJj" }) }).mockResolvedValue({ ok: true });
+    const fetchMock = vi.fn().mockResolvedValueOnce({ ok: true, json: async () => ({ publicKey: "YWJj" }) }).mockImplementation(async () => Response.json({ ok: true }));
     vi.stubGlobal("fetch", fetchMock);
     Object.defineProperty(navigator, "serviceWorker", {
       configurable: true, value: { getRegistration: vi.fn().mockResolvedValue(undefined), register: vi.fn().mockResolvedValue({ pushManager: { getSubscription: vi.fn().mockResolvedValue(null), subscribe } }) },

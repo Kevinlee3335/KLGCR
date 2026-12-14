@@ -16,6 +16,10 @@ export async function POST(request: NextRequest) {
   const supabase = await createClient();
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  const expectedOwner = request.headers.get("x-klgcr-push-owner");
+  if (expectedOwner && expectedOwner !== user.id) {
+    return NextResponse.json({ error: "Account changed. Refresh the page to set up phone alerts." }, { status: 409 });
+  }
   if (!vapidPublicKey()) return NextResponse.json({ error: "Push notifications are not configured." }, { status: 503 });
   const subscription = await request.json().catch(() => null) as PushSubscriptionJSON | null;
   const endpoint = subscription?.endpoint;

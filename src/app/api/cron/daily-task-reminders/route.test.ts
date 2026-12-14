@@ -1,4 +1,8 @@
 import {NextRequest} from 'next/server';
+// Other scheduled dispatches must not consume the reminder fixture's database calls.
+vi.mock('@/lib/compliance-expiry-reminders', () => ({ dispatchComplianceExpiryReminders: vi.fn().mockResolvedValue(undefined) }));
+vi.mock('@/lib/document-review-notifications', () => ({ dispatchDocumentReviewPushes: vi.fn().mockResolvedValue(undefined) }));
+vi.mock('@/lib/rental-automation', () => ({ ensureDueRentalInvoice: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('@/lib/purchase-orders/dispatch',()=>({dispatchPendingPurchases:vi.fn().mockResolvedValue(undefined)}));
 vi.mock('@/lib/purchase-orders/notifications',()=>({dispatchPoNotifications:vi.fn().mockResolvedValue(undefined)}));
 import { describe, expect, it, vi } from "vitest";

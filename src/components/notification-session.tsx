@@ -2,6 +2,7 @@
 
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { createClient } from "@/lib/supabase/client";
+import { forgetPhoneRegistration, savePhoneSubscription } from "@/lib/phone-alert-registration";
 import {signalIncomingMail, isIncomingMailNotice} from '@/lib/incoming-mail-events';
 
 type AppNotification = {
@@ -28,8 +29,6 @@ export const emptyNotifications: NotificationSnapshot = {
   owner: null, items: [], isBrowser: false, permission: "unsupported", phoneAlerts: "checking",
 };
 
-let lastPushSave: { userId: string; endpoint: string; at: number } | null = null;
-
 function browserPermission() {
   return "Notification" in window ? Notification.permission : "unsupported";
 }
@@ -45,6 +44,7 @@ async function getPhoneAlertRegistration() {
 async function getPhoneSubscription(registration: ServiceWorkerRegistration) {
   const existing = await registration.pushManager.getSubscription();
   if (existing) return existing;
+  forgetPhoneRegistration();
   const response = await fetch("/api/push/subscribe", { cache: "no-store" });
   const data = await response.json();
   if (!response.ok || !data.publicKey) throw new Error(data.error || "Push notifications are not ready yet.");
@@ -53,15 +53,6 @@ async function getPhoneSubscription(registration: ServiceWorkerRegistration) {
   const raw = window.atob((value + padding).replace(/-/g, "+").replace(/_/g, "/"));
   const applicationServerKey = Uint8Array.from(raw, (character) => character.charCodeAt(0));
   return registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey });
-}
-
-async function savePhoneSubscription(userId: string, subscription: PushSubscription) {
-  const response = await fetch("/api/push/subscribe", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(subscription) });
-  if (!response.ok) {
-    const data = await response.json().catch(() => ({}));
-    throw new Error(data.error || "Unable to save phone alerts.");
-  }
-  lastPushSave = { userId, endpoint: subscription.endpoint, at: Date.now() };
 }
 
 export function useNotificationSession(userId: string | null) {
@@ -120,9 +111,7 @@ export function useNotificationSession(userId: string | null) {
         }
         const subscription = await getPhoneSubscription(registration);
         if (!active) return;
-        if (!lastPushSave || lastPushSave.userId !== userId || lastPushSave.endpoint !== subscription.endpoint || Date.now() - lastPushSave.at > 60_000) {
-          await savePhoneSubscription(userId, subscription);
-        }
+        await savePhoneSubscription(userId, subscription, { isCurrent: () => active });
         update((current) => ({ ...current, phoneAlerts: "active" }));
       } catch {
         update((current) => ({ ...current, phoneAlerts: "inactive" }));
@@ -209,7 +198,7 @@ export function useNotificationSession(userId: string | null) {
       if (currentUser.current !== userId) return;
       const subscription = await getPhoneSubscription(registration);
       if (currentUser.current !== userId) return;
-      await savePhoneSubscription(userId, subscription);
+      await savePhoneSubscription(userId, subscription, { force: true, isCurrent: () => currentUser.current === userId });
       if (currentUser.current !== userId) return;
       update({ phoneAlerts: "active" });
       void registration.showNotification("KLGCR phone alerts enabled", { body: "You will receive new KLGCR notifications even when the app is closed.", icon: "/klg-campus-residence-logo.png" }).catch(() => {});

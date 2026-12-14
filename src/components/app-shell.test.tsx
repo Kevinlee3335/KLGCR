@@ -15,7 +15,7 @@ const workLinks = [
   ["New Complaints", "/admin/complaints"],
   ["Maintenance Jobs", "/admin/jobs"],
   ["Check-out Rooms", "/admin/checkouts"],
-  ["Flex Fire Safety Inspection", "/flex-inspections"],
+  ["Fire Safety Inspections", "/flex-inspections"],
   ["Waste Collection", "/admin/waste-collection"],
 ];
 
@@ -72,7 +72,7 @@ it("keeps Flex inspections and TM Unifi invoices hidden in both menus for manage
     expect(menu.querySelector('a[href="/admin/unifi-invoices"]')).toBeNull();
     const links = menu.querySelectorAll("a.native-menu-link");
     expect(Array.from(links, link => [link.textContent, link.getAttribute("href")])).toEqual(
-      submenuLinks.filter(([label]) => label !== "Flex Fire Safety Inspection" && label !== "TM Unifi Invoices")
+      submenuLinks.filter(([, href]) => href !== "/flex-inspections" && href !== "/admin/unifi-invoices")
     );
   }
 });

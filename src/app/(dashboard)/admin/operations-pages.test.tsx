@@ -68,9 +68,12 @@ async function stream(content: Promise<React.ReactNode>, onChunk: (html: string)
 }
 
 it("renders dashboard actions and recent complaints while KPI and job queries are pending", async () => {
-  const releaseCounts = pause("admin_dashboard_counts");
-  const releaseWorkload = pause("admin_dashboard_workload_counts");
-  results.set("admin_dashboard_counts", [{ new_complaints: 12, today_tasks: 2, completed_today: 4 }]);
+  const releaseCounts = pause("admin_dashboard_metrics");
+  results.set("admin_dashboard_metrics", [{
+    new_complaints: 12, today_tasks: 2, completed_today: 4, kiv_complaints: 9, intake_today: 13,
+    assigned: 1, in_progress: 2, pending_material: 3, under_monitoring: 4, completed: 5, waiting_checkout: 6,
+    out_of_stock: 16, near_reorder: 18, completion_photos: 315, today_appointments: 7,
+  }]);
   results.set("complaints", [{ id: "c1", complaint_no: "CMP-91", status: "new", priority: "normal", submitted_at: "2026-11-20T03:00:00Z" }]);
   let emitted = "";
   const done = stream(DashboardPage(), html => { emitted = html; });
@@ -81,10 +84,20 @@ it("renders dashboard actions and recent complaints while KPI and job queries ar
       expect(emitted).toContain('href="/admin/material-requests"');
       expect(emitted).toContain('href="/admin/jobs?scope=today-active"');
     });
-  } finally { releaseCounts(); releaseWorkload(); }
-  expect(await done).toContain("Jobs Overview");
-  expect(queries("admin_dashboard_counts")).toHaveLength(1);
-  expect(queries("admin_dashboard_workload_counts")).toHaveLength(1);
+  } finally { releaseCounts(); }
+  const html = await done;
+  expect(html).toContain("Jobs Overview");
+  expect(html).toContain("<strong>21</strong>"); // Includes waiting for check-out.
+  expect(html).toContain("315");
+  const [metrics] = queries("admin_dashboard_metrics");
+  expect(queries("admin_dashboard_metrics")).toHaveLength(1);
+  expect(html).toContain(`summaryFrom=${metrics.searchParams.get("p_date")}`);
+  for (const legacy of ["admin_dashboard_counts", "admin_dashboard_workload_counts", "complaint_intake_summary"]) {
+    expect(queries(legacy)).toHaveLength(0);
+  }
+  for (const table of ["appointments", "complaints", "maintenance_jobs"]) {
+    expect(queries(table).some(url => url.searchParams.get("select") === "id")).toBe(false);
+  }
   const scheduled = queries("maintenance_jobs").find(url => url.searchParams.has("scheduled_for"));
   expect(scheduled?.searchParams.get("select")).toContain("complaint:complaints!inner");
   expect(scheduled?.searchParams.get("complaint.room_access_permission")).toBe("neq.no");

@@ -3,6 +3,7 @@
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { ArrowRight, LoaderCircle, LockKeyhole, UserRound } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
+import { forgetPhoneRegistration } from "@/lib/phone-alert-registration";
 import { roleHome, type AppRole } from "@/lib/types";
 
 type SyncResult = { ok: true; role: AppRole } | { ok: false; error: string };
@@ -27,6 +28,7 @@ export function LoginForm({ logoutRequested = false }: { logoutRequested?: boole
 
     async function restoreSavedSignIn() {
       if (logoutRequested) {
+        forgetPhoneRegistration();
         await supabase.auth.signOut();
         return;
       }

@@ -10,7 +10,7 @@ import { PaymentMailFollowUp } from "@/components/payment-mail-follow-up";
 import { DashboardMailCard, IncomingMailDashboardRefresh } from '@/components/incoming-mail-dashboard-refresh';
 import { IncomingMailFollowUp } from '@/components/incoming-mail-follow-up';
 import { PoApprovalQueue } from "@/components/po-approval-queue";
-import { loadAdminDashboardWorkload } from "@/lib/admin-dashboard-workload";
+import { loadAdminDashboardMetrics } from "@/lib/admin-dashboard-metrics";
 import { loadTenantNoShows } from "@/lib/tenant-no-shows.server";
 import { requireRole } from "@/lib/auth";
 import { FLEX_INSPECTION_PATH } from "@/lib/flex-inspection";
@@ -131,30 +131,20 @@ function stream<T>(source: PromiseLike<T>, render: (value: T) => ReactNode, fall
 
 function DashboardContent({ db, name, children }: { db: DashboardClient; name: string; children: ReactNode }) {
   const today = malaysiaToday();
-  const counts = Promise.resolve(db.rpc("admin_dashboard_counts"));
-  const workload = loadAdminDashboardWorkload(db);
+  const { totals, workload, intake, kiv, appointments, photos, waiting } = loadAdminDashboardMetrics(db, today);
   const noShows = loadTenantNoShows(db);
-  const intake = db.rpc("complaint_intake_summary", { p_date: today, p_group: "ALL" });
-  const kiv = db.from("complaints").select("id", { count: "exact", head: true }).eq("status", "kiv");
-  const appointments = db.from("appointments").select("id", { count: "exact", head: true })
-    .eq("appointment_date", today).not("status", "in", '("cancelled","no_show")');
-  const photos = db.from("maintenance_jobs").select("id", { count: "exact", head: true })
-    .eq("status", "completed").gte("completed_at", "2026-09-27T00:00:00+08:00");
-  const waiting = db.from("maintenance_jobs").select("id", { count: "exact", head: true }).eq("status", "waiting_checkout");
   const complaints = db.from("complaints").select("id,complaint_no,room_no,category,description,priority,status,submitted_at,block:blocks!block_id(code)")
     .order("submitted_at", { ascending: false }).limit(5);
   const tasks = db.from("maintenance_jobs").select("id,job_no,room_no,description,status,scheduled_for,assigned_at,complaint:complaints!inner(room_access_permission),block:blocks!block_id(code),assignee:profiles!assigned_to(full_name)")
     .eq("scheduled_for", today).neq("complaint.room_access_permission", "no").not("status", "in", '("completed","cancelled")')
     .order("assigned_at", { ascending: true }).limit(5);
 
-  const count = (source: PromiseLike<{ count: number | null; error: unknown }>) =>
-    stream(source, result => result.error ? "—" : result.count ?? "—", "…");
+  const count = (source: Promise<number | null>) => stream(source, value => value ?? "—", "…");
   const total = (field: "new_complaints" | "today_tasks" | "completed_today") =>
-    stream(counts, result => result.error ? "—" : result.data?.[0]?.[field] ?? "—", "…");
+    stream(totals, result => result?.[field] ?? "—", "…");
   const jobCount = (field: "in_progress" | "pending_material" | "under_monitoring") =>
-    stream(workload, result => result.jobs[field], "…");
-  const metrics = <DashboardMetrics intakeDate={today}
-    intakeTotal={stream(intake, result => result.error ? "—" : result.data?.total ?? "—", "…")}
+    stream(workload, result => result?.jobs[field] ?? "—", "…");
+  const metrics = <DashboardMetrics intakeDate={today} intakeTotal={count(intake)}
     values={{
       newComplaints: total("new_complaints"), todayJobs: total("today_tasks"), completedToday: total("completed_today"),
       inProgress: jobCount("in_progress"), pendingMaterial: jobCount("pending_material"), underMonitoring: jobCount("under_monitoring"),
@@ -164,13 +154,14 @@ function DashboardContent({ db, name, children }: { db: DashboardClient; name: s
   return <AdminDashboardFrame name={name} summary={metrics} monitoringFollowUp={children}
     tenantAlerts={stream(noShows, rows => rows && <TenantAlerts rows={rows}/>)}>
     {stream(Promise.all([workload, waiting]), ([summary, checkout]) =>
-      checkout.error ? <p className="error" role="alert">Unable to load the jobs overview.</p>
-        : <JobsOverview jobs={{ ...summary.jobs, waiting_checkout: checkout.count ?? 0 }}/>)}
+      !summary || checkout === null ? <p className="error" role="alert">Unable to load the jobs overview.</p>
+        : <JobsOverview jobs={{ ...summary.jobs, waiting_checkout: checkout }}/>)}
     {stream(complaints, result => result.error ? <p className="error" role="alert">Unable to load recent complaints.</p>
       : <RecentComplaints rows={(result.data ?? []) as unknown as AdminDashboardData["complaints"]}/>)}
     {stream(tasks, result => result.error ? <p className="error" role="alert">Unable to load today&apos;s tasks.</p>
       : <TodayTasks rows={(result.data ?? []) as unknown as AdminDashboardData["tasks"]}/>)}
-    {stream(workload, result => <InventoryAlerts inventory={result.inventory}/>)}
+    {stream(workload, result => result ? <InventoryAlerts inventory={result.inventory}/>
+      : <p className="error" role="alert">Unable to load inventory alerts.</p>)}
   </AdminDashboardFrame>;
 }
 
