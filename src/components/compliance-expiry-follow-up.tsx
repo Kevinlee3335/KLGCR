@@ -12,7 +12,9 @@ export async function ComplianceExpiryFollowUp() {
   ]);
   const { data, error } = reminders;
   const records = (data ?? []) as ExpiryFollowUp[];
-  const checkingRecords = (checking.data ?? []) as FireSafetyCheckingStatus[];
+  const checkingRecords = ((checking.data ?? []) as FireSafetyCheckingStatus[]).filter(
+    record => !record.checked_on || !record.ab_checked_on || !record.cd_checked_on,
+  );
   const checkingError = checking.error && checking.error.code !== "PGRST202";
   if ((!error || error.code === "PGRST202") && !records.length && !checkingRecords.length && !checkingError) return null;
 

@@ -65,19 +65,47 @@ it("hides the follow-up when there are no outstanding reminders for the date", a
 });
 
 
-it("keeps completed checking dates and history visible after all overdue reminders are settled", async () => {
+const completedInspection = {
+  record_id: "exit", title: "Emergency Exit Signage (KELUAR)", period: "2026-12",
+  ab_checked_on: "2026-12-11", cd_checked_on: "2026-12-11", checked_on: "2026-12-11",
+  next_due_date: "2027-01-01", link_enabled: true, review_note: null, completed_cycle_id: "cycle-1",
+};
+
+it("hides fully completed fire safety checks while keeping other servicing reminders", async () => {
+  rpc.mockImplementation((name: string) => Promise.resolve({ error: null, data: name === "compliance_expiry_follow_ups" ? [
+    { cycle_id: "lift-cycle", record_id: "lift", title: "Lift Homing Inspection", record_type: "servicing", location: null, due_date: "2026-11-01", days_remaining: -43, stage: "daily" },
+  ] : [
+    completedInspection,
+    { ...completedInspection, record_id: "equipment", title: "Fire Extinguisher & Hose Reel Room" },
+    { ...completedInspection, record_id: "routine", title: "Routine Fire Fighting Inspection for 4 Blocks", next_due_date: "2027-01-07" },
+  ] }));
+  render(await ComplianceExpiryFollowUp());
+  expect(screen.queryByRole("region", { name: "Linked fire safety checking" })).not.toBeInTheDocument();
+  expect(screen.getByText("Lift Homing Inspection")).toBeInTheDocument();
+  expect(screen.getByText("Overdue")).toHaveTextContent("1 Overdue");
+});
+
+it("hides the entire panel if fully completed checks are the only records", async () => {
+  rpc.mockImplementation((name: string) => Promise.resolve({ error: null, data: name === "compliance_expiry_follow_ups" ? [] : [completedInspection] }));
+  expect(await ComplianceExpiryFollowUp()).toBeNull();
+});
+
+it("shows the same inspection as pending when the next monthly period opens", async () => {
   rpc.mockImplementation((name: string) => Promise.resolve({ error: null, data: name === "compliance_expiry_follow_ups" ? [] : [{
-    record_id: "exit",title: "Emergency Exit Signage (KELUAR)",period: "2026-11",
-    ab_checked_on: "2026-11-29",cd_checked_on: "2026-11-30",checked_on: "2026-11-30",
-    next_due_date: "2026-12-01",link_enabled: true,review_note: null,completed_cycle_id: "cycle-1",
+    ...completedInspection, period: "2027-01", ab_checked_on: null, cd_checked_on: null, checked_on: null, completed_cycle_id: null,
   }] }));
   render(await ComplianceExpiryFollowUp());
-  expect(screen.getByText(/Checking completed/).textContent).toBe("Checking completed 30 Nov 2026");
-  expect(screen.getByRole("link",{name:"View record & history"})).toHaveAttribute("href","/admin/cert-servicing/records/exit?focusCycle=cycle-1#cycle-cycle-1");
-  expect(screen.getByRole("link",{name:/Block A & B/})).toHaveAttribute("href","/flex-inspections?scope=ab&period=2026-11");
-  expect(screen.getByRole("link",{name:/Block C & D/})).toHaveAttribute("href","/flex-inspections?scope=cd&period=2026-11");
-  expect(screen.queryByText("Overdue")).toBeNull();
-  expect(screen.getByText(/Next due/).textContent).toBe("Next due 1 Dec 2026");
+  expect(screen.getByText("Inspection month: 2027-01")).toBeInTheDocument();
+  expect(screen.getAllByText("Checking pending")).toHaveLength(2);
+  expect(screen.getByRole("link", { name: /Block A & B/ })).toHaveAttribute("href", "/flex-inspections?scope=ab&period=2027-01");
+});
+
+it("keeps the follow-up warning when checks are recorded but the linked cycle has not settled", async () => {
+  rpc.mockImplementation((name: string) => Promise.resolve({ error: null, data: name === "compliance_expiry_follow_ups" ? [] : [{
+    ...completedInspection, checked_on: null, completed_cycle_id: null,
+  }] }));
+  render(await ComplianceExpiryFollowUp());
+  expect(screen.getByText("Checking recorded · Follow-up link pending")).toBeInTheDocument();
 });
 
 it("shows which required block check is pending without treating recorded checks as overdue counts", async () => {
