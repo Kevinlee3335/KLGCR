@@ -106,7 +106,7 @@ export function CalendarBody({ month, items, compact = false }: CalendarProps) {
           const isSelected = date === selectedDate;
           return <div className={`calendar-day${isToday ? " calendar-today" : ""}${isSelected ? " calendar-selected" : ""}`} key={date}>
             <button className="calendar-date-button" type="button" aria-label={`Show ${fullDate(date)}`} aria-pressed={isSelected} onClick={() => setSelectedDate(date)}><span className="calendar-date">{day}</span></button>
-            <div className="calendar-items">{(compact ? dayItems.slice(0, 3) : dayItems).map(item => item.href && !compact ? <Link href={item.href} className={`calendar-item ${item.tone || ""}`} key={item.id}><strong>{displayTime(item.time)}</strong><span>{item.label}</span><small>{item.detail}</small></Link> : <button type="button" onClick={() => showDay(date)} className={`calendar-item ${item.tone || ""}`} key={item.id}><strong>{displayTime(item.time)}</strong><span>{item.label}</span>{!compact && <small>{item.detail}</small>}</button>)}{compact && dayItems.length > 3 && <button type="button" className="calendar-more" onClick={() => showDay(date)} aria-label={`Show all ${dayItems.length} items on ${fullDate(date)}`}>+{dayItems.length - 3} more</button>}</div>
+            <div className="calendar-items">{(compact ? dayItems.slice(0, 3) : dayItems).map(item => item.href && !compact ? <Link prefetch={false} href={item.href} className={`calendar-item ${item.tone || ""}`} key={item.id}><strong>{displayTime(item.time)}</strong><span>{item.label}</span><small>{item.detail}</small></Link> : <button type="button" onClick={() => showDay(date)} className={`calendar-item ${item.tone || ""}`} key={item.id}><strong>{displayTime(item.time)}</strong><span>{item.label}</span>{!compact && <small>{item.detail}</small>}</button>)}{compact && dayItems.length > 3 && <button type="button" className="calendar-more" onClick={() => showDay(date)} aria-label={`Show all ${dayItems.length} items on ${fullDate(date)}`}>+{dayItems.length - 3} more</button>}</div>
           </div>;
         })}
       </div>
@@ -115,7 +115,7 @@ export function CalendarBody({ month, items, compact = false }: CalendarProps) {
       <header><div><p className="eyebrow">Selected day</p><h3>{fullDate(selectedDate)}</h3></div><span>{selectedItems.length} {selectedItems.length === 1 ? "item" : "items"}</span></header>
       {selectedItems.length ? <div className="calendar-day-detail-list">{selectedItems.map(item => {
         const content = <><strong>{displayTime(item.time)}</strong><div><span>{item.label}</span><small>{item.expandedDetail || item.detail}</small></div></>;
-        return item.href ? <Link href={item.href} className={`calendar-day-detail ${item.tone || ""}`} key={item.id}>{content}</Link> : <article className={`calendar-day-detail ${item.tone || ""}`} key={item.id}>{content}</article>;
+        return item.href ? <Link prefetch={false} href={item.href} className={`calendar-day-detail ${item.tone || ""}`} key={item.id}>{content}</Link> : <article className={`calendar-day-detail ${item.tone || ""}`} key={item.id}>{content}</article>;
       })}</div> : <p className="calendar-day-empty">No calendar items for this day.</p>}
     </section>
     {!items.length && <p className="calendar-empty">No appointments are scheduled for this month.</p>}

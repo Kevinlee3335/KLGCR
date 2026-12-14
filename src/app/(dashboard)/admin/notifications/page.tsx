@@ -58,7 +58,7 @@ export default async function NotificationsPage() {
       </header>
 
       <section className="notification-summary-grid" aria-label="Notification summary">
-        {summaryCards.map(([label,value,href,note,tone])=><Link href={href} key={label} className={`notification-summary-card notification-${tone}`}>
+        {summaryCards.map(([label,value,href,note,tone])=><Link prefetch={false} href={href} key={label} className={`notification-summary-card notification-${tone}`}>
           <span>{label}</span><strong><Suspense fallback="…"><Value count={value}/></Suspense></strong><small>{note}</small>
         </Link>)}
       </section>
@@ -83,7 +83,7 @@ async function TenantVisits({ source }: { source: ReturnType<typeof loadTenantNo
           ? <div className="notification-empty"><strong>All tenant visits are up to date</strong><span>No appointments currently need rescheduling.</span></div>
           : <div className="tenant-notification-list">{tenantNoShows.map((row)=>{
             const occurred=formatMalaysiaActivity(row.attended_at||`${row.appointment_date}T${row.appointment_time}+08:00`);
-            return <Link href={`/admin/jobs/${row.job!.id}`} key={row.id} className="tenant-notification-row">
+            return <Link prefetch={false} href={`/admin/jobs/${row.job!.id}`} key={row.id} className="tenant-notification-row">
               <div className="tenant-notification-location"><span>Block {row.job!.block?.code??"–"}</span><strong>{row.job!.room_no}</strong></div>
               <div className="tenant-notification-main">
                 <div><strong>{row.job!.job_no}</strong><span className="status-badge status-pending_material">Needs rescheduling</span></div>

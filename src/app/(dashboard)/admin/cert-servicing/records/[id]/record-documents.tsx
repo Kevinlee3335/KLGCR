@@ -67,7 +67,7 @@ export function DocumentList({
               <div className={`${styles.sourceText} ${documentStyles.documentSource}`}>
                 {document.source === "supplier_email" ? <Mail className={controls.icon} aria-hidden="true" /> : <Upload className={controls.icon} aria-hidden="true" />}
                 {" "}{document.source === "supplier_email" ? "Supplier email" : "Admin upload"} · {timestampLabel(document.created_at)}
-                {emailPath && <> · <Link className={documentStyles.inlineLink} href={emailPath}>Source email</Link></>}
+                {emailPath && <> · <Link prefetch={false} className={documentStyles.inlineLink} href={emailPath}>Source email</Link></>}
               </div>
               {timeline.length > 0 && <small className={styles.documentDates}>{timeline.join(" · ")}</small>}
               {delivery && <small className={styles.documentDates}>
@@ -173,7 +173,7 @@ export function ArchivePicker({
                       </small>
                     </span>
                   </label>
-                  {emailPath && <Link className={`${controls.button} ${controls.quiet} ${controls.small} ${documentStyles.archiveSourceLink}`} href={emailPath} target="_blank" rel="noopener noreferrer">
+                  {emailPath && <Link prefetch={false} className={`${controls.button} ${controls.quiet} ${controls.small} ${documentStyles.archiveSourceLink}`} href={emailPath} target="_blank" rel="noopener noreferrer">
                     Source email <ArrowUpRight className={controls.icon} aria-hidden="true" />
                   </Link>}
                 </div>;

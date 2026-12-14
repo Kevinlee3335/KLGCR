@@ -8,9 +8,19 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import DocumentsPage from "./page";
 
 const mocks = vi.hoisted(() => ({
+  folderLink: vi.fn(),
   from: vi.fn(), quotationSelect: vi.fn(), documentPage: vi.fn(),
   listSupplierCompanies: vi.fn(), supplierResult: vi.fn(), requireRole: vi.fn(),
 }));
+vi.mock("next/link", async importOriginal => {
+  const { default: Link } = await importOriginal<typeof import("next/link")>();
+  return {
+    default: (props: React.ComponentProps<typeof Link>) => {
+      mocks.folderLink(props.href, props.prefetch);
+      return <Link {...props} />;
+    },
+  };
+});
 vi.mock("@/lib/auth", () => ({ requireRole: mocks.requireRole }));
 vi.mock("@/lib/supabase/server", () => ({ createClient: async () => ({ from: mocks.from, rpc: mocks.documentPage }) }));
 vi.mock("@/lib/supplier-mail/queries", () => ({ listSupplierCompanies: mocks.listSupplierCompanies }));
@@ -52,6 +62,15 @@ beforeEach(() => {
   });
 });
 afterEach(() => { document.body.replaceChildren(); });
+
+it("keeps every folder clickable without requesting all the destinations on page load", async () => {
+  mocks.folderLink.mockClear();
+  await renderPage();
+  const hrefs = screen.getAllByRole("link").map(link => link.getAttribute("href"));
+  expect(hrefs).toContain("/documents/suppliers/mfe");
+  expect(hrefs).toContain("/documents/billing/utility");
+  for (const href of hrefs) expect(mocks.folderLink).toHaveBeenCalledWith(href, false);
+});
 
 async function renderPage() {
   const { prelude } = await prerenderToNodeStream(await DocumentsPage(), { progressiveChunkSize: Number.MAX_SAFE_INTEGER });

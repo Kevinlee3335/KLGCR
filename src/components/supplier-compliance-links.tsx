@@ -39,7 +39,7 @@ type LinkLookup = ReturnType<typeof supplierComplianceLinks>;
 
 async function LinkedRecords({ id, links }: { id: string; links: LinkLookup }) {
   const linked = (await links).get(id);
-  return linked?.filter(item=>item.cycle).map(item => <Link
+  return linked?.filter(item=>item.cycle).map(item => <Link prefetch={false}
     key={item.id}
     className="supplier-small-action"
     href={`${recordPath(item.cycle!.record.id)}?focusCycle=${item.cycle!.id}#document-${item.id}`}
@@ -62,7 +62,7 @@ export function SupplierComplianceLinks({
   return <>
     {isQuotation && <Suspense fallback={<span>Loading review…</span>}><QuotationReview id={id} sourceMessageId={sourceMessageId} userId={userId} isAdmin={isAdmin} links={links}/></Suspense>}
     <Suspense fallback={null}><LinkedRecords id={id} links={links}/></Suspense>
-    {isAdmin && <Link className="supplier-small-action" href={linkArchivePath(id, sourceMessageId)}>Link to Cert &amp; Servicing</Link>}
+    {isAdmin && <Link prefetch={false} className="supplier-small-action" href={linkArchivePath(id, sourceMessageId)}>Link to Cert &amp; Servicing</Link>}
   </>;
 }
 

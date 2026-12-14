@@ -37,7 +37,7 @@ export async function MonitoringFollowUp() {
           <td><p className={styles.defect}>{job.description}</p>{job.monitoring_note && <details className={styles.notes}><summary>Monitoring note</summary><p>{job.monitoring_note}</p></details>}</td>
           <td data-label="Maintenance"><span className={styles.staff}>{job.assignee?.full_name || "Unassigned"}</span></td>
           <td data-label="Review"><span className={`${styles.status} ${overdueJob ? styles.overdue : job.monitoring_review_at ? styles.today : styles.missing}`}><i/>{job.monitoring_review_at ? monitoringDueLabel(job.monitoring_review_at, today).replace(" · Follow-up required", "") : "Date needed"}</span><span className={styles.date}>{job.monitoring_review_at ? new Intl.DateTimeFormat("en-MY",{timeZone:"Asia/Kuala_Lumpur",day:"numeric",month:"short",year:"numeric"}).format(new Date(job.monitoring_review_at)) : "Set a review date"}</span></td>
-          <td><Link className={styles.action} href={`/admin/jobs/${job.id}#monitoring-follow-up`}>Follow up <ArrowUpRight size={15}/></Link></td>
+          <td><Link prefetch={false} className={styles.action} href={`/admin/jobs/${job.id}#monitoring-follow-up`}>Follow up <ArrowUpRight size={15}/></Link></td>
         </tr>;
       })}</tbody></table>
     </div> : null}

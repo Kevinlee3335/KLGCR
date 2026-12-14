@@ -65,7 +65,7 @@ export async function CheckoutCleaningHistory({ today, date, cleaner, report, cu
           {rooms.length > 0 && <ul className={styles.rooms}>
             {rooms.map(room => (
               <li key={room.id}>
-                <Link href={`/admin/checkouts/${room.id}`}>
+                <Link prefetch={false} href={`/admin/checkouts/${room.id}`}>
                   <strong>{room.block}{room.room_no}</strong>
                   <span>{room.cleaner}</span>
                   {room.cleaned_at && <time dateTime={room.cleaned_at}>{completedTime.format(new Date(room.cleaned_at))}</time>}

@@ -142,11 +142,11 @@ async function InvoiceTable({ invoices: readInvoices, reviewer, deliveries, rece
                     </Suspense>}
                   </div>
                 </td>
-                <td><Link href={`${unifiReceiptsPath}?invoice=${invoice.id}`}><Suspense fallback="View receipts">
+                <td><Link prefetch={false} href={`${unifiReceiptsPath}?invoice=${invoice.id}`}><Suspense fallback="View receipts">
                   <ReceiptStatus receiptIds={receiptIds} invoiceId={invoice.id}/>
                 </Suspense></Link></td>
                 <td>
-                  <Link href={`${unifiInvoicePath}/${invoice.id}`} className={`${controls.button} ${canReview ? controls.primary : controls.secondary} ${controls.small}`} aria-label={`${canReview ? "Review" : "Open"} ${month} invoice · ${line}`}>
+                  <Link prefetch={false} href={`${unifiInvoicePath}/${invoice.id}`} className={`${controls.button} ${canReview ? controls.primary : controls.secondary} ${controls.small}`} aria-label={`${canReview ? "Review" : "Open"} ${month} invoice · ${line}`}>
                     {canReview ? "Review" : "Open"} <ArrowUpRight size={15} aria-hidden="true" />
                   </Link>
                 </td>

@@ -27,7 +27,7 @@ export default async function Page(){
  <details><summary className="text-link">Review report entries</summary><div className="table-wrap" style={{marginTop:16}}><table className="table report-entries-grid">
  {r.kind==='committee'?<><thead><tr><th>No.</th><th>Member</th><th>Collection</th></tr></thead><tbody>{r.snapshot.entries.map((e:{member_id:string;full_name:string;amount:number},i:number)=><tr key={e.member_id}><td>{i+1}</td><td>{e.full_name}</td><td>{money(e.amount)}</td></tr>)}</tbody></>:<><thead><tr><th>No.</th><th>Date</th><th>Receipt</th><th>Member</th><th>Room / Member No.</th><th>Amount</th></tr></thead><tbody>{r.snapshot.map((e:{id:string;collected_on:string;receipt_no:string;full_name:string;member_reference:string;amount:number|null},i:number)=><tr key={e.id}><td>{i+1}</td><td>{e.collected_on}</td><td>{e.receipt_no||'—'}</td><td>{e.full_name}</td><td>{e.member_reference||'—'}</td><td>{money(e.amount)}</td></tr>)}</tbody></>}
  </table></div></details>
- <div className="actions" style={{marginTop:20}}>{!r.approved_at&&<Link className="button secondary" href={'/admin/document-review/gym/'+r.id}>Review verification &amp; approval</Link>}
+ <div className="actions" style={{marginTop:20}}>{!r.approved_at&&<Link prefetch={false} className="button secondary" href={'/admin/document-review/gym/'+r.id}>Review verification &amp; approval</Link>}
  {r.approved_at&&<p className="subtle">Approved {new Date(r.approved_at).toLocaleString('en-GB',{timeZone:'Asia/Kuala_Lumpur'})} MYT</p>}</div>
  </section>)}</AppShell>;
 }

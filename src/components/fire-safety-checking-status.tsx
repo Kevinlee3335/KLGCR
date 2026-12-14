@@ -32,12 +32,12 @@ export function FireSafetyCheckingStatuses({ records }: { records: FireSafetyChe
       </div>
       <div className={styles.scopes}>{(["ab", "cd"] as const).map(scope => {
         const checked = scope === "ab" ? record.ab_checked_on : record.cd_checked_on;
-        return <Link key={scope} href={`/flex-inspections?scope=${scope}&period=${record.period}`}>
+        return <Link prefetch={false} key={scope} href={`/flex-inspections?scope=${scope}&period=${record.period}`}>
           <b>{scope === "ab" ? "Block A & B" : "Block C & D"}</b>
           <span>{checked ? <>{scope.toUpperCase()} Completed · <time dateTime={checked}>{day(checked)}</time></> : "Checking pending"}</span>
         </Link>;
       })}</div>
-      <Link className={styles.history} href={`/admin/cert-servicing/records/${record.record_id}${record.completed_cycle_id ? `?focusCycle=${record.completed_cycle_id}#cycle-${record.completed_cycle_id}` : ""}`}>
+      <Link prefetch={false} className={styles.history} href={`/admin/cert-servicing/records/${record.record_id}${record.completed_cycle_id ? `?focusCycle=${record.completed_cycle_id}#cycle-${record.completed_cycle_id}` : ""}`}>
         View record &amp; history
       </Link>
     </li>)}</ul>
