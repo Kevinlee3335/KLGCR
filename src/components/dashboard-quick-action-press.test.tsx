@@ -31,9 +31,44 @@ function press(link: HTMLAnchorElement, init: MouseEventInit = {}) {
   return event;
 }
 
+function aim(link: HTMLAnchorElement, pointerType = "mouse") {
+  const event = new MouseEvent("pointermove", { bubbles: true, cancelable: true });
+  Object.defineProperties(event, {
+    isPrimary: { value: true }, pointerId: { value: 1 }, pointerType: { value: pointerType },
+  });
+  link.dispatchEvent(event);
+  expect(event.defaultPrevented).toBe(false);
+}
+
 afterEach(() => { window.dispatchEvent(new Event("pointercancel")); });
 
 describe("Dashboard shortcut presses", () => {
+  it("holds a mouse target before a press at the top, through the native click only", () => {
+    const { link, grid } = shortcut();
+    aim(link, "touch");
+    expect(grid).not.toHaveAttribute("style");
+    aim(link);
+    expect(grid.style.position).toBe("fixed");
+    grid.getBoundingClientRect = () => new DOMRect(0, 175, 500, 60);
+    expect(press(link).defaultPrevented).toBe(false);
+    expect(grid.style.top).toBe("0px");
+    window.dispatchEvent(new Event("pointerup"));
+    window.dispatchEvent(new Event("click"));
+    expect(grid).not.toHaveAttribute("style");
+  });
+
+  it("releases a targeted shortcut when the mouse leaves or scrolling begins", () => {
+    const { link, grid, section, originalStyle } = shortcut();
+    for (const type of ["pointerleave", "wheel", "scroll", "blur"]) {
+      aim(link);
+      expect(grid.style.position).toBe("fixed");
+      if (type === "pointerleave") link.dispatchEvent(new Event(type));
+      else window.dispatchEvent(new Event(type));
+      expect(grid).not.toHaveAttribute("style");
+      expect(section.getAttribute("style")).toBe(originalStyle);
+    }
+  });
+
   it("holds the original links through pointerup until the native click and restores the layout", () => {
     const { link, grid, section, originalStyle } = shortcut();
     expect(press(link).defaultPrevented).toBe(false);

@@ -1155,6 +1155,12 @@ p {
 .kpi-green {
   color: #3f8b69;
 }
+/* After scrolling to a shortcut, keep it in view as earlier alerts stream in.
+   Let the browser anchor to Quick Actions or the work being read below it. */
+.admin-shell .content > :has(~ .admin-dashboard),
+.admin-dashboard > :has(~ .quick-section) {
+  overflow-anchor: none;
+}
 .quick-section {
   margin: 22px 0;
 }
