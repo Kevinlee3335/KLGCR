@@ -12,4 +12,8 @@ The database resolves only unique exact monthly internal records with no supplie
 
 Dashboard and Servicing detail reuse the same status component. Follow-up rows, counts and notification summaries use one SQL projection, so a completed group is excluded consistently. Inspection saves invalidate the affected Dashboard, Servicing and inspection pages. Findings marked X retain their original separate Defect Forms; checking completion does not certify repairs. Source saves, dependent complaints and future cycle settlement retain the existing atomic transaction.
 
+## Dashboard display — 14 December 2026 (Malaysia)
+
+Once both AB and CD have completed an internal monthly inspection and its linked cycle is settled, the Dashboard removes its status card from Cert & Servicing Follow-up for the rest of the month. The Servicing record still shows the checking dates and cycle history. The Dashboard shows the next inspection cycle when the next Malaysia calendar month starts, using the existing due dates. Partially completed checks and unresolved linked cycles remain visible for follow-up.
+
 Validation/release: see the PR for actual test results. No production inspection is completed for testing. Development checks are distinct from production deployment and signed-in online verification.
