@@ -61,7 +61,7 @@ export function ComplianceExpiryRows({ records }: { records: ExpiryFollowUp[] })
             <span className={`${styles.status} ${(record.days_remaining < 0 || record.stage === "scheduled_overdue") ? styles.overdue : styles.today}`}><i/>{expiryLabel(record)}</span>
             <time className={styles.date} dateTime={record.due_date}>{dateFormat.format(new Date(record.due_date))}</time>
           </td>
-          <td><Link className={styles.action} href={`/admin/cert-servicing/records/${record.record_id}`}>
+          <td><Link prefetch={false} className={styles.action} href={`/admin/cert-servicing/records/${record.record_id}`}>
             Follow up <ArrowUpRight size={15} aria-hidden="true"/>
           </Link></td>
         </tr>)}</tbody>

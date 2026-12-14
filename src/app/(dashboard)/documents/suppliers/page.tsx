@@ -45,13 +45,13 @@ export default async function SupplierFolders() {
         <header>
           <span className="supplier-company-mark"><Building2 size={22}/></span>
           <div><h3>{company.name}</h3></div>
-          <Link className="supplier-email-link" href={`/documents/suppliers/${company.id}`}>
+          <Link prefetch={false} className="supplier-email-link" href={`/documents/suppliers/${company.id}`}>
             <Mail size={16}/> View emails <ArrowUpRight size={14}/>
           </Link>
         </header>
         <div className="supplier-folder-grid">{folders.map(folder => {
           const count = counts === null ? null : counts[company.id]?.[folder] ?? 0;
-          return <Link className="supplier-folder-card" key={folder} href={`/documents/suppliers/${company.id}?folder=${encodeURIComponent(folder)}`}>
+          return <Link prefetch={false} className="supplier-folder-card" key={folder} href={`/documents/suppliers/${company.id}?folder=${encodeURIComponent(folder)}`}>
             <Folder size={22}/><strong>{folder}</strong>
             <span>{count === null ? '—' : `${count} ${count === 1 ? 'document' : 'documents'}`}</span>
             <ArrowUpRight className="supplier-folder-arrow" size={15}/>

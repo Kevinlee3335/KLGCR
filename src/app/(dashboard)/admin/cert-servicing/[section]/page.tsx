@@ -180,7 +180,7 @@ async function RecordTable({ result, section, searchTerm, linkDocumentId, source
                 <span className={`${styles.status} ${styles[status.tone] ?? ""}`}>{status.label}</span>
               </td>
               <td className={list.rowAction} role="cell">
-                <Link
+                <Link prefetch={false}
                   href={recordPath(record.id, linkDocumentId, sourceMessageId)}
                   className={`${controls.button} ${controls.secondary} ${controls.small}`}
                   aria-label={`${recordAction} ${record.title}`}

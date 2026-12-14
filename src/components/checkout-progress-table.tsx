@@ -525,11 +525,11 @@ export function CheckoutProgressTable({
                   <td>
                     <span className={`${followUp.block} ${styles.block}`}>BLOCK {row.block?.code || "—"}</span>
                     <strong className={followUp.room}>{row.room_no}</strong>
-                    <Link className={`${styles.textLink} ${styles.reference}`} href={`/admin/checkouts/${row.id}`}>{row.reference_no}</Link>
+                    <Link prefetch={false} className={`${styles.textLink} ${styles.reference}`} href={`/admin/checkouts/${row.id}`}>{row.reference_no}</Link>
                   </td>
                   <td>
                     {pendingMaterialRoomIds.includes(row.id) ? (
-                      <Link
+                      <Link prefetch={false}
                         className={`${followUp.status} ${styles.badge} ${styles.pendingMaterial}`}
                         href={{ pathname: "/admin/checkouts/pending-material", query: { room: row.id } }}
                         aria-label={`View pending materials for room ${row.room_no}`}
@@ -548,18 +548,18 @@ export function CheckoutProgressTable({
                   <td>
                     {row.assignee?.full_name || "—"}
                     {isAdmin && row.status === "rectification" && (
-                      <Link className={styles.textLink} href={`/admin/checkouts/${row.id}#transfer-task`}>Transfer task →</Link>
+                      <Link prefetch={false} className={styles.textLink} href={`/admin/checkouts/${row.id}#transfer-task`}>Transfer task →</Link>
                     )}
                   </td>
                   <td>
                     {row.cleaner?.full_name || "—"}
                     {isAdmin && row.status === "cleaning" && row.cleaner_id && (
-                      <Link className={styles.textLink} href={`/admin/checkouts/${row.id}#transfer-cleaner-task`}>Transfer task →</Link>
+                      <Link prefetch={false} className={styles.textLink} href={`/admin/checkouts/${row.id}#transfer-cleaner-task`}>Transfer task →</Link>
                     )}
                   </td>
                   <td>
                     {painting ? (
-                      <Link className={`${followUp.status} ${styles.badge} ${styles[painting.tone]} ${styles.paintingLink}`} href="/admin/checkouts/painting">
+                      <Link prefetch={false} className={`${followUp.status} ${styles.badge} ${styles[painting.tone]} ${styles.paintingLink}`} href="/admin/checkouts/painting">
                         <i aria-hidden="true" />{painting.label}
                       </Link>
                     ) : "—"}

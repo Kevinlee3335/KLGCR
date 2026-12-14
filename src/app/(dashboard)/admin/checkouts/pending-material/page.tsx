@@ -91,7 +91,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
       {!reportError && rooms.length === 0 && <p className="subtle">No rooms pending material.</p>}
       {rooms.map(room => (
         <section className={`panel ${styles.panel}`} key={room.id}>
-          <h3><Link className={styles.roomLink} href={`/admin/checkouts/${room.id}`}>
+          <h3><Link prefetch={false} className={styles.roomLink} href={`/admin/checkouts/${room.id}`}>
             Block {room.block} · {room.room_no}
           </Link></h3>
           <p className="subtle">Maintenance · {room.maintenance}</p>

@@ -145,7 +145,7 @@ export default async function SuperAdminPage({searchParams}:{searchParams:Promis
      <Records<Job> key={`maintenance-${search}`} id="maintenance" label="maintenance jobs" query={jobsQuery}>{activeJobs => <RecordGroup id="maintenance" eyebrow="OPERATIONS / 01" title="Maintenance Jobs"
       subtitle="Update progress on behalf of the maintenance team"
       count={activeJobs.length} icon={<Wrench size={19}/>}>
-      {activeJobs.map(job=><Link className={styles.record} key={job.id} href={`/admin/jobs/${job.id}`}>
+      {activeJobs.map(job=><Link prefetch={false} className={styles.record} key={job.id} href={`/admin/jobs/${job.id}`}>
        <span className={styles.recordContent}><strong>{job.job_no}</strong>
         <small>{job.room_no} <span>·</span> {job.category}</small></span>
        <Status value={job.status}/>
@@ -157,7 +157,7 @@ export default async function SuperAdminPage({searchParams}:{searchParams:Promis
      <Records<Room> key={`housekeeping-${search}`} id="housekeeping" label="check-out rooms" query={roomsQuery}>{activeRooms => <RecordGroup id="housekeeping" eyebrow="ROOM TURNOVER / 02" title="Check-out Rooms"
       subtitle="Cleaner completion, reassignment and duplicate archive"
       count={activeRooms.length} icon={<ClipboardList size={19}/>}>
-      {activeRooms.map(room=><Link className={styles.record} key={room.id}
+      {activeRooms.map(room=><Link prefetch={false} className={styles.record} key={room.id}
         href={`/admin/checkouts/${room.id}`}>
        <span className={styles.recordContent}><strong>{room.reference_no}</strong>
         <small>Block {room.block?.code||"—"} <span>·</span> Room {room.room_no}</small></span>
@@ -170,7 +170,7 @@ export default async function SuperAdminPage({searchParams}:{searchParams:Promis
      <Records<Complaint> key={`complaints-${search}`} id="complaints" label="complaints" query={complaintsQuery}>{activeComplaints => <RecordGroup id="complaints" eyebrow="CASE RECORDS / 03" title="Complaints"
       subtitle="Review complaints, set KIV and resume pending reports"
       count={activeComplaints.length} icon={<FileText size={19}/>}>
-      {activeComplaints.map(complaint=><Link className={styles.record} key={complaint.id}
+      {activeComplaints.map(complaint=><Link prefetch={false} className={styles.record} key={complaint.id}
        href={`/admin/complaints/${complaint.id}`}>
        <span className={styles.recordContent}><strong>{complaint.complaint_no}</strong>
         <small>{complaint.room_no} <span>·</span> {complaint.category}</small></span>

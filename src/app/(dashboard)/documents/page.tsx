@@ -22,7 +22,7 @@ const businessFolders = [
 ] as const;
 
 function Folder({ name, href, count }: { name: string; href: string; count?: ReactNode }) {
-  return <Link className="documents-company-folder" href={href}><FolderOpen size={20}/><span>{name}</span>
+  return <Link prefetch={false} className="documents-company-folder" href={href}><FolderOpen size={20}/><span>{name}</span>
     <strong><Suspense fallback="…">{count ?? "—"}</Suspense></strong></Link>;
 }
 
