@@ -180,6 +180,10 @@ jobs:
             src/lib/utmspace-operations.database.test.ts \
             src/lib/utmspace-operations.test.ts \
             src/lib/utmspace-activity.database.test.ts \
+            src/lib/utmspace-defect-detail.database.test.ts \
+            src/lib/utmspace-defect.test.ts \
+            src/app/utmspace/defect/page.test.tsx \
+            src/components/complaint-form.test.tsx \
             src/lib/utmspace-activity.test.ts \
             src/app/utmspace/activity/page.test.tsx \
             src/app/utmspace/dashboard.test.tsx \
@@ -189,6 +193,8 @@ jobs:
             'src/app/(dashboard)/admin/users/actions.test.ts' \
             src/components/utmspace-checkout-progress.test.tsx \
             src/app/utmspace/portal-navigation.test.tsx \
+            src/app/utmspace/layout.test.tsx \
+            src/components/checkout-summary-refresh.test.tsx \
             src/app/utmspace/summary/page.test.tsx \
             src/components/checkout-summary-frame.test.tsx
       - name: Build production application

@@ -4,7 +4,9 @@
 The formal entry is /utmspace on the existing KLGCR origin, with the separate
 utmspace_viewer role. The four navigation destinations are Dashboard, Maintenance Jobs,
 Check-out Rooms (dashboard and progress table) and Room Summary Status. Every
-page is read-only. Each of the ten Dashboard cards opens its own on-demand,
+page is read-only. On desktop the Dashboard has two equal rows of five cards
+above the live, filterable A/B room Maintenance Jobs table. The standalone
+Maintenance Jobs route remains a compatible shortcut. Each of the ten Dashboard cards opens its own on-demand,
 read-only AB record list at the exact /utmspace/activity route; a zero count
 opens an empty state, not a dead card. Both named external users are username-only; their credentials
 are issued privately and never recorded in Git or migrations. Existing
@@ -23,7 +25,14 @@ Malaysia-local day, completed intake and distinct no-show job semantics. They
 show approved references, normalized room, canonical Level/Wing or generic location, category,
 status, staff/priority and applicable timestamps, never resident details,
 private free text or photographs. The separate Maintenance Jobs list remains
-room defects only.
+room defects only. Maintenance Jobs and the ten Dashboard detail lists link
+canonical record references and applicable room numbers to the corresponding
+read-only Defect Form at /utmspace/defect. The form loads exactly the same
+complaint or job identity, never a room-based guess, and independently
+checks the active A/B viewer and allowed list context. It shows operational
+status, assigned staff, timestamps, linked A/B references and safe approved
+defect detail; unapproved text, photos, private contact data and internal
+notes are not returned. Existing Admin forms and privileges are not shared.
 
 Current-batch checkout status and progress use the same authoritative records,
 repair/cleaning/painting classification and pending-material override as
@@ -32,15 +41,17 @@ without C/D navigation, editing, source photo or record-detail links.
 The UTMSPACE summary uses the full available workspace beside the navigation,
 with a route-specific, read-only wide matrix layout at desktop widths and
 horizontal table scrolling when a narrow phone screen requires it. Existing
-admin/staff inspection layout remains unchanged. Refresh
-on focus and every minute, plus manual refresh. No business-data copy.
+admin/staff inspection layout remains unchanged. Every UTMSPACE page refreshes
+automatically when visible each minute and on returning/focus, including the
+Summary iframe. The manual refresh button and notice are omitted only in the
+UTMSPACE portal. No business-data copy.
 
 ## Boundary checks
 - Every page requires a verified active utmspace_viewer profile.
 - Middleware exact-path and method allowlist blocks admin, staff, unrelated APIs
   and arbitrary server actions. Logout and own account password changes remain.
-- Existing PostgREST request hook permits own profile reads and only the four
-  role-guarded projected RPCs (metrics, activity, room jobs, checkout). Restrictive RLS policies deny all other base
+- Existing PostgREST request hook permits own profile reads and only the five
+  role-guarded projected RPCs (metrics, activity, room jobs, checkout, defect detail). Restrictive RLS policies deny all other base
   business tables and storage for these identities, including disabled ones.
 - Projection functions do not accept arbitrary block scope; their private data
   access is explicitly gated, and the checkout private progress view is not

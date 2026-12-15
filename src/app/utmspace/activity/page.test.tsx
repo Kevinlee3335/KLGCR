@@ -24,7 +24,10 @@ describe("UTMSPACE dashboard details page",()=>{
     expect(screen.getByText("1 complaint · Page 1")).toBeVisible();
     expect(screen.queryByText(/private free-text|private number/i)).toBeNull();
     expect(screen.queryByRole("button")).toBeNull();
-    expect(screen.getAllByRole("link").map(link=>link.getAttribute("href"))).toEqual(["/utmspace"]);
+    const href="/utmspace/defect?kind=complaint&reference=KLGCR-CMP-2026-0001&context=new_complaints";
+    expect(screen.getAllByRole("link",{name:/KLGCR-CMP-2026-0001 — view defect form/})).toHaveLength(2);
+    expect(screen.getAllByRole("link",{name:/Block A · A101 — view defect form/})).toHaveLength(2);
+    expect(screen.getAllByRole("link").map(link=>link.getAttribute("href"))).toEqual(["/utmspace",href,href,href,href]);
   });
   it.each(Object.keys(UTMSPACE_ACTIVITY_METRICS) as UtmspaceActivityMetric[])("provides a useful empty detail page for %s",async metric=>{
     mocks.rpc.mockResolvedValue({data:{rows:[],total:0,page:1},error:null});
@@ -41,7 +44,29 @@ describe("UTMSPACE dashboard details page",()=>{
     expect(screen.getAllByText("Confirmed")).toHaveLength(2);
     expect(screen.getAllByText(/15 Dec 2026.*1:00 pm/i)).toHaveLength(2);
     expect(screen.queryByRole("columnheader",{name:"Submitted"})).toBeNull();
-    expect(screen.getAllByRole("link")).toHaveLength(1);
+    const href="/utmspace/defect?kind=job&reference=JOB-2026-0001&context=today_appointments";
+    expect(screen.getAllByRole("link").map(link=>link.getAttribute("href"))).toEqual(["/utmspace",href,href,href,href]);
+  });
+  it.each(Object.keys(UTMSPACE_ACTIVITY_METRICS) as UtmspaceActivityMetric[])("links the actual selected record, not another record in same room for %s",async metric=>{
+    const config=UTMSPACE_ACTIVITY_METRICS[metric];
+    const kind=config.kind==="complaint" ? "complaint" : "job";
+    const code=kind==="complaint" ? "CMP" : "JOB";
+    const status=config.kind==="complaint" ? "new" : config.kind==="appointment" ? "confirmed" : "assigned";
+    const rows=[1,2].map(n=>({...source,reference:`KLGCR-${code}-2026-000${n}`,status}));
+    mocks.rpc.mockResolvedValue({data:{rows,total:2,page:1},error:null});
+    render(await page(metric));
+    for (const row of rows) {
+      const href=`/utmspace/defect?kind=${kind}&reference=${row.reference}&context=${metric}`;
+      const links=screen.getAllByRole("link",{name:new RegExp(`view defect form for ${row.reference}$`)});
+      expect(links).toHaveLength(4);
+      for (const link of links) expect(link).toHaveAttribute("href",href);
+    }
+  });
+  it("keeps non-room locations and withheld references as plain text",async()=>{
+    mocks.rpc.mockResolvedValue({data:{rows:[{...source,location:"Common area"},{...source,reference:"Reference withheld"}],total:2,page:1},error:null});
+    render(await page("new_complaints"));
+    expect(screen.getAllByRole("link")).toHaveLength(3);
+    expect(screen.queryByRole("link",{name:/Common area|Reference withheld|Block A · A101/})).toBeNull();
   });
   it("provides safe next and previous links for a selected metric",async()=>{
     const records=Array.from({length:50},(_,index)=>({...source,reference:`KLGCR-CMP-2026-${String(index+1).padStart(4,"0")}`}));

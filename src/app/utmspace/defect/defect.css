@@ -1,0 +1,25 @@
+.utm-defect-page{display:grid;gap:16px;max-width:1100px;margin:0 auto;min-width:0}
+.utm-defect-page .utm-defect-heading{margin:0;align-items:flex-start;gap:12px}
+.utm-defect-page .utm-defect-back{display:inline-flex;align-items:center;justify-content:center;gap:7px;flex-shrink:0}
+.utm-defect-page .utm-defect-panel{min-width:0;padding:22px}
+.utm-defect-panel h3{margin:0;font-size:17px}
+.utm-defect-section-head{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.utm-defect-badges{display:flex;align-items:center;flex-wrap:wrap;gap:7px}
+.utm-defect-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 24px;margin:12px 0 0}
+.utm-defect-field{padding:13px 0;border-top:1px solid #e5dfd2;min-width:0}
+.utm-defect-field dt{font-size:12px;color:#746d60;margin-bottom:6px}
+.utm-defect-field dd{margin:0;font-weight:600;overflow-wrap:anywhere;line-height:1.5}
+.utm-defect-field dd .subtle{font-size:13px;font-weight:400}
+.utm-defect-wide{grid-column:1/-1}
+.utm-defect-related{display:grid;gap:16px;margin-top:12px}
+.utm-defect-related-job,.utm-defect-appointment{min-width:0;border:1px solid #e5dfd2;border-radius:9px;background:#fbfaf6;padding:14px}
+.utm-defect-related-job .utm-defect-section-head strong{overflow-wrap:anywhere;min-width:0}
+.utm-defect-appointment .utm-defect-grid{margin-top:0}
+.utm-defect-appointment .utm-defect-field{border-top:0;padding:6px 0}
+@media(max-width:680px){
+  .utm-defect-page{gap:12px}
+  .utm-defect-page .utm-defect-heading{flex-direction:column}
+  .utm-defect-page .utm-defect-panel{padding:16px}
+  .utm-defect-grid{grid-template-columns:minmax(0,1fr);row-gap:0}
+  .utm-defect-field{padding:10px 0}
+}

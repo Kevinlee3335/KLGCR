@@ -5,6 +5,7 @@ import { useFormStatus } from "react-dom";
 import { assignComplaint, createComplaint, reviewComplaint } from "@/app/(dashboard)/admin/complaints/actions";
 import { appointmentTimeSlots, preferredAppointmentSelection } from "@/lib/appointments";
 import { priorities, sources, titleCase, type ComplaintRow } from "@/lib/phase2";
+import { defectOptions } from "@/lib/maintenance-defect-options";
 import type { InspectionAssignmentDefect } from "@/lib/fire-safety-assignment";
 
 import { ComplaintBlockSelect, type BlockChoices } from "./complaint-block-select";
@@ -48,50 +49,6 @@ export function ComplaintForm({ blocks, complaint, mode }: ComplaintFormProps) {
     </form>
   );
 }
-
-const defectOptions = {
-  Room: {
-    "Door Handle": ["Loose", "Broken", "Missing", "Rusty"],
-    "Door Closer": ["Loose", "Broken", "Missing"],
-    "Door Lock / Key": ["Loose", "Broken", "Key Missing", "Rusty", "Stuck"],
-    "Ceiling Fan": ["Noisy", "No Power", "Shaking"],
-    "Air Conditioning": ["Not Cool", "No Power", "Leaking", "Remote Malfunction"],
-    Lighting: ["Not Working", "Broken"],
-    Divan: ["Broken", "Missing"], Headboard: ["Broken", "Missing"], Mattress: ["Broken", "Missing"],
-    "Study Table": ["Broken", "Missing", "Bloated"], "Utility Table": ["Broken", "Missing", "Bloated"],
-    Chair: ["Broken", "Missing"], Bookshelf: ["Broken", "Missing", "Bloated"], Wardrobe: ["Broken", "Missing", "Bloated"],
-    Curtain: ["Broken", "Missing", "Dirty"], "Curtain Hook / Holder": ["Broken", "Missing"],
-    Floor: ["Water Mark", "Leaking", "Vinyl Tiles Broken"], Wall: ["Water Seepage", "Mouldy", "Near Window", "Near Door", "Near Bathroom"],
-    Ceiling: ["Broken", "Gap", "Detached", "Leaking", "Mouldy"],
-    "Shoe Rack": ["Broken", "Loose", "Detached"],
-    "Switch / Socket": ["No Power Supply", "Burnt", "Loose", "Detached"],
-    "Floor Trap": ["Clogged"], "Toilet Bowl": ["Clogged"], "Sink": ["Clogged"],
-    "Flushing System": ["Faulty"], "Pipe": ["Leaking", "Loose"],
-    Other: ["Other"],
-  },
-  Bathroom: {
-    "Door Knob": ["Loose", "Broken", "Cannot Open", "Stuck"], "Water Tap / Sink Tap": ["Leaking", "Broken", "Slow Pressure"],
-    "Shower Valve": ["Leaking", "Broken", "Slow Pressure"], "Toilet Seat": ["Dirty", "Broken"],
-    "Flexible Hose": ["Leaking", "Broken"],
-    Ceiling: ["Broken", "Gap", "Detached", "Leaking", "Mouldy"],
-    "Shoe Rack": ["Broken", "Loose", "Detached"],
-    "Switch / Socket": ["No Power Supply", "Burnt", "Loose", "Detached"],
-    "Floor Trap": ["Clogged"], "Toilet Bowl": ["Clogged"], "Sink": ["Clogged"],
-    "Flushing System": ["Faulty"], "Pipe": ["Leaking", "Loose"],
-    Lighting: ["Not Working", "Broken"], Other: ["Other"],
-  },
-  "Common Area": {
-    Fridge: ["Not Cold", "Not Working", "Leaking"],
-    "Fridge Lock": ["Broken", "Loose", "Detached", "Cannot Lock"],
-    Ceiling: ["Broken", "Gap", "Detached", "Leaking", "Mouldy"],
-    "Shoe Rack": ["Broken", "Loose", "Detached"],
-    "Switch / Socket": ["No Power Supply", "Burnt", "Loose", "Detached"],
-    "Floor Trap": ["Clogged"], "Toilet Bowl": ["Clogged"], "Sink": ["Clogged"],
-    "Flushing System": ["Faulty"], "Pipe": ["Leaking", "Loose"],
-    "Door Lock / Key": ["Loose", "Broken", "Key Missing", "Rusty", "Stuck"],
-    Lighting: ["Not Working", "Broken"], "Water Leakage": ["Leaking"], Other: ["Other"],
-  },
-} as const;
 
 const detailedLocations = ["Corridor", "Common Bathroom", "Drying Area", "Pantry", "Utility Room", "Visitor Room", "Lobby", "Balcony"];
 

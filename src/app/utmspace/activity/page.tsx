@@ -5,6 +5,7 @@ import { PriorityBadge, StatusBadge } from "@/components/phase2-ui";
 import { requireRole } from "@/lib/auth";
 import { formatDate } from "@/lib/phase2";
 import { createClient } from "@/lib/supabase/server";
+import { isUtmspaceRoomLocation, utmspaceDefectHref } from "@/lib/utmspace-defect";
 import {
   UTMSPACE_ACTIVITY_METRICS, UTMSPACE_ACTIVITY_PAGE_SIZE, loadUtmspaceActivity,
   utmspaceActivityFilters, utmspaceActivityHref, type UtmspaceActivityMetric,
@@ -27,25 +28,29 @@ function timelineColumns(metric:UtmspaceActivityMetric):TimelineColumn[] {
   return [{label:"Assigned",field:"assigned_at"},{label:"In Progress",field:"started_at"},...(metric === "completed_today" ? [{label:"Completed",field:"completed_at"} as const] : [])];
 }
 const displayTime=(column:TimelineColumn,row:UtmspaceActivityRow)=>column.field === "scheduled_for" ? displayDate(row[column.field]) : displayTimestamp(row[column.field]);
-function ActivityTable({metric,rows}:{metric:UtmspaceActivityMetric;rows:UtmspaceActivityRow[]}) {
+function ActivityTable({metric,rows,page}:{metric:UtmspaceActivityMetric;rows:UtmspaceActivityRow[];page:number}) {
   const config=UTMSPACE_ACTIVITY_METRICS[metric], columns=timelineColumns(metric);
   const referenceLabel=config.kind === "complaint" ? "Complaint No." : "Job No.";
-  // The record number is intentionally plain text. No internal record page links.
+  const hrefFor=(row:UtmspaceActivityRow)=>utmspaceDefectHref({kind:config.kind === "complaint" ? "complaint" : "job",reference:row.reference},{kind:"activity",metric,page});
+  const recordLink=(row:UtmspaceActivityRow,value:string,location=false)=>{
+    const href=location && !isUtmspaceRoomLocation(row.block,row.location) ? null : hrefFor(row);
+    return href ? <DirectPageLink href={href} className="text-link" aria-label={`${value} — view defect form for ${row.reference}`}>{value}</DirectPageLink> : value;
+  };
   return <>
     <div className="desktop-table utm-activity-table" role="region" aria-label={`${config.title} details`} tabIndex={0}>
       <table className="table">
         <thead><tr><th scope="col">{referenceLabel}</th><th scope="col">Location</th><th scope="col">Defect category</th><th scope="col">Priority</th><th scope="col">Status</th><th scope="col">Staff</th>{columns.map(column=><th scope="col" key={column.field}>{column.label}</th>)}</tr></thead>
         <tbody>{rows.map((row,index)=><tr key={`${row.reference}:${index}`}>
-          <td><strong className="utm-activity-reference">{row.reference}</strong></td>
-          <td>Block {row.block} · {row.location}</td><td>{row.category}</td>
+          <td><strong className="utm-activity-reference">{recordLink(row,row.reference)}</strong></td>
+          <td>{recordLink(row,`Block ${row.block} · ${row.location}`,true)}</td><td>{row.category}</td>
           <td>{row.priority ? <PriorityBadge value={row.priority}/> : "—"}</td><td><StatusBadge value={row.status}/></td>
           <td>{row.staff || "—"}</td>{columns.map(column=><td key={column.field}>{displayTime(column,row)}</td>)}
         </tr>)}</tbody>
       </table>
     </div>
     <div className="mobile-cards utm-activity-mobile">{rows.map((row,index)=><article className="panel record-card" key={`${row.reference}:${index}`}>
-      <div className="record-head"><strong className="utm-activity-reference">{row.reference}</strong><StatusBadge value={row.status}/></div>
-      <h3>Block {row.block} · {row.location}</h3><p>{row.category}</p>
+      <div className="record-head"><strong className="utm-activity-reference">{recordLink(row,row.reference)}</strong><StatusBadge value={row.status}/></div>
+      <h3>{recordLink(row,`Block ${row.block} · ${row.location}`,true)}</h3><p>{row.category}</p>
       <dl><dt>Priority</dt><dd>{row.priority ? <PriorityBadge value={row.priority}/> : "—"}</dd><dt>Staff</dt><dd>{row.staff || "—"}</dd>
         {columns.map(column=><Fragment key={column.field}><dt>{column.label}</dt><dd>{displayTime(column,row)}</dd></Fragment>)}
       </dl>
@@ -69,7 +74,7 @@ export default async function UtmspaceActivityPage({searchParams}:{searchParams:
       : <>
         <section className="panel list-panel">
           {!result.rows.length ? <div className="empty"><div><strong>{result.total === 0 ? "No matching records." : "No records on this page."}</strong>{result.total > 0 && <DirectPageLink href={utmspaceActivityHref(filters.metric)}>Go to the first page</DirectPageLink>}</div></div>
-            : <ActivityTable rows={result.rows} metric={filters.metric}/>}
+            : <ActivityTable rows={result.rows} metric={filters.metric} page={filters.page}/>}
         </section>
         <nav className="pagination" aria-label="Dashboard detail pages">
           {filters.page > 1 && <DirectPageLink className="button secondary button-link" href={utmspaceActivityHref(filters.metric,filters.page - 1)}>Previous</DirectPageLink>}

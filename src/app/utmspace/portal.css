@@ -89,3 +89,46 @@
   .utm-activity-head .utm-activity-back {width:auto;}
   .utm-content .pagination {flex-wrap:wrap;}
 }
+
+/* Dashboard: five equal columns and two equal rows on desktop, using all
+   remaining workspace. Keep the Summary and all internal layouts independent. */
+.utm-content:has(> .utm-dashboard) {max-width:none;}
+.utm-content .utm-dashboard .admin-kpis {
+  grid-template-columns:repeat(5,minmax(0,1fr));
+  grid-auto-rows:1fr;
+}
+.utm-content .utm-dashboard .kpi-title,
+.utm-content .utm-dashboard .kpi-card small {
+  white-space:normal;overflow-wrap:anywhere;
+}
+.utm-content .utm-dashboard .kpi-card {min-height:115px;}
+.utm-dashboard > .utm-jobs-list {margin-top:28px;scroll-margin-top:16px;}
+.utm-jobs-list {min-width:0;}
+.utm-jobs-list .utm-job-reference {font-weight:800;color:#80651d;overflow-wrap:anywhere;}
+.utm-jobs-list .utm-job-detail-link {
+  color:#80651d;font-weight:700;text-decoration:underline;text-underline-offset:3px;
+}
+.utm-jobs-list .utm-job-detail-link:hover {color:#5d4913;}
+.utm-jobs-list .utm-job-detail-link:focus-visible {outline:2px solid #906823;outline-offset:2px;border-radius:2px;}
+.utm-jobs-list .admin-job-timeline-table .table {min-width:860px;}
+.utm-jobs-list .record-head {flex-wrap:wrap;align-items:flex-start;}
+.utm-jobs-list .record-card h3 {overflow-wrap:anywhere;}
+@media(min-width:801px) {
+  .utm-content:has(> .utm-dashboard) {padding:26px clamp(16px,1.25vw,24px) 48px;}
+}
+@media(min-width:1024px) and (max-width:1250px) {
+  .utm-content .utm-dashboard .kpi-card {flex-direction:column;padding:12px 13px 24px;gap:9px;}
+}
+@media(max-width:1023px) {
+  .utm-content .utm-dashboard .admin-kpis {grid-template-columns:repeat(3,minmax(0,1fr));}
+}
+@media(max-width:520px) {
+  .utm-content .utm-dashboard .admin-kpis {grid-template-columns:repeat(2,minmax(0,1fr));}
+  .utm-content .utm-dashboard .kpi-card {min-height:104px;}
+  .utm-dashboard > .utm-jobs-list {margin-top:22px;}
+}
+/* Avoid duplicating the standalone page's full section spacing inside the dashboard. */
+.utm-dashboard > .utm-jobs-list .section-head {margin-bottom:12px;}
+.utm-dashboard > .utm-jobs-list .section-head h2 {margin:0;}
+.utm-dashboard > .utm-jobs-list .section-head p {margin:5px 0 0;}
+.utm-dashboard > .utm-jobs-list .filter-bar {margin:12px 0 16px;}
