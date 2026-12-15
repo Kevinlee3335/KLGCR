@@ -52,3 +52,20 @@ it("preserves all four selected blocks for Gym Patrol",async()=>{
  expect((await createUser({},form)).ok).toBeTruthy();
  expect(mocks.insert).toHaveBeenCalledWith([1,2,3,4].map(id=>({profile_id:"new-id",block_id:id})));
 });
+
+it("provisions an AB-only read-only portal identity with no staff blocks, department or business email", async()=>{
+  const form=new FormData();
+  Object.entries({role:"utmspace_viewer",fullName:"UTMSPACE Portal",username:"UTMSPACE-TEST",email:"",password:"test-password-123"}).forEach(([k,v])=>form.set(k,v));
+  for(const block of ["A","B","C","D"]) form.append("blocks",block);
+  expect(await createUser({},form)).toEqual({ok:"UTMSPACE Portal can now sign in."});
+  expect(mocks.create).toHaveBeenCalledWith(expect.objectContaining({email:expect.stringMatching(/@users\.klgcr\.invalid$/),user_metadata:expect.objectContaining({username:"utmspace-test",email:null})}));
+  expect(mocks.update).toHaveBeenCalledWith(expect.objectContaining({role:"utmspace_viewer",email:null,daily_task_category:null}));
+  expect(mocks.insert).toHaveBeenCalledTimes(1);
+  expect(mocks.insert).toHaveBeenCalledWith(expect.objectContaining({action:"user_created",details:{role:"utmspace_viewer",blocks:[]}}));
+});
+it("does not create a UTMSPACE portal account with a business email",async()=>{
+  const form=new FormData();
+  Object.entries({role:"utmspace_viewer",fullName:"UTMSPACE Portal",username:"UTMSPACE-TEST",email:"contact@example.test",password:"test-password-123"}).forEach(([k,v])=>form.set(k,v));
+  expect((await createUser({},form)).error).toContain("without a business email");
+  expect(mocks.create).not.toHaveBeenCalled();
+});

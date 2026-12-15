@@ -23,7 +23,7 @@ export async function sendMeetingReminders(oneTimeCatchUp = false, calendarClien
   let sent = 0;
   for (const event of events || []) {
     if ((!catchUp && !meetingReminderDue(event.starts_at, now)) || !meetingIsUpcoming(event.starts_at, new Date(), date)) continue;
-    const recipients = (profiles || []).filter(person => event.audience === "all_staff" || person.id === event.assigned_to);
+    const recipients = (profiles || []).filter(person => person.role !== "utmspace_viewer" && (event.audience === "all_staff" || person.id === event.assigned_to));
     const { data: existing, error: existingError } = await db.from("app_notifications").select("recipient_id")
       .eq("type", "calendar_event").eq("entity_id", event.id).eq("title", "Meeting reminder")
       .gte("created_at", slotStart);

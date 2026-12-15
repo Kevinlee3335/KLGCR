@@ -37,17 +37,18 @@ export function getCheckoutDashboardCounts(report:CheckoutStatusReport, sources:
  const awaitingMaintenance=maintenanceRooms.filter(room=>room.repair_percent<100 && !room.assigned_to).length;
  return {awaitingCleaningIds:new Set(awaitingCleaning.map(room=>room.id)),awaitingCleaning:awaitingCleaning.length,cleaningCompleted,cleaningActive,cleaningToday:cleaningRooms.filter(room=>room.cleaner_today===true).length,cleaningTotal:cleaningRooms.length,cleaners,maintenance,awaitingMaintenance};
 }
-export function CheckoutStatusDashboard({report,details=false,sources}:{report:CheckoutStatusReport;details?:boolean;sources:CheckoutDashboardSource[]}) {
+export function CheckoutStatusDashboard({report,details=false,sources,cardsOnly=false}:{report:CheckoutStatusReport;details?:boolean;sources:CheckoutDashboardSource[];cardsOnly?:boolean}) {
  const counts=getCheckoutDashboardCounts(report,sources);
  const defectRoomCount=sources.filter(room=>room.defect_count>0).length;
  const unfinishedRooms=report.rooms.filter(room=>room.repair_percent<100).length;
  return <section className="checkout-status-dashboard">
-  <div className="section-head"><div><p className="eyebrow">Room operations · {report.date}</p><h2>Check-out Dashboard</h2></div>{!details&&<Link className="button secondary" href="/admin/checkouts/status-report">Status Table &amp; Report</Link>}</div>
+  <div className="section-head"><div><p className="eyebrow">Room operations · {report.date}</p><h2>Check-out Dashboard</h2></div>{!details&&!cardsOnly&&<Link className="button secondary" href="/admin/checkouts/status-report">Status Table &amp; Report</Link>}</div>
   <div className="checkout-kpi-grid">
    <article className="panel checkout-kpi-card"><span>Check-out Rooms</span><strong>{report.total}<small> total rooms</small></strong><dl><div><dt>Ready for occupancy</dt><dd>{report.ready}</dd></div><div><dt>Not ready yet</dt><dd>{Math.max(0,report.total-report.ready)}</dd></div><div><dt>Ready today</dt><dd>{report.ready_today}</dd></div></dl></article>
-   <article className="panel checkout-kpi-card"><span>Maintenance</span><strong>{defectRoomCount}<small> rooms with defects</small></strong><dl><div><dt>Repairs unfinished</dt><dd>{unfinishedRooms}</dd></div><div><dt>Awaiting assign</dt><dd>{counts.awaitingMaintenance}</dd></div><div><dt>Defect rooms repaired</dt><dd>{Math.max(0,defectRoomCount-unfinishedRooms)}</dd></div><div><dt>Completed today</dt><dd>{report.maintenance_today}</dd></div><div><dt>Pending material</dt><dd>{report.pending_material > 0 ? <Link className={statusTable.roomLink} href={pendingMaterialPath} aria-label={`View ${report.pending_material} rooms pending material`}>{report.pending_material}</Link> : 0}</dd></div></dl></article>
+   <article className="panel checkout-kpi-card"><span>Maintenance</span><strong>{defectRoomCount}<small> rooms with defects</small></strong><dl><div><dt>Repairs unfinished</dt><dd>{unfinishedRooms}</dd></div><div><dt>Awaiting assign</dt><dd>{counts.awaitingMaintenance}</dd></div><div><dt>Defect rooms repaired</dt><dd>{Math.max(0,defectRoomCount-unfinishedRooms)}</dd></div><div><dt>Completed today</dt><dd>{report.maintenance_today}</dd></div><div><dt>Pending material</dt><dd>{cardsOnly ? report.pending_material : report.pending_material > 0 ? <Link className={statusTable.roomLink} href={pendingMaterialPath} aria-label={`View ${report.pending_material} rooms pending material`}>{report.pending_material}</Link> : 0}</dd></div></dl></article>
    <article className="panel checkout-kpi-card"><span>Cleaning</span><strong>{counts.awaitingCleaning+counts.cleaningActive}<small> rooms not cleaned yet</small></strong><dl><div><dt>Handed to cleaning</dt><dd>{counts.cleaningTotal}</dd></div><div><dt>Awaiting assign</dt><dd>{counts.awaitingCleaning}</dd></div><div><dt>Cleaning in progress</dt><dd>{counts.cleaningActive}</dd></div><div><dt>Cleaning completed</dt><dd>{counts.cleaningCompleted}</dd></div><div><dt>Completed today</dt><dd>{counts.cleaningToday}</dd></div></dl></article>
   </div>
+  {!cardsOnly&&<>
   <section className={`${followUp.panel} ${statusTable.panel}`} aria-labelledby="maintenance-status-title">
    <header className={followUp.header}><div className={followUp.heading}><span className={followUp.icon}><ClipboardList size={20}/></span><div><span className={followUp.eyebrow}>CHECK-OUT ROOMS</span><h2 id="maintenance-status-title">Maintenance Status Table</h2><p>Room repair progress by maintenance staff.</p></div></div></header>
    <div className={`${followUp.scroll} ${statusTable.scroll}`} role="region" aria-labelledby="maintenance-status-title" tabIndex={0}><table className={`${followUp.table} ${statusTable.table}`} aria-labelledby="maintenance-status-title"><thead><tr><th scope="col">Maintenance</th><th scope="col">Total rooms</th><th scope="col">Completed</th><th scope="col">Completed today</th><th scope="col">In progress</th><th scope="col">Pending material</th></tr></thead><tbody>{[...counts.maintenance].map(([id,r])=><tr key={id}><th scope="row">{r.name}</th><td>{r.total}</td><td>{r.completed}</td><td>{r.today}</td><td>{r.active}</td><td>{r.pending > 0 ? <Link prefetch={false} className={statusTable.roomLink} href={{ pathname: pendingMaterialPath, query: { staff: id } }} aria-label={`View ${r.pending} rooms pending material for ${r.name}`}>{r.pending}</Link> : 0}</td></tr>)}</tbody></table></div>{!counts.maintenance.size&&<p className={followUp.empty}>No rooms with maintenance defects yet.</p>}
@@ -117,5 +118,6 @@ export function CheckoutStatusDashboard({report,details=false,sources}:{report:C
       )}
     </section>
   )}
+  </>}
  </section>;
 }

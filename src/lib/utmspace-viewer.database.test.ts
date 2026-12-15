@@ -1,0 +1,84 @@
+// @vitest-environment node
+import {readFileSync} from "node:fs";
+import {PGlite} from "@electric-sql/pglite";
+import {expect,it} from "vitest";
+
+it("restricts new portal identities regardless of profile state; retains every legacy role and exact scoped read RPCs",async()=>{
+ const db=new PGlite();
+ try {
+  await db.exec(`
+   create role anon;create role authenticated;create role service_role bypassrls;create role authenticator;
+   create schema auth;create schema storage;
+   create type public.app_role as enum('admin','maintenance_staff','cleaner','management_viewer','gym_patrol','checkout_viewer');
+   create function auth.uid() returns uuid language sql stable as $$select nullif(current_setting('test.uid',true),'')::uuid$$;
+   create table profiles(id uuid primary key, role app_role, is_active boolean default true,deleted_at timestamptz);
+   create table profile_blocks(id int primary key, value text);
+   create table checkout_rooms(id int primary key, value text);
+   create table maintenance_jobs(id int primary key, value text);
+   create table app_notifications(id int primary key, value text);
+   create table private_finance(id int primary key,value text);
+   create table storage.objects(id int primary key,value text);
+   do $$declare t regclass;begin
+     foreach t in array array['profiles'::regclass,'profile_blocks'::regclass,'checkout_rooms'::regclass,'maintenance_jobs'::regclass,'app_notifications'::regclass,'private_finance'::regclass,'storage.objects'::regclass] loop
+      execute format('alter table %s enable row level security',t);
+      execute format('create policy deliberately_permissive on %s for all to authenticated using(true) with check(true)',t);
+      execute format('grant select,insert,update,delete on %s to authenticated',t);
+     end loop;
+   end $$;
+   grant usage on schema auth,storage to authenticated;
+   create function public.is_checkout_summary_viewer() returns boolean language sql stable security definer set search_path='' as $$select exists(select 1 from public.profiles where id=auth.uid() and role::text='checkout_viewer')$$;
+   alter role authenticator set pgrst.db_pre_request='public.check_checkout_summary_request';
+   insert into profiles(id,role) values('00000000-0000-4000-8000-000000000001','admin'),('00000000-0000-4000-8000-000000000003','checkout_viewer');
+   insert into profile_blocks values(1,'Block C');
+   insert into checkout_rooms values(1,'Block D room');
+   insert into maintenance_jobs values(1,'Block C job');
+   insert into app_notifications values(1,'Private notification');
+   insert into private_finance values(1,'Private amount');
+   insert into storage.objects values(1,'Private evidence');
+  `);
+  for(const migration of ['20261215070000_utmspace_viewer_role','20261215070001_utmspace_viewer_scope'])await db.exec(readFileSync('supabase/migrations/'+migration+'.sql','utf8'));
+  await db.exec("insert into profiles(id,role) values('00000000-0000-4000-8000-000000000002','utmspace_viewer');set test.uid='00000000-0000-4000-8000-000000000002';set role authenticated;");
+  expect((await db.query('select role from profiles')).rows).toEqual([{role:'utmspace_viewer'}]);
+  for(const table of ['profile_blocks','checkout_rooms','maintenance_jobs','app_notifications','private_finance','storage.objects']){
+   expect((await db.query('select * from '+table)).rows,table).toEqual([]);
+   await expect(db.exec("insert into "+table+" values(2,'fake')")).rejects.toThrow(/row-level security/);
+  }
+  expect((await db.query("update profiles set role='admin' returning id")).rows).toEqual([]);
+  expect((await db.query("delete from profiles returning id")).rows).toEqual([]);
+  expect((await db.query('select role from profiles')).rows).toEqual([{role:'utmspace_viewer'}]);
+  const hook=async(method:string,path:string)=>{
+   await db.query("select set_config('request.method',$1,false),set_config('request.path',$2,false)",[method,path]);
+   return db.exec('select check_checkout_summary_request()');
+  };
+  for(const method of ['GET','HEAD'])await expect(hook(method,'/profiles')).resolves.toBeDefined();
+  for(const method of ['GET','POST','PATCH','DELETE'])for(const path of ['/checkout_rooms','/maintenance_jobs','/private_finance','/private_projection','/rpc/assign_checkout_cleaner','/rpc/checkout_status_report','/rpc/utmspace_checkout_snapshot_typo','/rpc/graphql']){
+   await expect(hook(method,path)).rejects.toThrow(/restricted to Block A & B/);
+  }
+  for(const method of ['POST','PATCH','DELETE'])await expect(hook(method,'/profiles')).rejects.toThrow(/restricted to Block A & B/);
+  const rpcPaths=['/rpc/utmspace_operational_metrics','/rpc/utmspace_maintenance_jobs','/rpc/utmspace_checkout_snapshot'];
+  for(const path of rpcPaths){
+   await expect(hook('POST',path)).resolves.toBeDefined();
+   for(const method of ['GET','PATCH','DELETE'])await expect(hook(method,path)).rejects.toThrow(/restricted to Block A & B/);
+  }
+  for(const patch of ['is_active=false','is_active=true,deleted_at=now()']){
+   await db.exec("reset role;update profiles set "+patch+" where role='utmspace_viewer';set role authenticated;");
+   expect((await db.query('select * from storage.objects')).rows).toEqual([]);
+   expect((await db.query('select * from checkout_rooms')).rows).toEqual([]);
+   expect((await db.query('select is_utmspace_viewer() enabled')).rows).toEqual([{enabled:false}]);
+   for(const path of rpcPaths)await expect(hook('POST',path)).rejects.toThrow(/restricted to Block A & B/);
+  }
+  // The two invited accounts never affect the existing legacy scope and behavior.
+  await db.exec("reset role;set test.uid='00000000-0000-4000-8000-000000000003';set role authenticated;");
+  await expect(hook('GET','/profiles')).resolves.toBeDefined();
+  for(const path of rpcPaths)await expect(hook('POST',path)).rejects.toThrow(/only view Room Summary Status/);
+  for(const role of ['admin','maintenance_staff','cleaner','management_viewer','gym_patrol']){
+   await db.exec("reset role;update profiles set role='"+role+"' where id='00000000-0000-4000-8000-000000000001';set test.uid='00000000-0000-4000-8000-000000000001';set role authenticated;");
+   expect((await db.query('select * from checkout_rooms')).rows).toEqual([{id:1,value:'Block D room'}]);
+   await expect(hook('POST','/rpc/ordinary_workflow')).resolves.toBeDefined();
+  }
+  for(const role of ['anon','service_role']){
+   await db.exec('reset role;set role '+role);
+   await expect(hook('GET','/checkout_rooms')).resolves.toBeDefined();
+  }
+ } finally {await db.close()}
+},120000);

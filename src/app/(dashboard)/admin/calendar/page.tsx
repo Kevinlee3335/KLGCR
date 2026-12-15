@@ -50,7 +50,7 @@ export default async function AdminCalendar({ searchParams }: { searchParams: Pr
     if (!["work", "leave", "meeting", "other"].includes(eventType) || title.length < 2 || !/^\d{4}-\d{2}-\d{2}$/.test(eventDate) || !/^\d{4}-\d{2}-\d{2}$/.test(endDate) || endDate < eventDate || !["all_staff", "individual", "multiple"].includes(audience) || (audience !== "all_staff" && !recipients.length) || (audience === "individual" && recipients.length !== 1) || (eventType === "leave" && !subjectStaff)) redirect(`/admin/calendar?month=${month}&error=Please+complete+the+event+details`);
     const db = await createClient();
     const {data: activeStaff, error: staffError} = await db.from("profiles").select("id,role").eq("is_active",true).is("deleted_at",null);
-    if (staffError || recipients.some(id => !activeStaff?.some(person => person.id === id))) redirect(`/admin/calendar?month=${month}&error=Invalid+recipient`);
+    if (staffError || recipients.some(id => !activeStaff?.some(person => person.id === id && person.role !== "utmspace_viewer"))) redirect(`/admin/calendar?month=${month}&error=Invalid+recipient`);
     const values = { event_type: eventType, title, notes, starts_at: `${eventDate}T${startTime}:00+08:00`, ends_at: `${endDate}T23:59:59+08:00`, created_by: actor.id, subject_staff_id: eventType === "leave" ? subjectStaff : null };
     const eventRows: (typeof values & {audience:string;assigned_to:string|null})[] = audience === "all_staff" ? [{...values,audience:"all_staff",assigned_to:null}] : recipients.map(id => ({...values,audience:"individual",assigned_to:id}));
     const { data: saved, error } = await db.from("calendar_events").insert(eventRows).select("id,assigned_to");
@@ -63,7 +63,7 @@ export default async function AdminCalendar({ searchParams }: { searchParams: Pr
       revalidatePath("/staff");
     }
     try {
-      const targets = (activeStaff || []).filter(person => audience === "all_staff" || recipients.includes(person.id));
+      const targets = (activeStaff || []).filter(person => person.role !== "utmspace_viewer" && (audience === "all_staff" || recipients.includes(person.id)));
       await Promise.all(targets.map(person => createAppNotifications({recipientIds:[person.id],type:"calendar_event",title,body:`${eventDate} ${startTime}${notes ? ` · ${notes}` : ""}`,href:person.role === "admin" || person.role === "management_viewer" ? "/admin/calendar" : "/staff/calendar",entityId:saved?.find(event => event.assigned_to === person.id)?.id || saved?.[0]?.id})));
     } catch (notificationError) {
       console.error("Calendar saved but notification failed", notificationError);
@@ -98,9 +98,9 @@ export default async function AdminCalendar({ searchParams }: { searchParams: Pr
     "use server";
     await requireRole(["admin"]);
     const db = await createClient();
-    const { data, error } = await db.from("profiles").select("id,full_name").eq("is_active", true).is("deleted_at", null).order("full_name");
+    const { data, error } = await db.from("profiles").select("id,full_name,role").eq("is_active", true).is("deleted_at", null).order("full_name");
     if (error) throw new Error("Unable to load calendar recipients.");
-    return { content: <section className="calendar-event-card"><div><p className="eyebrow">Add to calendar</p><h2>Leave, Meeting or Other</h2><p className="subtle">All staff arrangements are shown together with maintenance work.</p></div><CalendarEventForm staff={data ?? []} action={createCalendarEvent}/></section> };
+    return { content: <section className="calendar-event-card"><div><p className="eyebrow">Add to calendar</p><h2>Leave, Meeting or Other</h2><p className="subtle">All staff arrangements are shown together with maintenance work.</p></div><CalendarEventForm staff={(data ?? []).filter(person => person.role !== "utmspace_viewer")} action={createCalendarEvent}/></section> };
   }
 
   async function loadSettings() {
