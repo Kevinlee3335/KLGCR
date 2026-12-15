@@ -2,6 +2,8 @@
 
 import {useMemo, useState} from "react";
 import {ClipboardList, Search} from "lucide-react";
+import {DirectPageLink} from "./direct-page-link";
+import {utmspaceCheckoutTimelineHref} from "@/lib/utmspace-checkout-timeline";
 import {checkoutProgressStatuses, type CheckoutProgressStatus} from "@/lib/checkout-progress";
 import {filterUTMCheckoutProgress, utmspaceProgressStatus, type UTMCheckoutProgressRow} from "@/lib/utmspace-checkout";
 import styles from "./checkout-progress-controls.module.css";
@@ -57,8 +59,9 @@ export function UTMCheckoutProgress({rows, pendingReferences}: {rows: UTMCheckou
           const percent = row.defect_count ? Math.round(done * 100 / row.defect_count) : 100;
           const display = utmspaceProgressStatus(row, pending);
           const painting = row.painting_status ? paintingBadges[row.painting_status] : null;
+          const timelineHref=utmspaceCheckoutTimelineHref(row.reference_no);
           return <tr key={row.reference_no}>
-            <td><span className={`${followUp.block} ${styles.block}`}>BLOCK {row.block_code}</span><strong className={followUp.room}>{row.room_no}</strong><small>{row.reference_no}</small></td>
+            <td><span className={`${followUp.block} ${styles.block}`}>BLOCK {row.block_code}</span>{timelineHref?<DirectPageLink href={timelineHref} className={styles.textLink} aria-label={`View timeline for ${row.room_no} · ${row.reference_no}`}><strong className={followUp.room}>{row.room_no}</strong><small>{row.reference_no}</small></DirectPageLink>:<><strong className={followUp.room}>{row.room_no}</strong><small>{row.reference_no}</small></>}</td>
             <td><span className={`${followUp.status} ${styles.badge} ${styles[display.tone]}`}><i aria-hidden="true"/>{display.label}</span></td>
             <td><div className={styles.progressValue}><progress max="100" value={percent} aria-label={`Room ${row.room_no} repair completion`}/><strong>{percent}%</strong></div><small>{done}/{row.defect_count} defects</small></td>
             <td>{row.maintenance_name || "—"}</td>

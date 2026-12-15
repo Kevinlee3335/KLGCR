@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { middleware } from "@/middleware";
 import { getSessionProfile } from "./auth";
 import { profileLookupHeader } from "./supabase/session";
+import { isUtmspaceCheckoutReference, utmspaceRouteAllowed } from "./utmspace-access";
 
 const mocks = vi.hoisted(() => ({
   claims: vi.fn(),
@@ -152,4 +153,45 @@ it.each([["checkout_viewer", "/checkout-summary"], ["gym_patrol", "/gym"]])("doe
   mocks.middlewareRole.mockResolvedValue({ data: { ...profile, role } });
   expect((await middleware(request("/utmspace/activity?metric=new_complaints"))).headers.get("location")).toBe("https://example.test"+home);
   expect((await middleware(request("/utmspace/defect?kind=complaint&reference=KLGCR-CMP-2026-0583&context=new_complaints"))).headers.get("location")).toBe("https://example.test"+home);
+});
+
+const checkoutDetailRef = "KLGCR-COR-0C962ED3";
+const checkoutDetailPath = `/utmspace/checkouts/${checkoutDetailRef}`;
+
+it("allows only GET/HEAD on a single canonical checkout detail path",async()=>{
+  mocks.middlewareRole.mockResolvedValue({data:{...profile,role:"utmspace_viewer"}});
+  expect(isUtmspaceCheckoutReference(checkoutDetailRef)).toBe(true);
+  for(const method of ["GET","HEAD"]){
+    const response=await middleware(new NextRequest("https://example.test"+checkoutDetailPath,{method}));
+    expect(response.headers.get("location"),method).toBeNull();
+    expect(response.headers.get("cache-control"),method).toBe("private, no-store");
+  }
+  for(const method of ["POST","PUT","PATCH","DELETE","OPTIONS"]){
+    expect((await middleware(new NextRequest("https://example.test"+checkoutDetailPath,{method}))).status,method).toBe(403);
+  }
+  for(const suffix of ["COR-0C962ED3","klgcr-cor-0c962ed3","KLGCR-COR-0C962ED","KLGCR-COR-0C962ED3A","KLGCR-COR-0C962EDX","00000000-0000-4000-8000-000000000001","KLGCR-COR-0C962ED3.json","KLGCR-COR-0C962ED3/edit","KLGCR-COR-0C962ED3%2Fedit","KLGCR-COR-0C962ED3%0A","%4BLGCR-COR-0C962ED3","KLGCR-COR-0C962ED3\n"]){
+    expect(isUtmspaceCheckoutReference(suffix),suffix).toBe(false);
+    const path=`/utmspace/checkouts/${suffix}`;
+    expect(utmspaceRouteAllowed(path,"GET"),suffix).toBe(false);
+    // A URL parser strips a literal trailing newline; test the exact helper
+    // above rather than mistaking the parser's normalized valid path for it.
+    if(!suffix.endsWith("\n"))expect((await middleware(request(path))).headers.get("location"),suffix).toBe("https://example.test/utmspace");
+  }
+  expect(utmspaceRouteAllowed(checkoutDetailPath+"/","GET")).toBe(false);
+  expect((await middleware(request("/admin/checkouts/"+checkoutDetailRef))).headers.get("location")).toBe("https://example.test/utmspace");
+});
+
+it("requires a verified active dedicated viewer for checkout detail; existing legacy viewers do not gain access",async()=>{
+  mocks.claims.mockResolvedValueOnce({data:null});
+  expect((await middleware(request(checkoutDetailPath))).headers.get("location")).toBe("https://example.test/login?next="+encodeURIComponent(checkoutDetailPath));
+  for(const state of [{is_active:false},{deleted_at:"2026-12-01"}]){
+    mocks.middlewareRole.mockResolvedValueOnce({data:{...profile,role:"utmspace_viewer",...state}});
+    expect((await middleware(request(checkoutDetailPath))).headers.get("location")).toBe("https://example.test/login?logout=1");
+  }
+  mocks.middlewareRole.mockResolvedValueOnce({data:null,error:{message:"Timed out"}});
+  expect((await middleware(request(checkoutDetailPath))).status).toBe(503);
+  for(const [role,home] of [["checkout_viewer","/checkout-summary"],["gym_patrol","/gym"]]){
+    mocks.middlewareRole.mockResolvedValueOnce({data:{...profile,role}});
+    expect((await middleware(request(checkoutDetailPath))).headers.get("location"),role).toBe("https://example.test"+home);
+  }
 });

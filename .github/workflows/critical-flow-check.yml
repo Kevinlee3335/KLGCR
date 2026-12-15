@@ -181,13 +181,19 @@ jobs:
             src/lib/utmspace-operations.test.ts \
             src/lib/utmspace-activity.database.test.ts \
             src/lib/utmspace-defect-detail.database.test.ts \
+            src/lib/utmspace-defect-timeline.database.test.ts \
             src/lib/utmspace-defect.test.ts \
+            src/lib/utmspace-defect-timeline.test.ts \
+            src/components/utmspace-status-timeline.test.tsx \
             src/app/utmspace/defect/page.test.tsx \
             src/components/complaint-form.test.tsx \
             src/lib/utmspace-activity.test.ts \
             src/app/utmspace/activity/page.test.tsx \
             src/app/utmspace/dashboard.test.tsx \
             src/lib/utmspace-checkout.database.test.ts \
+            src/lib/utmspace-checkout-timeline.database.test.ts \
+            src/lib/utmspace-checkout-timeline.test.ts \
+            'src/app/utmspace/checkouts/[reference]/page.test.tsx' \
             src/lib/auth.test.ts \
             src/lib/app-notifications.test.ts \
             'src/app/(dashboard)/admin/users/actions.test.ts' \

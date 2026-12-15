@@ -3,7 +3,9 @@ import type { ReactNode } from "react";
 import { DirectPageLink } from "@/components/direct-page-link";
 import { PriorityBadge, StatusBadge } from "@/components/phase2-ui";
 import { requireRole } from "@/lib/auth";
-import { formatDate } from "@/lib/phase2";
+import { formatDate, titleCase } from "@/lib/phase2";
+import { UtmspaceStatusTimeline } from "@/components/utmspace-status-timeline";
+import { loadUtmspaceDefectTimeline } from "@/lib/utmspace-defect-timeline";
 import { createClient } from "@/lib/supabase/server";
 import { loadUtmspaceDefect, utmspaceDefectBackHref, utmspaceDefectSelection, type UtmspaceComplaintDetail, type UtmspaceDefectRecord, type UtmspaceJobDetail } from "@/lib/utmspace-defect";
 import "./defect.css";
@@ -56,7 +58,9 @@ export default async function UtmspaceDefectPage({searchParams}:{searchParams:Pr
   // Do not resolve a record or accept a reference until the dedicated role has been verified.
   await requireRole(["utmspace_viewer"]);
   const selection=utmspaceDefectSelection(await searchParams);
-  const data=selection ? await loadUtmspaceDefect(await createClient(),selection) : null;
+  const db=selection ? await createClient() : null;
+  const data=selection && db ? await loadUtmspaceDefect(db,selection) : null;
+  const timeline=selection && db && data ? await loadUtmspaceDefectTimeline(db,selection,data) : null;
   const backHref=selection ? utmspaceDefectBackHref(selection.origin) : "/utmspace";
   const backLabel=selection?.origin.kind==="activity" ? "Back to list" : selection?.origin.kind==="jobs" ? "Back to maintenance jobs" : selection?.origin.kind==="dashboard" ? "Back to dashboard jobs" : "Back to dashboard";
   return <div className="utm-defect-page">
@@ -71,6 +75,7 @@ export default async function UtmspaceDefectPage({searchParams}:{searchParams:Pr
         <div className="utm-defect-section-head"><h3 id="utm-record-title">{data.kind==="complaint" ? "Complaint details" : "Maintenance job details"}</h3><div className="utm-defect-badges">{data.priority && <PriorityBadge value={data.priority}/>}<StatusBadge value={data.status}/></div></div>
         <dl className="utm-defect-grid"><RecordFields data={data} kind={data.kind}/></dl>
       </section>
+      <UtmspaceStatusTimeline currentStatus={titleCase(data.status)} events={timeline ?? []} unavailable={timeline===null}/>
       <section className="panel utm-defect-panel" aria-labelledby="utm-progress-title">
         <h3 id="utm-progress-title">Progress</h3>
         <dl className="utm-defect-grid">
