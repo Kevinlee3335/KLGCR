@@ -55,7 +55,7 @@ function normalizeActivityRow(value:unknown,metric:UtmspaceActivityMetric):Utmsp
   const kind=UTMSPACE_ACTIVITY_METRICS[metric].kind;
   const statuses:readonly string[]=kind === "complaint" ? complaintStatuses : kind === "job" ? jobStatuses : appointmentStatuses;
   if ((block !== "A" && block !== "B") || typeof reference !== "string" || !(reference === "Reference withheld" || /^(KLGCR-)?(CMP|JOB)-[0-9]{4}-[0-9]{4,8}$/.test(reference)) || typeof location !== "string"
-    || !(new RegExp(`^${block}\\d{3,4}(?:-[A-Z0-9]{1,3})?$`).test(location) || location === "Common area" || location === "Location withheld")
+    || !(new RegExp(`^${block}\\d{3,4}(?:-[A-Z0-9]{1,3})?$`).test(location) || location === "Common area" || location === "Location withheld" || /^Level [1-8] · Wing [AB]$/.test(location))
     || typeof category !== "string" || !visibleCategories.has(category) || typeof status !== "string" || !statuses.includes(status)
     || !nullableText(staff) || !nullableText(priority) || (priority !== null && !priorities.some(item=>item === priority))
     || !nullableTimestamp(submitted_at) || !nullableDate(scheduled_for) || !nullableTimestamp(appointment_at)

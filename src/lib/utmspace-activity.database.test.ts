@@ -41,7 +41,13 @@ it("scopes all dashboard detail lists to A/B, matches existing counts exactly, a
         (7,'KLGCR-CMP-2026-0007',3,'C101','Other','normal','new',now(),null,3,'PRIVATE DESCRIPTION','PRIVATE NAME','PRIVATE CONTACT'),
         (8,'KLGCR-CMP-2026-0008',4,'D101','Other','normal','kiv',now(),null,3,'PRIVATE DESCRIPTION','PRIVATE NAME','PRIVATE CONTACT'),
         (9,'KLGCR-CMP-2026-0009',null,'A101','Other','normal','new',now(),null,3,'PRIVATE DESCRIPTION','PRIVATE NAME','PRIVATE CONTACT'),
-        (10,'PRIVATE REFERENCE',1,'C666','PRIVATE CATEGORY','urgent','new',now(),null,null,'PRIVATE DESCRIPTION','PRIVATE NAME','PRIVATE CONTACT');
+        (10,'PRIVATE REFERENCE',1,'C666','PRIVATE CATEGORY','urgent','new',now(),null,null,'PRIVATE DESCRIPTION','PRIVATE NAME','PRIVATE CONTACT'),
+        (11,'KLGCR-CMP-2026-0011',2,'Level 3 · Wing A','Fire Safety','normal','new',now(),null,null,'PRIVATE DESCRIPTION','PRIVATE NAME','PRIVATE CONTACT'),
+        (12,'KLGCR-CMP-2026-0012',1,'level 6-wing b','Fire Safety','normal','new',now(),null,null,'PRIVATE DESCRIPTION','PRIVATE NAME','PRIVATE CONTACT'),
+        (13,'KLGCR-CMP-2026-0013',1,'Level 4 · Wing C','Fire Safety','normal','new',now(),null,null,'PRIVATE DESCRIPTION','PRIVATE NAME','PRIVATE CONTACT'),
+        (14,'KLGCR-CMP-2026-0014',2,'Level 4 · Wing A · C666','Fire Safety','normal','new',now(),null,null,'PRIVATE DESCRIPTION','PRIVATE NAME','PRIVATE CONTACT'),
+        (15,'KLGCR-CMP-2026-0015',3,'Level 3 · Wing A','Fire Safety','normal','new',now(),null,null,'PRIVATE DESCRIPTION','PRIVATE NAME','PRIVATE CONTACT'),
+        (16,'KLGCR-CMP-2026-0016',4,'Level 6 · Wing B','Fire Safety','normal','new',now(),null,null,'PRIVATE DESCRIPTION','PRIVATE NAME','PRIVATE CONTACT');
       insert into maintenance_jobs(id,job_no,block_id,room_no,category,description,assigned_to,priority,status,assigned_at,started_at,completed_at,scheduled_for) values
         (1,'KLGCR-JOB-2026-0001',1,'A101','Bathroom','PRIVATE DESCRIPTION',1,'normal','completed',now(),now(),now(),(now() at time zone 'Asia/Kuala_Lumpur')::date),
         (2,'KLGCR-JOB-2026-0002',1,'102','Electrical','PRIVATE DESCRIPTION',1,'high','in_progress',now(),now(),null,(now() at time zone 'Asia/Kuala_Lumpur')::date),
@@ -71,10 +77,11 @@ it("scopes all dashboard detail lists to A/B, matches existing counts exactly, a
         (11,13,'cancelled',(now() at time zone 'Asia/Kuala_Lumpur')::date,'10:00',2,'PRIVATE REMARKS','PRIVATE REMARKS'),
         (12,13,'confirmed',(now() at time zone 'Asia/Kuala_Lumpur')::date+1,'10:00',2,'PRIVATE REMARKS','PRIVATE REMARKS');
     `);
-    for (const filename of ["20261215070002_utmspace_operational_views", "20261215075148_utmspace_activity"]) {
+    for (const filename of ["20261215070002_utmspace_operational_views", "20261215075148_utmspace_activity", "20261215075825_utmspace_activity_level_wing"]) {
       await db.exec(readFileSync(`supabase/migrations/${filename}.sql`, "utf8"));
     }
     expect((await db.query("select utmspace_activity_category('FIRE SAFETY') fire,utmspace_activity_category('WINDOW') window_category,utmspace_activity_category('Bathroom · Door Knob') bathroom_door,utmspace_activity_category('Cleaner Common Area Report') cleaner,utmspace_activity_location('B','B123','Cleaner Common Area Report') common_location")).rows).toEqual([{fire:"Fire Safety",window_category:"Window",bathroom_door:"Door",cleaner:"Cleaning",common_location:"Common area"}]);
+    expect((await db.query("select utmspace_activity_location('A','LEVEL 8 - WING B','Fire Safety') safe,utmspace_activity_location('B','Level 3 Wing A','Fire Safety') plain,utmspace_activity_location('A','Level 9 · Wing A','Fire Safety') invalid_level,utmspace_activity_location('B','Level 3 · Wing D','Fire Safety') invalid_wing,utmspace_activity_location('A','Level 3 · Wing A · D101','Fire Safety') injection,utmspace_activity_location('C','Level 3 · Wing A','Fire Safety') block_c,utmspace_activity_location('D','Level 3 · Wing B','Fire Safety') block_d")).rows).toEqual([{safe:"Level 8 · Wing B",plain:"Level 3 · Wing A",invalid_level:"Location withheld",invalid_wing:"Location withheld",injection:"Location withheld",block_c:"Location withheld",block_d:"Location withheld"}]);
     const read = async (metric: string | null, page = 1) => (await db.query<{ result: Page }>("select utmspace_activity($1,$2) result", [metric, page])).rows[0].result;
     const assertParity = async () => {
       const metrics = (await db.query<Record<string,number|string>>("select * from utmspace_operational_metrics()")).rows[0];
@@ -86,7 +93,7 @@ it("scopes all dashboard detail lists to A/B, matches existing counts exactly, a
         for (const row of detail.rows) {
           expect(Object.keys(row).sort()).toEqual(FIELDS);
           expect(row.block).toMatch(/^[AB]$/);
-          expect(row.location).toMatch(new RegExp(`^(?:${row.block}[0-9]{3,4}(?:-[A-Z0-9]{1,3})?|Common area|Location withheld)$`));
+          expect(row.location).toMatch(new RegExp(`^(?:${row.block}[0-9]{3,4}(?:-[A-Z0-9]{1,3})?|Level [1-8] · Wing [AB]|Common area|Location withheld)$`));
           expect(row.reference).toMatch(/^(?:(?:KLGCR-)?(?:CMP|JOB)-[0-9]{4}-[0-9]{4,8}|Reference withheld)$/);
         }
         expect(JSON.stringify(detail)).not.toMatch(/PRIVATE|C STAFF|C101|C666|D101|B422|Corridor/);
@@ -98,13 +105,17 @@ it("scopes all dashboard detail lists to A/B, matches existing counts exactly, a
     await expect(read("new_complaints")).rejects.toThrow(/viewer access required/);
     await db.exec("set test.viewer='active'");
     await assertParity();
-    expect((await read("new_complaints")).total).toBe(3);
+    expect((await read("new_complaints")).total).toBe(7);
     expect((await read("new_complaints")).rows).toEqual(expect.arrayContaining([
       expect.objectContaining({reference:"Reference withheld",location:"Location withheld",category:"Other",status:"new"}),
       expect.objectContaining({reference:"KLGCR-CMP-2026-0001",location:"A101",category:"Door",status:"new"}),
+      expect.objectContaining({reference:"KLGCR-CMP-2026-0011",block:"B",location:"Level 3 · Wing A",category:"Fire Safety",status:"new"}),
+      expect.objectContaining({reference:"KLGCR-CMP-2026-0012",block:"A",location:"Level 6 · Wing B",category:"Fire Safety",status:"new"}),
+      expect.objectContaining({reference:"KLGCR-CMP-2026-0013",location:"Location withheld",category:"Fire Safety"}),
+      expect.objectContaining({reference:"KLGCR-CMP-2026-0014",location:"Location withheld",category:"Fire Safety"}),
     ]));
     const intake = await read("intake_today");
-    expect(intake.total).toBe(5);
+    expect(intake.total).toBe(9);
     expect(intake.rows).toEqual(expect.arrayContaining([expect.objectContaining({status:"closed",category:"Lighting",location:"Common area"}),expect.objectContaining({status:"rejected",category:"Other",location:"Location withheld"})]));
     const noShow = await read("tenant_not_available");
     expect(noShow.total).toBe(1);
@@ -129,8 +140,8 @@ it("scopes all dashboard detail lists to A/B, matches existing counts exactly, a
       set role authenticated;`);
     await assertParity();
     const first = await read("new_complaints"), second = await read("new_complaints",2), third = await read("new_complaints",3);
-    expect(first.total).toBe(63);expect(first.rows).toHaveLength(50);expect(second.rows).toHaveLength(13);expect(third.rows).toHaveLength(0);
-    expect(new Set([...first.rows,...second.rows].map(r=>r.reference)).size).toBe(63);
+    expect(first.total).toBe(67);expect(first.rows).toHaveLength(50);expect(second.rows).toHaveLength(17);expect(third.rows).toHaveLength(0);
+    expect(new Set([...first.rows,...second.rows].map(r=>r.reference)).size).toBe(67);
     expect(await read("tenant_not_available")).toMatchObject({total:0,rows:[]});
     await db.exec("reset role;set role service_role");
     await expect(read("new_complaints")).rejects.toThrow(/permission denied/);

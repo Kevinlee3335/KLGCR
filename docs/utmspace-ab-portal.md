@@ -20,7 +20,7 @@ data, free-text notes or photos are returned. Therefore dashboard aggregate
 counts for block-specific common-area jobs can differ from the room-only list.
 Dashboard detail lists use the exact metric predicates, including the same
 Malaysia-local day, completed intake and distinct no-show job semantics. They
-show approved references, normalized room or generic location, category,
+show approved references, normalized room, canonical Level/Wing or generic location, category,
 status, staff/priority and applicable timestamps, never resident details,
 private free text or photographs. The separate Maintenance Jobs list remains
 room defects only.

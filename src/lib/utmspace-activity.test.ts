@@ -32,6 +32,7 @@ describe("UTMSPACE dashboard detail projection",()=>{
   });
   it.each([
     {...row,block:"C"},{...row,location:"D101"},{...row,location:"A101, private note"},
+    {...row,location:"Level 3 · Wing C"},{...row,location:"Level 9 · Wing A"},{...row,location:"Level 3 · Wing A, private note"},
     {...row,reference:"unknown free text"},{...row,category:"private note"},{...row,submitted_at:"not-a-date"},
     {...row,status:"in_progress"},{...row,priority:"custom"},
   ])("fails closed for mismatches rather than transmitting unauthorized or malformed rows: %j",async value=>{
@@ -42,6 +43,10 @@ describe("UTMSPACE dashboard detail projection",()=>{
     expect(await loadUtmspaceActivity(database(null,{message:"denied"}),filters)).toBeNull();
     expect(await loadUtmspaceActivity(database({rows:[row],total:2,page:1}),filters)).toBeNull();
     expect(await loadUtmspaceActivity(database({rows:[],total:0,page:2}),filters)).toBeNull();
+  });
+  it("accepts canonical floor and wing locations only",async()=>{
+    const safe={...row,block:"B",location:"Level 6 · Wing A"};
+    expect(await loadUtmspaceActivity(database({rows:[safe],total:1,page:1}),filters)).toEqual({rows:[safe],total:1,page:1});
   });
   it("accepts paginated partial last page and explicit safe non-room aliases",async()=>{
     const db=database({rows:[{...row,location:"Common area"},{...row,block:"B",location:"Location withheld",reference:"Reference withheld"}],total:52,page:2});
