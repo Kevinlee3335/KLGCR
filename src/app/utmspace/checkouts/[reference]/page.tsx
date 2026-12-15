@@ -7,6 +7,7 @@ import {isUtmspaceCheckoutReference} from "@/lib/utmspace-access";
 import {checkoutTimelineCurrentStatus,checkoutTimelinePaintingStatus,loadUtmspaceCheckoutTimeline} from "@/lib/utmspace-checkout-timeline";
 import {formatDate} from "@/lib/phase2";
 import styles from "./checkout-timeline.module.css";
+import {CheckoutDefectDetails} from "./checkout-defect-details";
 
 export const dynamic="force-dynamic";
 export const preferredRegion="sin1";
@@ -32,6 +33,7 @@ export default async function Page({params}:{params:Promise<{reference:string}>}
         </dl>
         {data.ready&&(data.remaining_count>0||data.painting_status==="assigned"||data.painting_status==="in_progress")&&<p className="subtle" role="status">The recorded room status is Ready, but some linked work is still unfinished. The progress above shows the actual saved work status.</p>}
       </section>
+      <CheckoutDefectDetails defects={data.defects}/>
       <UtmspaceStatusTimeline currentStatus={checkoutTimelineCurrentStatus(data.current_status)} events={data.events}/>
     </>}
   </div>;

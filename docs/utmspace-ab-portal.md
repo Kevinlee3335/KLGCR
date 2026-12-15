@@ -41,7 +41,9 @@ history and recorded lifecycle dates are used; private notes, evidence, actor
 identities and internal procurement details are not returned. An earlier
 completion never overrides the authoritative current status after a reopen.
 If a metric record no longer matches the selected list, its existing context
-guard still applies.
+guard still applies. The lower duplicate Progress panel and job Related
+Complaint panel are omitted; meaningful nonduplicate scheduled dates remain
+in the principal details, and complaint appointment/linked-job details remain.
 
 Current-batch checkout status and progress use the same authoritative records,
 repair/cleaning/painting classification and pending-material override as
@@ -49,7 +51,16 @@ management. In the Check-out Progress Table the room/reference links to the
 exact current-batch A/B checkout record and its read-only status timeline.
 Repair, painting, housekeeping and readiness use current source statuses and
 recorded workflow history, not inferred dated milestones. Missing dates remain
-unrecorded and work that is not required is not labelled completed. The A/B summary uses the existing summary renderer/projection
+unrecorded and work that is not required is not labelled completed. Each room
+also shows its individual recorded defect register (including cleaning and
+UTMSPACE reference-only items). Item wording uses the approved operational
+projection; unknown or unapproved free text is withheld without hiding the item
+or its status. Repair completion follows actual stored item state. Cleaning
+completion follows the same effective room-cleaning rule as Admin, with no
+invented item completion date. UTMSPACE reference-only findings remain separate
+from KLG repair counts and are not asserted to be completed. The existing
+checkout timeline RPC, current-batch A/B restrictions and automatic refresh
+apply to this register as well. The A/B summary uses the existing summary renderer/projection
 without C/D navigation, editing, source photo or record-detail links.
 The UTMSPACE summary uses the full available workspace beside the navigation,
 with a route-specific, read-only wide matrix layout at desktop widths and

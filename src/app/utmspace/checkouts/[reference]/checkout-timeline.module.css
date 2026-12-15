@@ -9,3 +9,43 @@
 .stages small {display:block;margin-top:5px;font-size:.8rem;color:#746c60}
 @media(max-width:850px){.stages {grid-template-columns:repeat(2,minmax(0,1fr));}}
 @media(max-width:400px){.stages {gap:8px}.stages>div{padding:10px}.stages dt{font-size:.68rem}.stages dd{font-size:.86rem}}
+.defectsPanel {min-width:0;padding:22px}
+.defectsHeading {display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px 12px;margin-bottom:14px}
+.defectsHeading h3 {font-size:17px;margin:0}
+.defectsHeading>span {font-size:.82rem;color:#746c60}
+.defectCounts {display:flex;flex-wrap:wrap;gap:8px;margin:0 0 16px}
+.defectCounts>div {display:flex;align-items:center;justify-content:space-between;gap:10px;min-width:104px;background:#faf7ee;border:1px solid #e3dccb;border-radius:8px;padding:8px 12px}
+.defectCounts dt {font-size:.8rem;color:#70654f}
+.defectCounts dd {margin:0;font-weight:750;font-size:1rem;color:#2a261d}
+.defectColumns,.defectRow {display:grid;grid-template-columns:minmax(0,2.1fr) minmax(0,1fr) minmax(0,1fr) minmax(0,1.1fr);gap:12px;align-items:start}
+.defectColumns {background:#faf8f2;color:#746c60;padding:11px 12px;border-top:1px solid #e3dccb;border-bottom:1px solid #e3dccb;font-size:.74rem;font-weight:650}
+.defectItems {padding:0;margin:0;list-style:none}
+.defectItems>li {border-bottom:1px solid #e7e3da;padding:13px 12px;min-width:0}
+.defectRow {margin:0;line-height:1.45}
+.defectRow>div {min-width:0}
+.defectRow dt {position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.defectRow dd {font-size:.86rem;margin:0;overflow-wrap:anywhere;min-width:0}
+.defectDescription dd {font-weight:650;color:#252319}
+.defectStatus {display:inline-block;border-radius:12px;padding:5px 9px;font-size:.73rem;font-weight:700;line-height:1.35;max-width:100%;overflow-wrap:anywhere}
+.defectCompleted {background:#dcefe3;color:#165e3f}
+.defectPending {background:#f4e7c5;color:#805c16}
+.defectReference {background:#eae7df;color:#5e584a}
+.defectNote {font-size:.78rem;color:#746c60;margin:12px 0 0;line-height:1.45}
+.defectsPanel>p:last-child {margin-bottom:0}
+@media(max-width:900px){
+  .defectsPanel {padding:16px}
+  .defectColumns {display:none}
+  .defectItems {display:grid;gap:10px}
+  .defectItems>li {border:1px solid #e4ddcb;border-radius:9px;padding:12px}
+  .defectRow {grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 14px}
+  .defectRow dt {position:static;width:auto;height:auto;padding:0;margin:0 0 4px;overflow:visible;clip-path:none;white-space:normal;font-size:.72rem;color:#746c60}
+  .defectDescription {grid-column:1/-1}
+  .defectDescription dt {position:absolute;width:1px;height:1px;margin:-1px;overflow:hidden;clip-path:inset(50%)}
+  .defectDescription dd {font-size:.98rem}
+  .defectRow>div:last-child {grid-column:1/-1}
+}
+@media(max-width:380px){
+  .defectCounts {gap:6px}
+  .defectCounts>div {min-width:0;flex:1 1 calc(50% - 6px);padding:8px 9px}
+  .defectRow {gap:8px 10px}
+}

@@ -1,10 +1,20 @@
+import {readFileSync} from "node:fs";
+import {resolve} from "node:path";
 import {describe,it,expect,vi} from "vitest";
 import {checkedUtmspaceCheckoutTimeline,loadUtmspaceCheckoutTimeline,utmspaceCheckoutTimelineHref} from "./utmspace-checkout-timeline";
+import {isUtmspaceCheckoutDefectTitle,utmspaceCheckoutDefectTitlePatterns} from "./utmspace-checkout-defect-titles";
 const reference="KLGCR-COR-0123ABCD";
+const completedAt="2026-12-13T02:00:00Z";
+const repair={description:"Wall damp",work_scope:"painting",status:"completed",completed_at:completedAt,completion_basis:"defect_record"};
+const cleaning={description:"Floor dirty",work_scope:"housekeeping",status:"completed",completed_at:null,completion_basis:"room_cleaning"};
+const pending={description:"Study light missing",work_scope:"maintenance",status:"pending",completed_at:null,completion_basis:null};
+const referenceItem={description:"Chair missing",work_scope:"utmspace_reference",status:"reference_only",completed_at:null,completion_basis:null};
+const notRequired={description:"No Defect",work_scope:"none",status:"not_required",completed_at:null,completion_basis:null};
 const fixture={
-  reference,block:"A",room:"A101",current_status:"ready_for_occupancy",repair_count:1,remaining_count:0,
+  reference,block:"A",room:"A108",current_status:"ready_for_occupancy",repair_count:1,remaining_count:0,
   maintenance_status:"Completed",cleaning_status:"Completed",painting_status:null,ready:true,
-  ready_at:"2026-12-13T02:00:00Z",events:[{label:"Ready for Occupancy",at:"2026-12-13T02:00:00+00:00"}],
+  ready_at:completedAt,events:[{label:"Ready for Occupancy",at:"2026-12-13T02:00:00+00:00"}],
+  defects:[repair,cleaning,referenceItem,notRequired],
 };
 describe("UTMSPACE checkout timeline boundary",()=>{
   it("links only exact canonical refs and rejects other paths",()=>{
@@ -20,10 +30,40 @@ describe("UTMSPACE checkout timeline boundary",()=>{
       {...fixture,events:[{label:"Repair work completed",at:"2026-12-13T02:00:00Z private"}]},
     ]) expect(checkedUtmspaceCheckoutTimeline(data,reference)).toBeNull();
   });
-  it("whitelists known events and never copies private fields",()=>{
-    const result=checkedUtmspaceCheckoutTimeline({...fixture,notes:"private",events:[{label:"Painting completed",at:null,actor:"private"}]},reference);
+  it("whitelists known events and defect fields and never copies private fields",()=>{
+    const result=checkedUtmspaceCheckoutTimeline({...fixture,notes:"private",
+      events:[{label:"Painting completed",at:null,actor:"private"}],
+      defects:[{...repair,notes:"private note",photo_url:"private evidence"},cleaning,referenceItem,notRequired]},reference);
     expect(result?.events).toEqual([{label:"Painting completed",at:null}]);
+    expect(result?.defects).toEqual(fixture.defects);
     expect(JSON.stringify(result)).not.toContain("private");
+  });
+  it("does not fabricate missing item completion dates, accepts pending repair/cleaning and explicit withheld title rows",()=>{
+    const data={...fixture,current_status:"rectification",ready:false,ready_at:null,repair_count:2,remaining_count:1,cleaning_status:"Not handed to cleaning",
+      defects:[{...repair,completed_at:null},pending,{...cleaning,status:"pending",completion_basis:null,description:"Defect title withheld"},referenceItem]};
+    expect(checkedUtmspaceCheckoutTimeline(data,reference)?.defects).toEqual(data.defects);
+  });
+  it.each([
+    {...fixture,defects:undefined}, {...fixture,defects:[]},{...fixture,defects:null},
+    {...fixture,defects:[{...repair,description:"Wall damp private tenant phone"},...fixture.defects.slice(1)]},
+    {...fixture,defects:[{...repair,work_scope:"internal"},...fixture.defects.slice(1)]},
+    {...fixture,defects:[{...repair,status:"finished"},...fixture.defects.slice(1)]},
+    {...fixture,defects:[{...repair,completion_basis:null},...fixture.defects.slice(1)]},
+    {...fixture,defects:[{...repair,completion_basis:"room_cleaning",completed_at:null},...fixture.defects.slice(1)]},
+    {...fixture,defects:[repair,{...cleaning,completed_at:completedAt},referenceItem,notRequired]},
+    {...fixture,ready:false,ready_at:null},
+    {...fixture,defects:[repair,cleaning,{...referenceItem,status:"completed",completion_basis:"defect_record"},notRequired]},
+    {...fixture,defects:[repair,cleaning,{...referenceItem,completed_at:completedAt},notRequired]},
+    {...fixture,defects:[repair,cleaning,referenceItem,{...notRequired,status:"pending"}]},
+    {...fixture,defects:[{...repair,completed_at:"2026-12-13"},cleaning,referenceItem,notRequired]},
+    {...fixture,defects:[{...pending,completed_at:completedAt},cleaning,referenceItem,notRequired]},
+    {...fixture,repair_count:2}, {...fixture,remaining_count:1},
+  ])("rejects incomplete, impossible, unapproved, or out-of-sync defect projection %j",data=>{
+    expect(checkedUtmspaceCheckoutTimeline(data,reference)).toBeNull();
+  });
+  it("accepts a real zero-item room and retains its history",()=>{
+    const data={...fixture,room:"A101",repair_count:0,remaining_count:0,maintenance_status:"No repair defects recorded",defects:[]};
+    expect(checkedUtmspaceCheckoutTimeline(data,reference)).toEqual(data);
   });
   it("invalid selections perform no read, legitimate selection is a single exact RPC",async()=>{
     const rpc=vi.fn().mockResolvedValue({data:fixture,error:null});
@@ -32,5 +72,13 @@ describe("UTMSPACE checkout timeline boundary",()=>{
     expect(rpc).not.toHaveBeenCalled();
     expect(await loadUtmspaceCheckoutTimeline(db,reference)).toMatchObject(fixture);
     expect(rpc).toHaveBeenCalledExactlyOnceWith("utmspace_checkout_timeline",{p_reference:reference});
+  });
+  it("matches the exact SQL positive title vocabulary and rejects unknown or private text",()=>{
+    const sql=readFileSync(resolve(process.cwd(),"supabase/migrations/20261215090003_utmspace_checkout_defect_register.sql"),"utf8");
+    expect([...sql.matchAll(/title ~\* '([^']+)'/g)].map(match=>match[1])).toEqual([...utmspaceCheckoutDefectTitlePatterns]);
+    for(const title of ["Floor dirty","wall damp","Cobwebs on ceiling","Toilet dirty","study light missing","Defect title withheld","Room · Door Handle · Loose","No Defect","Chair · UTMSPACE · Missing · Qty 1","Chair missing (Qty 1; expected 2, present 1)","Room Ceiling · Moldy · Qty 1"])
+      expect(isUtmspaceCheckoutDefectTitle(title)).toBe(true);
+    for(const title of ["Chair missing, student phone 12345","Floor dirty\n","Floor dirty  ","Private resident contact","Room · Door Handle · private note","Chair · UTMSPACE · Missing · Qty 123456","Chair · UTMSPACE · Missing · Qty 1 private remark","A101","",null])
+      expect(isUtmspaceCheckoutDefectTitle(title)).toBe(false);
   });
 });
