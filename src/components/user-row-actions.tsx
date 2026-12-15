@@ -10,6 +10,7 @@ const roles = [
   ["cleaner", "Cleaner / Housekeeping"],
   ["management_viewer", "Management Viewer"],
   ["gym_patrol", "Gym Patrol (Read only)"],
+  ["utmspace_viewer", "UTMSPACE Block A & B (Read only)"],
   ["checkout_viewer", "UTMSPACE Summary (Read only)"],
 ] as const;
 

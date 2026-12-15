@@ -39,7 +39,7 @@ const schema = z.object({
   username: z.string().trim().toLowerCase().regex(/^[a-z0-9._-]{3,30}$/),
   email: z.string().trim().toLowerCase().email().or(z.literal("")),
   password: z.string().min(10),
-  role: z.enum(["admin", "maintenance_staff", "cleaner", "management_viewer", "gym_patrol", "checkout_viewer"]),
+  role: z.enum(["admin", "maintenance_staff", "cleaner", "management_viewer", "gym_patrol", "checkout_viewer", "utmspace_viewer"]),
 });
 
 export async function createUser(
@@ -60,6 +60,7 @@ export async function createUser(
 
   try {
     const admin = adminClient();
+    if (parsed.data.role === "utmspace_viewer" && parsed.data.email) return { error: "UTMSPACE viewer accounts use a username without a business email." };
     const { data: created, error } = await admin.auth.admin.createUser({
       email: parsed.data.email || `${crypto.randomUUID()}@users.klgcr.invalid`,
       password: parsed.data.password,
@@ -88,7 +89,7 @@ export async function createUser(
       return { error: profileError.message };
     }
 
-    const blocks = [...new Set(data.getAll("blocks").map(String))].filter(code => ["A", "B", "C", "D"].includes(code));
+    const blocks = parsed.data.role === "utmspace_viewer" ? [] : [...new Set(data.getAll("blocks").map(String))].filter(code => ["A", "B", "C", "D"].includes(code));
     if (blocks.length) {
       const { data: blockRows, error: blocksError } = await admin
         .from("blocks")
@@ -115,7 +116,7 @@ export async function createUser(
   }
 }
 
-const roleSchema = z.enum(["admin", "maintenance_staff", "cleaner", "management_viewer", "gym_patrol", "checkout_viewer"]);
+const roleSchema = z.enum(["admin", "maintenance_staff", "cleaner", "management_viewer", "gym_patrol", "checkout_viewer", "utmspace_viewer"]);
 
 export async function updateUserRole(data: FormData) {
   const actor = await requireRole(["admin"]);
@@ -134,7 +135,7 @@ export async function updateUserRole(data: FormData) {
 
   const { error } = await admin
     .from("profiles")
-    .update({ role: parsedRole.data, daily_task_category: resolveDailyTaskCategory({ ...target, role: parsedRole.data }) })
+    .update({ role: parsedRole.data, daily_task_category: parsedRole.data === "utmspace_viewer" ? null : resolveDailyTaskCategory({ ...target, role: parsedRole.data }) })
     .eq("id", id);
   if (error) throw new Error(error.message);
 

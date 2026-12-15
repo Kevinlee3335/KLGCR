@@ -1,0 +1,71 @@
+.utm-portal {
+  display: grid;
+  grid-template-columns: 230px minmax(0, 1fr);
+  min-height: 100dvh;
+  background: #f3f0e7;
+}
+.utm-sidebar {
+  background: #181812;
+  color: #e5e0d4;
+  padding: 24px 18px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  position: sticky;
+  top: 0;
+  height: 100dvh;
+}
+.utm-brand {border-bottom: 1px solid #38362a;padding-bottom:18px;}
+.utm-brand img {display:block;width:100%;height:auto;max-width:224px;}
+.utm-brand div {margin-top:12px;font-size:.78rem;font-weight:700;letter-spacing:.1em;color:#cfa950;}
+.utm-nav {display:flex;flex-direction:column;gap:5px}
+.utm-nav a {display:flex;align-items:center;gap:12px;min-height:45px;padding:10px 12px;border:1px solid transparent;border-radius:9px;font-size:.86rem;font-weight:700;color:#e3ded4;}
+.utm-nav a:hover,.utm-nav a:focus-visible {background:#302d23;}
+.utm-nav a[aria-current=page] {border-color:#7e6635;background:#38301d;color:#f5d384;}
+.utm-nav a svg {flex:none;}
+.utm-account {margin-top:auto;border-top:1px solid #38362a;padding-top:16px;display:flex;flex-direction:column;gap:6px;}
+.utm-account strong {font-size:.82rem;color:white;}
+.utm-account span {font-size:.75rem;color:#bcb7a8;}
+.utm-account a {font-size:.8rem;margin-top:8px;text-decoration:underline;text-underline-offset:3px;}
+.utm-main {min-width:0;}
+.utm-header {display:flex;align-items:center;justify-content:space-between;min-height:66px;padding:14px 28px;background:#fffdf9;border-bottom:1px solid #e2ddcb;gap:12px;}
+.utm-header>div:first-child {display:flex;flex-direction:column;gap:3px;}
+.utm-header>div:first-child span {font-size:.67rem;letter-spacing:.09em;text-transform:uppercase;color:#716a59;}
+.utm-header>div:first-child strong {font-size:1rem;}
+.utm-header-right {display:flex;gap:12px;align-items:center;flex-wrap:wrap;justify-content:flex-end;}
+.utm-header-right time {font-size:.8rem;color:#726b60;}
+.utm-scope {display:inline-flex;padding:6px 12px;border-radius:999px;background:#f6edd6;border:1px solid #e7d4a1;color:#745518;font-size:.75rem;font-weight:700;white-space:nowrap;}
+.utm-content {max-width:1600px;width:100%;min-width:0;margin:0 auto;padding:26px clamp(16px,3vw,40px) 48px;}
+.utm-content .table-wrap,.utm-content .table-scroll {max-width:100%;overflow-x:auto;}
+.utm-content .panel {min-width:0;}
+@media(max-width:800px){
+  .utm-portal {grid-template-columns:minmax(0,1fr);}
+  .utm-sidebar {position:static;height:auto;padding:12px 14px;gap:12px;}
+  .utm-brand {padding:0;border:0;display:flex;align-items:center;gap:12px;justify-content:space-between;}
+  .utm-brand img {max-width:175px;}
+  .utm-brand div {margin:0;}
+  .utm-nav {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px;}
+  .utm-nav a {font-size:.8rem;min-height:44px;padding:8px 10px;gap:7px;}
+  .utm-account {display:flex;flex-direction:row;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:10px;padding-top:8px;margin-top:0;}
+  .utm-account span {margin-right:auto;}
+  .utm-account strong {font-size:.75rem;}
+  .utm-account a {margin-top:0;}
+  .utm-account form {margin-top:0!important;}
+  .utm-account .button {min-height:38px;padding:6px 12px;}
+  .utm-header {padding:12px 16px;}
+  .utm-header-right time {display:none;}
+  .utm-content {padding:18px 14px 32px;}
+}
+/* Keep the four-tab portal responsive independently from the internal admin shell. */
+.utm-content .admin-kpis {grid-template-columns:repeat(auto-fit,minmax(180px,1fr));overflow:visible;}
+.utm-content .filter-bar {flex-wrap:wrap;}
+.utm-content .filter-bar > * {min-width:0;max-width:100%;}
+.utm-content .filter-bar input:first-child {min-width:min(220px,100%);}
+.utm-content .desktop-table {overflow-x:auto;}
+@media(max-width:520px){
+  .utm-content .admin-kpis {grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;}
+  .utm-content .kpi-card {padding:12px;gap:9px;min-height:104px;flex-direction:column;}
+  .utm-content .kpi-title {min-height:0;}
+  .utm-content .kpi-card strong {font-size:1.65rem!important;}
+  .utm-content .command-welcome {flex-wrap:wrap;}
+}

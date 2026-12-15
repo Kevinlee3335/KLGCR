@@ -173,5 +173,18 @@ jobs:
             'src/app/(dashboard)/staff/checkouts/page.test.tsx' \
             'src/app/(dashboard)/staff/checkouts/[id]/page.test.tsx' \
             'src/app/(dashboard)/staff/checkouts/[id]/room-sections.test.tsx'
+      - name: Check UTMSPACE Block A & B isolation and read-only portal
+        run: |
+          npm test -- --maxWorkers=2 --testTimeout=120000 \
+            src/lib/utmspace-viewer.database.test.ts \
+            src/lib/utmspace-operations.database.test.ts \
+            src/lib/utmspace-operations.test.ts \
+            src/lib/utmspace-checkout.database.test.ts \
+            src/lib/auth.test.ts \
+            src/lib/app-notifications.test.ts \
+            'src/app/(dashboard)/admin/users/actions.test.ts' \
+            src/components/utmspace-checkout-progress.test.tsx \
+            src/app/utmspace/portal-navigation.test.tsx \
+            src/app/utmspace/summary/page.test.tsx
       - name: Build production application
         run: npm run build
