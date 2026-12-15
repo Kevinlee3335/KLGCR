@@ -39,8 +39,40 @@ a.l{color:var(--wn);text-decoration:underline;cursor:pointer}
 .matrix .group-end{border-right:2px solid var(--group-line)}
 .matrix tbody tr:last-child .matrix-group{border-bottom:2px solid var(--group-line)}
 @media print{.matrix .matrix-category-title{print-color-adjust:exact;-webkit-print-color-adjust:exact}}
+/* Compact, wide matrix only when explicitly embedded in the UTMSPACE read-only Summary. */
+.utmspace-summary-wide body{font-size:14px}
+.utmspace-summary-wide main{max-width:none;padding:8px 8px 12px}
+.utmspace-summary-wide header{padding:6px 10px}
+.utmspace-summary-wide h1{font-size:14px}
+.utmspace-summary-wide header nav{font-size:13px}
+.utmspace-summary-wide main h3{font-size:16px;margin:12px 0 7px}
+.utmspace-summary-wide .row{gap:6px}
+.utmspace-summary-wide .row button,.utmspace-summary-wide .row input,.utmspace-summary-wide .row select{padding:7px 9px}
+.utmspace-summary-wide .st{gap:6px;margin-top:8px!important;margin-bottom:8px}
+.utmspace-summary-wide .st div{padding:7px 9px;border-radius:9px}
+.utmspace-summary-wide .st b{font-size:18px}
+.utmspace-summary-wide .st span{font-size:11px}
+.utmspace-summary-wide p.note{font-size:13px;line-height:1.35;margin:7px 0}
+.utmspace-summary-wide .matrix-wrap{padding:4px 5px}
+.utmspace-summary-wide .matrix{min-width:1050px;font-size:13px}
+.utmspace-summary-wide .matrix th{font-size:12px}
+.utmspace-summary-wide .matrix thead tr:first-child th:first-child{width:54px}
+.utmspace-summary-wide .matrix thead tr:first-child th:nth-child(2){width:36px}
+.utmspace-summary-wide .matrix thead tr:first-child th:nth-last-child(2){width:54px}
+.utmspace-summary-wide .matrix thead tr:first-child th:last-child{width:68px}
+.utmspace-summary-wide .matrix .matrix-category-title{padding:7px 2px}
+.utmspace-summary-wide .matrix thead tr:nth-child(2) th{height:108px}
+.utmspace-summary-wide .matrix thead tr:nth-child(2) th span{max-height:105px}
+.utmspace-summary-wide .matrix td{height:36px;padding:4px 1px}
+.utmspace-summary-wide .imported-report-link{min-height:28px;padding:3px 5px;font-size:11px}
+@media(max-width:620px){
+ .utmspace-summary-wide .row>*{min-height:44px;font-size:16px}
+ .utmspace-summary-wide .matrix td{height:44px}
+ .utmspace-summary-wide .imported-report-link{min-height:40px}
+}
 </style><header><h1>🏨 KLG defect Inspector<br><small style="font-weight:400;color:var(--mu)">Block A &amp; B · Furniture &amp; defect Checklist</small></h1><nav id="nv"></nav></header><main id="m"></main><div id="t"></div><script src="/checkout-imported-reports.js"></script><script>
 const SUMMARY_ONLY=new URLSearchParams(location.search).get("summary")==="1";
+if(SUMMARY_ONLY&&new URLSearchParams(location.search).get("layout")==="wide")document.documentElement.classList.add("utmspace-summary-wide");
 window.addEventListener("message",event=>{if(event.origin!==window.location.origin||event.source!==window.parent)return;if(event.data?.type==="klg-inspection-records"&&Array.isArray(event.data.records)){mergeSubmitted(event.data.records,event.data.importedReports);render()}if(event.data?.type==="klg-inspection-unlock")window.inspectionSubmitting=false;if(event.data?.type==="klg-inspection-saved"){cur=null;tab="ins";render()}});
 
 function alert(message){let old=document.getElementById('notice');if(old)old.remove();let overlay=document.createElement('div');overlay.id='notice';overlay.className='md';let box=document.createElement('div'),title=document.createElement('h3'),body=document.createElement('p'),close=document.createElement('button');title.textContent='Inspection';body.textContent=message;body.style.whiteSpace='pre-line';close.textContent='OK';close.className='p';close.onclick=()=>overlay.remove();box.append(title,body,close);overlay.append(box);document.body.append(overlay)}

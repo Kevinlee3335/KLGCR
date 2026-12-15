@@ -5,11 +5,15 @@ import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
 
 const helper = readFileSync("public/checkout-imported-reports.js", "utf8");
-function setup(blocks = "AB", staff = false, summaryOnly = false) {
+function setup(blocks = "AB", staff = false, summaryOnly = false, wide = false) {
   let html = readFileSync(`public/checkout-${blocks.toLowerCase()}-inspection.html`, "utf8")
     .replace(/<script(?: defer)? src="\/checkout-imported-reports.js"><\/script>/, () => `<script>${helper}</script>`);
   if (blocks === "CD") html = html.replace('<script defer src="/checkout-cd-inspection.js"></script>', () => `<script>${readFileSync("public/checkout-cd-inspection.js", "utf8")}</script>`);
-  const dom = new JSDOM(html, { url: `https://example.org/checkout-${blocks.toLowerCase()}-inspection.html${summaryOnly ? "?summary=1" : staff ? "?lang=ms" : ""}`, runScripts: "dangerously", beforeParse(w: Window & typeof globalThis) { w.structuredClone = structuredClone; } });
+  const params = new URLSearchParams();
+  if (summaryOnly) params.set("summary", "1");
+  else if (staff) params.set("lang", "ms");
+  if (wide) params.set("layout", "wide");
+  const dom = new JSDOM(html, { url: `https://example.org/checkout-${blocks.toLowerCase()}-inspection.html${params.size ? "?" + params : ""}`, runScripts: "dangerously", beforeParse(w: Window & typeof globalThis) { w.structuredClone = structuredClone; } });
   return { dom, w: dom.window };
 }
 function source(roomNo = "B101", n = 1, index = 1) {
@@ -203,3 +207,25 @@ it('filters the actual AB Summary input event and retains focus after rerender',
   expect(w.document.activeElement).toBe(w.document.querySelector('input[aria-label="Search room"]'));
  }finally{dom.window.close();}
 });
+
+it("opts into the wide AB read-only matrix without changing the normal summary, admin or CD inspector", () => {
+  for (const [blocks, summaryOnly, wide, expected] of [
+    ["AB", true, true, true],
+    ["AB", true, false, false],
+    ["AB", false, true, false],
+    ["CD", true, true, false],
+  ] as const) {
+    const { dom, w } = setup(blocks, false, summaryOnly, wide);
+    try {
+      expect(w.document.documentElement.classList.contains("utmspace-summary-wide")).toBe(expected);
+      if (expected) {
+        render(w, "AB", [], [{...source("B101"),roomStatus:"ready_for_occupancy"}], "B101");
+        expect(w.document.querySelector(".matrix thead").textContent).toContain("Done %");
+        expect(w.document.querySelector(".matrix tbody").textContent).toContain("100%");
+        expect(w.document.querySelector("#nv").textContent).toBe("Summary · View only");
+        expect(w.document.querySelector(".imported-defect-link,input[type=file]")).toBeNull();
+        expect(w.localStorage.length).toBe(0);
+      }
+    } finally { dom.window.close(); }
+  }
+}, 15000);

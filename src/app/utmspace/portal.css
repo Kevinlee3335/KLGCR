@@ -69,3 +69,23 @@
   .utm-content .kpi-card strong {font-size:1.65rem!important;}
   .utm-content .command-welcome {flex-wrap:wrap;}
 }
+/* Entire dashboard tile is a keyboard-operable, on-demand detail link. */
+.utm-content .utm-kpi-link {cursor:pointer;text-decoration:none;padding-right:26px;}
+.utm-content .utm-kpi-link .kpi-arrow {opacity:.72;}
+.utm-content .utm-kpi-link:hover,.utm-content .utm-kpi-link:focus-visible {border-color:#b78b36;}
+.utm-content .utm-kpi-link:focus-visible {outline:2px solid #906823;outline-offset:3px;}
+.utm-content .utm-kpi-link:active {background:#faf5e8;}
+.utm-activity-head {flex-wrap:wrap;gap:14px;}
+.utm-activity-back {display:inline-flex;align-items:center;gap:7px;white-space:nowrap;}
+.utm-activity-table .table {min-width:800px;}
+.utm-activity-table .table td {vertical-align:top;}
+.utm-activity-reference {color:#80651d;overflow-wrap:anywhere;}
+.utm-activity-mobile .record-head {flex-wrap:wrap;align-items:flex-start;}
+.utm-activity-mobile .record-card dl {display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.4fr);gap:9px 12px;margin:14px 0 0;font-size:.85rem;}
+.utm-activity-mobile .record-card dt {color:#746c60;}
+.utm-activity-mobile .record-card dd {margin:0;overflow-wrap:anywhere;}
+@media(max-width:520px){
+  .utm-content .utm-kpi-link {padding:12px 12px 23px;}
+  .utm-activity-head .utm-activity-back {width:auto;}
+  .utm-content .pagination {flex-wrap:wrap;}
+}
