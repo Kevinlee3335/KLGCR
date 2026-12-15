@@ -14,8 +14,8 @@ describe("UTMSPACE external navigation", () => {
     expect(screen.getByRole("link", {name:"Maintenance Jobs"}).getAttribute("aria-current")).toBe("page");
     expect(screen.queryByText(/inventory|rental|membership|Block C|Block D/i)).toBeNull();
   });
-  it("keeps the Dashboard active while reading a dashboard metric without adding a fifth nav destination", () => {
-    path.current = "/utmspace/activity";
+  it.each(["/utmspace/activity","/utmspace/defect"])("keeps the Dashboard active while reading %s without adding a fifth nav destination", (detailPath) => {
+    path.current = detailPath;
     render(<PortalNavigation/>);
     expect(screen.getAllByRole("link")).toHaveLength(4);
     expect(screen.getByRole("link", {name:"Dashboard"})).toHaveAttribute("aria-current", "page");

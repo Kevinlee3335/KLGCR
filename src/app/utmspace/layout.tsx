@@ -35,7 +35,7 @@ export default async function Layout({ children }: { children: React.ReactNode }
         <div className="utm-header-right"><time>{date}</time><span className="utm-scope">Block A &amp; B only</span></div>
       </header>
       <div className="utm-content">
-        <SummaryRefresh />
+        <SummaryRefresh automaticOnly />
         {children}
       </div>
     </main>

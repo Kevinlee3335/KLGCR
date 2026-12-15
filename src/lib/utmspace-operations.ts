@@ -23,8 +23,12 @@ export type UtmspaceJobFilters = {
 };
 export const UTMSPACE_JOB_PAGE_SIZE = 50;
 
+const jobFilterKeys = ["block","status","priority","date","sort","staff","search","page"] as const;
+export type UtmspaceJobsPath = "/utmspace" | "/utmspace/jobs";
+
 export function utmspaceJobFilters(params: Record<string, string | string[] | undefined>): UtmspaceJobFilters | null {
-  if (["block","status","priority","date","sort","staff","search","page"].some(key => Array.isArray(params[key]))) return null;
+  if (Object.keys(params).some(key => !jobFilterKeys.some(allowed => allowed === key))
+    || jobFilterKeys.some(key => Array.isArray(params[key]))) return null;
   const one = (key: string) => typeof params[key] === "string" ? params[key].trim() : "";
   const block = one("block").toUpperCase(), status = one("status"), priority = one("priority");
   const date = one("date"), sort = one("sort") || "newest";
@@ -34,7 +38,9 @@ export function utmspaceJobFilters(params: Record<string, string | string[] | un
     || (date && (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(Date.parse(date))
       || new Date(date).toISOString().slice(0, 10) !== date))
     || (sort !== "newest" && sort !== "room")) return null;
-  const page = Math.min(100000, Math.max(1, Math.trunc(Number(one("page"))) || 1));
+  const pageValue = one("page");
+  if (pageValue && (!/^[1-9]\d{0,5}$/.test(pageValue) || Number(pageValue) > 100000)) return null;
+  const page = pageValue ? Number(pageValue) : 1;
   return { block, status, search: one("search").slice(0,120), staff: one("staff").slice(0,160), priority, date, sort, page };
 }
 
@@ -52,11 +58,11 @@ export async function loadUtmspaceJobs(db: Client, filters: UtmspaceJobFilters):
   return error || !data ? null : data as UtmspaceJobResult;
 }
 
-export function utmspaceJobsHref(filters: UtmspaceJobFilters, page: number) {
+export function utmspaceJobsHref(filters: UtmspaceJobFilters, page: number, path: UtmspaceJobsPath = "/utmspace/jobs") {
   const params = new URLSearchParams();
   for (const [key, value] of Object.entries(filters)) {
     if (value && key !== "page") params.set(key,String(value));
   }
   params.set("page", String(page));
-  return `/utmspace/jobs?${params}`;
+  return `${path}?${params}${path === "/utmspace" ? "#maintenance-jobs" : ""}`;
 }
