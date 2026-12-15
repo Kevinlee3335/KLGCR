@@ -25,6 +25,13 @@ describe("UTMSPACE checkout viewer",()=>{
     fireEvent.change(screen.getByRole("searchbox"),{target:{value:"C101"}});
     expect(screen.getByText("No rooms match your search or filters.")).toBeInTheDocument();
   },30_000);
+  it("uses the exact scoped checkout reference for a read-only timeline link",()=>{
+    const reference_no="KLGCR-COR-0123ABCD";
+    render(<UTMCheckoutProgress rows={[row("A109","A",{reference_no}),row("B205","B")]} pendingReferences={[]}/>);
+    expect(screen.getByRole("link",{name:`View timeline for A109 · ${reference_no}`})).toHaveAttribute("href",`/utmspace/checkouts/${reference_no}`);
+    expect(screen.getAllByRole("link")).toHaveLength(1);
+    expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
+  });
   it("only shows approved dashboard cards and no internal destinations, even if pending material is nonzero",()=>{
     const report:CheckoutStatusReport={date:"2026-12-15",total:3,ready:1,ready_today:0,maintenance_completed:1,maintenance_today:0,pending_material:1,cleaner_completed:1,cleaner_today:0,cleaner_in_progress:0,rooms:[]};
     render(<CheckoutStatusDashboard cardsOnly report={report} sources={[]}/>);

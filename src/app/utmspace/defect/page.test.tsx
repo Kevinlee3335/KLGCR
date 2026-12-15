@@ -1,4 +1,4 @@
-import { render,screen } from "@testing-library/react";
+import { render,screen,within } from "@testing-library/react";
 import { beforeEach,describe,expect,it,vi } from "vitest";
 const mocks=vi.hoisted(()=>({requireRole:vi.fn(),rpc:vi.fn()}));
 vi.mock("@/lib/auth",()=>({requireRole:mocks.requireRole}));
@@ -13,7 +13,7 @@ const data={...job,kind:"job",submitted_at:null,linked_complaint:{...complaint,r
 const params={kind:"job",reference:jobNo,context:"maintenance_jobs"};
 const page=(param:Record<string,string|string[]|undefined>=params)=>Page({searchParams:Promise.resolve(param)});
 
-beforeEach(()=>{vi.clearAllMocks();mocks.requireRole.mockResolvedValue({});});
+beforeEach(()=>{vi.resetAllMocks();mocks.requireRole.mockResolvedValue({});});
 
 describe("UTMSPACE read-only Defect Form",()=>{
   it("shows the exact job and linked complaint safe details, with no mutation controls or internal links",async()=>{
@@ -36,6 +36,38 @@ describe("UTMSPACE read-only Defect Form",()=>{
     expect(container.querySelector("form,input,select,textarea,button,img")).toBeNull();
     expect(screen.queryByText(/Private tenant|Private contact|Private action|evidence.jpg/i)).toBeNull();
   });
+  it("shows current status and the exact selected job's complete history, including repeated status transitions",async()=>{
+    const reference="KLGCR-JOB-2026-0410";
+    const detail={...data,reference,location:"A509",status:"completed"};
+    const history={kind:"job",reference,block:"A",current_status:"completed",events:[
+      {event:"job_assigned",status:"assigned",timestamp:"2026-12-15T00:55:00Z"},
+      {event:"job_status_changed",status:"in_progress",timestamp:"2026-12-15T01:01:00Z"},
+      {event:"job_status_changed",status:"pending_material",timestamp:"2026-12-15T01:02:00Z",note:"Private timeline note",photo_url:"private/photo"},
+      {event:"job_status_changed",status:"in_progress",timestamp:"2026-12-15T02:10:00Z"},
+      {event:"job_status_changed",status:"completed",timestamp:"2026-12-15T03:49:00Z"},
+    ]};
+    mocks.rpc.mockImplementation(async(name:string)=>({data:name==="utmspace_defect_detail"?detail:history,error:null}));
+    render(await page({...params,reference}));
+    expect(mocks.rpc).toHaveBeenCalledWith("utmspace_defect_timeline",{p_kind:"job",p_reference:reference,p_context:"maintenance_jobs"});
+    expect(screen.getByText(reference)).toBeVisible();
+    const timeline=screen.getByRole("region",{name:"Timeline Status"});
+    expect(within(timeline).getByText("Current status")).toBeVisible();
+    expect(within(timeline).getAllByText("Completed")).toHaveLength(2);
+    const rows=within(timeline).getAllByRole("listitem");
+    expect(rows.map(row=>row.querySelector("strong")?.textContent)).toEqual(["Job Assigned","In Progress","Pending Material","In Progress","Completed"]);
+    for(const [index,timeLabel] of ["8:55 am","9:01 am","9:02 am","10:10 am","11:49 am"].entries()) expect(rows[index]).toHaveTextContent(timeLabel);
+    expect(screen.queryByText(/Private timeline note|private\/photo/)).toBeNull();
+  });
+  it("keeps original verified defect data when history is unavailable or the status has changed between projections",async()=>{
+    mocks.rpc.mockResolvedValueOnce({data,error:null}).mockResolvedValueOnce({data:{kind:"job",reference:jobNo,block:"A",current_status:"in_progress",events:[]},error:null});
+    render(await page());
+    expect(screen.getByText(jobNo)).toBeVisible();
+    expect(screen.getByRole("heading",{name:"Progress"})).toBeVisible();
+    const timeline=screen.getByRole("region",{name:"Timeline Status"});
+    expect(within(timeline).getByText("Completed")).toBeVisible();
+    expect(within(timeline).getByRole("status")).toHaveTextContent("Timeline history is currently unavailable");
+    expect(within(timeline).queryByText("No recorded timeline events.")).toBeNull();
+  });
   it("shows the exact complaint with related safe maintenance records and preserves original list",async()=>{
     mocks.rpc.mockResolvedValue({data:{...complaint,status:"new",kind:"complaint",scheduled_for:null,started_at:null,completed_at:null,linked_complaint:null,linked_jobs:[job],appointments:[]},error:null});
     render(await page({kind:"complaint",reference:complaintNo,context:"new_complaints",page:"2"}));
@@ -44,6 +76,17 @@ describe("UTMSPACE read-only Defect Form",()=>{
     expect(screen.getByRole("heading",{name:"Related maintenance jobs"})).toBeVisible();
     expect(screen.getByRole("link",{name:"Back to list"})).toHaveAttribute("href","/utmspace/activity?metric=new_complaints&page=2");
     expect(screen.getAllByRole("link")).toHaveLength(1);
+  });
+  it("labels the actual completed linked jobs milestone without presenting it as a made-up complaint closure date",async()=>{
+    const closedComplaint={...complaint,status:"closed",kind:"complaint",scheduled_for:null,started_at:null,completed_at:null,linked_complaint:null,linked_jobs:[job],appointments:[]};
+    const history={kind:"complaint",reference:complaintNo,block:"A",current_status:"closed",events:[{event:"all_linked_jobs_completed",status:null,timestamp:time}]};
+    mocks.rpc.mockImplementation(async(name:string)=>({data:name==="utmspace_defect_detail"?closedComplaint:history,error:null}));
+    render(await page({kind:"complaint",reference:complaintNo,context:"intake_today"}));
+    const timeline=screen.getByRole("region",{name:"Timeline Status"});
+    expect(within(timeline).getByText("Closed")).toBeVisible();
+    expect(within(timeline).getByText("All linked jobs completed")).toBeVisible();
+    expect(within(timeline).getByRole("listitem")).toHaveTextContent(/15 Dec 2026.*1:30 pm/i);
+    expect(within(timeline).queryByText(/Complaint Closed/)).toBeNull();
   });
   it("shows safe appointment information only for appointment context",async()=>{
     mocks.rpc.mockResolvedValue({data:{...data,status:"assigned",appointments:[{appointment_at:time,status:"no_show",staff:"Abdullah",remarks:"Private note"}]},error:null});
@@ -69,6 +112,8 @@ describe("UTMSPACE read-only Defect Form",()=>{
     expect(screen.getByRole("alert")).toHaveTextContent("not available");
     expect(screen.queryByText(jobNo)).toBeNull();
     expect(screen.queryByText("Abdullah")).toBeNull();
+    expect(mocks.rpc).toHaveBeenCalledTimes(1);
+    expect(mocks.rpc).not.toHaveBeenCalledWith("utmspace_defect_timeline",expect.anything());
   });
   it("verifies the role before resolving the exact record",async()=>{
     mocks.requireRole.mockRejectedValue(new Error("denied"));
