@@ -20,7 +20,7 @@ const install=[
   "20261203050348_checkout_statistics_materialized_rows",
   "20261203051333_checkout_statistics_materialized_aggregates",
 ];
-it("projects actual scoped current checkout stage and chronological evidence, preserves reopen events and rejects other roles",async()=>{
+it("projects scoped timeline and all defect register rows, preserves actual status/evidence and rejects other roles",async()=>{
   const db=new PGlite();
   try {
     await db.exec(checkoutResponsibilityFixture);
@@ -54,7 +54,24 @@ it("projects actual scoped current checkout stage and chronological evidence, pr
       alter table checkout_rooms enable trigger guard_checkout_batch;
       insert into checkout_defects(checkout_room_id,description,status,rectified_at,rectified_by) values
        ('${room(1)}','Sink leaking','rectified','2026-12-02 11:00+08','${uid(5)}'),
-       ('${room(8)}','Sink leaking','open',null,null);
+       ('${room(1)}','Wall damp','rectified','2026-12-02 11:00+08','${uid(5)}'),
+       ('${room(1)}','Private person at private@example.test phone 0123456789','rectified','2026-12-02 11:00+08','${uid(5)}'),
+       ('${room(1)}','Floor dirty','open',null,null),
+       ('${room(1)}','No Defect','open',null,null),
+       ('${room(2)}','Floor dirty','open',null,null),
+       ('${room(2)}','Curtain dirty','rectified',null,'${uid(3)}'),
+       ('${room(4)}','Window broken','open',null,null),
+       ('${room(5)}','Door broken','open',null,null),
+       ('${room(6)}','Window broken','open',null,null),
+       ('${room(7)}','Power Socket broken','open',null,null),
+       ('${room(8)}','Sink leaking','open',null,null),
+       ('${room(8)}','Ceiling moldy','open',null,null);
+      -- Actual A101 wardrobe ownership from the approved catalogue. Editable
+      -- metadata title and original action are intentionally malicious.
+      insert into checkout_defects(checkout_room_id,description,source,status,utmspace_pdf_source)
+      values ('${room(1)}','Wardrobe moldy','utmspace','open','{"originalItem":"Almari","title":"Private person at private@example.test","originalAction":"Do not disclose","sourceId":"DF-2026-99999"}');
+      update checkout_defects set utmspace_pdf_source='{"title":"Private person at private@example.test","sourceId":"DF-2026-99999","originalFinding":"Private original source"}'
+      where checkout_room_id='${room(1)}' and description='Sink leaking';
       insert into checkout_paint_tasks(checkout_room_id,status,worker_name,created_at,completed_at) values
        ('${room(1)}','completed','Private worker','2026-12-02 10:00+08','2026-12-02 13:00+08');
       insert into material_requests(checkout_room_id,status) values ('${room(8)}','pending');
@@ -73,28 +90,57 @@ it("projects actual scoped current checkout stage and chronological evidence, pr
     `);
     await db.exec(migration("20261215070003_utmspace_checkout_snapshot"));
     await db.exec(migration("20261215090001_utmspace_checkout_timeline"));
+    await db.exec(migration("20261215090003_utmspace_checkout_defect_register"));
     async function timeline(n:number) {
       const {result}=(await db.query<{result:UtmspaceCheckoutTimeline|null}>("select utmspace_checkout_timeline($1) result",[ref(n)])).rows[0];
       return result;
     }
+    // All 73 distinct currently-live A/B descriptions, reviewed as operational
+    // vocabulary on 15 Dec 2026: no live identities, raw metadata or records.
+    const reviewedDescriptions=["Bed dirty","Cobwebs on ceiling","Curtain dirty","Door dirty","Fan dirty","FAN DIRTY","Floor dirty","FLOOR DIRTY","Floor trap dirty","Room bad smell","Room musty smell","sink dirty","Sink dirty","SINK DIRTY","Table dirty","toilet dirty","Toilet dirty","TOILET DIRTY","Wardrobe dirty","WC DIRTY","1 Chair missing","4 FEET LIGHT BROKEN","Bathroom · Ceiling · Moldy","Bathroom · Wall · Moldy","Bathroom · Water Tap / Sink Tap · Broken","Bathroom · Water Tap / Sink Tap · Leaking","Bookshelf broken","Bookshelf moldy","Ceiling hole","ceiling leaing from lvl 3","ceiling leaking","ceiling moldy","Ceiling moldy","CEILING MOLDY","Damp wall","door lock loose","Door moldy","FAN NOISY","FAN SLOW","light broken","Low water pressure","LOW WATER PRESSURE","mattress dirty","no water supply","NO WATER SUPPLY","Odour & Ventilation","Poor ventilation","Room · Ceiling · Moldy","Room · Lighting · Broken","Room · Wall · Moldy","Room dirty","shower leaking","Shower leaking","SHOWER LEAKING","SINK BROKEN","Sink clogged","SKIM WALL","study light missing","Touch up door paint","wall damp","Wall damp","WALL DAMP","wall moldy","Wall moldy","wall stain","Wall stain","WALL STAIN","Wardrobe moldy","Water leakage leaking","wc cover loose","WINDOW HANDLE BROKEN","MATTRESS kotor","wardrobe moldy"];
+    expect(reviewedDescriptions).toHaveLength(73);
+    const standardDescriptions=[...reviewedDescriptions,"Room · Ceiling Fan · No Power","Bathroom · Water Tap / Sink Tap · Slow Pressure","Chair · UTMSPACE · Missing · Qty 2","Room Ceiling · Leaking · Qty 1","Divan · KLGCR · Broken · Qty 1; Missing · Qty 2","Chair missing (Qty 1; expected 2, present 1)","Wardrobe surface peeling","Ceiling moldy and paint peeling"];
+    const safe=(await db.query<{title:string}>("select public.utmspace_checkout_defect_title(x) title from unnest($1::text[]) x",[standardDescriptions])).rows.map(r=>r.title);
+    expect(safe).toEqual(standardDescriptions);
+    const unsafe=["Person private@example.test","Window broken - private person","Sink leaking 0123456789","<script>Window broken</script>","Chair · UTMSPACE · Broken · Qty 1: private person","Door broken\nprivate note","https://example.test","B123 A private finding","12345678","Room · Wall · Broken · Private notes"];
+    expect((await db.query<{title:string}>("select public.utmspace_checkout_defect_title(x) title from unnest($1::text[]) x",[unsafe])).rows.map(r=>r.title)).toEqual(unsafe.map(()=>"Defect title withheld"));
     await db.exec(`set app.uid='${uid(11)}';set role authenticated`);
     const ready=await timeline(1);
-    expect(ready).toMatchObject({reference:ref(1),block:"A",room:"A101",current_status:"ready_for_occupancy",repair_count:1,remaining_count:0,maintenance_status:"Completed",cleaning_status:"Completed",painting_status:"completed",ready:true});
+    expect(ready).toMatchObject({reference:ref(1),block:"A",room:"A101",current_status:"ready_for_occupancy",repair_count:3,remaining_count:0,maintenance_status:"Completed",cleaning_status:"Completed",painting_status:"completed",ready:true});
     expect(checkedUtmspaceCheckoutTimeline(ready,ref(1))).toEqual(ready);
     expect(ready?.events.map(e=>e.label)).toEqual([
       "Check-out record created","Inspection completed","Maintenance assigned","Painting assigned","Repair work completed","Painting completed","Cleaner assigned","Ready for Occupancy","Cleaning completed",
     ]);
     expect(ready?.events.filter(e=>e.label==="Ready for Occupancy")).toHaveLength(1);
     expect(ready?.events.find(e=>e.label==="Painting completed")?.at).toEqual("2026-12-02T05:00:00+00:00");
-    expect(JSON.stringify(ready)).not.toMatch(/Private|Sensitive|00000000-0000|10000000-0000/);
+    expect(JSON.stringify(ready)).not.toMatch(/Private|Sensitive|private@example|0123456789|DF-2026-99999|00000000-0000|10000000-0000/);
+    expect(ready?.defects).toHaveLength(6);
+    expect(ready?.defects).toEqual(expect.arrayContaining([
+      {description:"Sink leaking",work_scope:"maintenance",status:"completed",completed_at:"2026-12-02T03:00:00+00:00",completion_basis:"defect_record"},
+      {description:"Wall damp",work_scope:"painting",status:"completed",completed_at:"2026-12-02T03:00:00+00:00",completion_basis:"defect_record"},
+      {description:"Defect title withheld",work_scope:"maintenance",status:"completed",completed_at:"2026-12-02T03:00:00+00:00",completion_basis:"defect_record"},
+      {description:"Floor dirty",work_scope:"housekeeping",status:"completed",completed_at:null,completion_basis:"room_cleaning"},
+      {description:"Wardrobe moldy",work_scope:"utmspace_reference",status:"reference_only",completed_at:null,completion_basis:null},
+      {description:"No Defect",work_scope:"none",status:"not_required",completed_at:null,completion_basis:null},
+    ]));
+    await expect(db.query("select public.utmspace_checkout_defect_title('Floor dirty')")).rejects.toThrow(/permission denied/i);
     const reopened=await timeline(2);
     expect(reopened).toMatchObject({current_status:"cleaning",ready:false,ready_at:null,cleaning_status:"In Progress"});
     expect(reopened?.events.map(e=>e.label)).toEqual(["Check-out record created","Cleaning completed","Ready for Occupancy","Cleaning reopened"]);
+    expect(reopened?.defects).toEqual(expect.arrayContaining([
+      {description:"Floor dirty",work_scope:"housekeeping",status:"pending",completed_at:null,completion_basis:null},
+      {description:"Curtain dirty",work_scope:"housekeeping",status:"completed",completed_at:null,completion_basis:"defect_record"}
+    ]));
     const noRepair=await timeline(3);
     expect(noRepair).toMatchObject({maintenance_status:"No repair defects recorded",repair_count:0,remaining_count:0,ready:false});
     expect(noRepair?.events.map(e=>e.label)).toEqual(["Check-out record created"]);
+    expect(noRepair?.defects).toEqual([]);
     for(const n of [4,5,6,7,999]) expect(await timeline(n)).toBeNull();
-    expect(await timeline(8)).toMatchObject({current_status:"pending_material",maintenance_status:"Pending Material"});
+    expect(await timeline(8)).toMatchObject({current_status:"pending_material",maintenance_status:"Pending Material",repair_count:2,remaining_count:2});
+    expect((await timeline(8))?.defects).toEqual(expect.arrayContaining([
+      {description:"Sink leaking",work_scope:"maintenance",status:"pending",completed_at:null,completion_basis:null},
+      {description:"Ceiling moldy",work_scope:"painting",status:"pending",completed_at:null,completion_basis:null}
+    ]));
     expect(await timeline(9)).toMatchObject({ready:true,ready_at:null,events:[{label:"Check-out record created",at:"2026-12-01T02:00:00+00:00"},{label:"Ready for Occupancy",at:null}]});
     await expect(db.query("select utmspace_checkout_timeline('A101')")).rejects.toThrow(/Invalid UTMSPACE check-out reference/);
     await db.exec(`reset role;set app.uid='${uid(12)}';set role authenticated`);
@@ -109,7 +155,7 @@ it("projects actual scoped current checkout stage and chronological evidence, pr
     }
     // Latest actual repairs are reported even after an older completion and reopen.
     await db.exec(`reset role;set app.uid='${uid(1)}';
-      update checkout_defects set rectified_at='2026-12-04 12:00+08' where checkout_room_id='${room(1)}';
+      update checkout_defects set rectified_at='2026-12-04 12:00+08' where checkout_room_id='${room(1)}' and status='rectified';
       set app.uid='${uid(11)}';set role authenticated`);
     expect((await timeline(1))?.events.filter(e=>e.label==="Repair work completed").map(e=>e.at)).toEqual([
       "2026-12-02T03:00:00+00:00","2026-12-04T04:00:00+00:00"

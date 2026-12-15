@@ -14,6 +14,9 @@ it("restricts new portal identities regardless of profile state; retains every l
    create table profiles(id uuid primary key, role app_role, is_active boolean default true,deleted_at timestamptz);
    create table profile_blocks(id int primary key, value text);
    create table checkout_rooms(id int primary key, value text);
+   create table checkout_defects(id int primary key, value text);
+   create table checkout_photos(id int primary key, value text);
+   create table checkout_batches(id int primary key,value text);
    create table maintenance_jobs(id int primary key, value text);
    create table complaint_activity(id int primary key,value text);
    create table job_status_history(id int primary key,value text);
@@ -25,7 +28,7 @@ it("restricts new portal identities regardless of profile state; retains every l
    create table private_finance(id int primary key,value text);
    create table storage.objects(id int primary key,value text);
    do $$declare t regclass;begin
-     foreach t in array array['profiles'::regclass,'profile_blocks'::regclass,'checkout_rooms'::regclass,'maintenance_jobs'::regclass,'complaint_activity'::regclass,'job_status_history'::regclass,'job_assignment_history'::regclass,'checkout_history'::regclass,'checkout_paint_tasks'::regclass,'appointments'::regclass,'app_notifications'::regclass,'private_finance'::regclass,'storage.objects'::regclass] loop
+     foreach t in array array['profiles'::regclass,'profile_blocks'::regclass,'checkout_rooms'::regclass,'checkout_defects'::regclass,'checkout_photos'::regclass,'checkout_batches'::regclass,'maintenance_jobs'::regclass,'complaint_activity'::regclass,'job_status_history'::regclass,'job_assignment_history'::regclass,'checkout_history'::regclass,'checkout_paint_tasks'::regclass,'appointments'::regclass,'app_notifications'::regclass,'private_finance'::regclass,'storage.objects'::regclass] loop
       execute format('alter table %s enable row level security',t);
       execute format('create policy deliberately_permissive on %s for all to authenticated using(true) with check(true)',t);
       execute format('grant select,insert,update,delete on %s to authenticated',t);
@@ -37,6 +40,9 @@ it("restricts new portal identities regardless of profile state; retains every l
    insert into profiles(id,role) values('00000000-0000-4000-8000-000000000001','admin'),('00000000-0000-4000-8000-000000000003','checkout_viewer');
    insert into profile_blocks values(1,'Block C');
    insert into checkout_rooms values(1,'Block D room');
+   insert into checkout_defects values(1,'Private source JSON and defect notes');
+   insert into checkout_photos values(1,'Private source photo path');
+   insert into checkout_batches values(1,'Private archived batch record');
    insert into maintenance_jobs values(1,'Block C job');
    insert into complaint_activity values(1,'Private complaint activity');
    insert into job_status_history values(1,'Private job status history');
@@ -51,10 +57,15 @@ it("restricts new portal identities regardless of profile state; retains every l
   // The dedicated timeline fixtures test the actual RPC projections and role
   // grants. This deliberately minimal fixture exercises the exact request hook
   // with its complete existing history and the final timeline hook migration.
-  for(const migration of ['20261215070000_utmspace_viewer_role','20261215070001_utmspace_viewer_scope','20261215070002_utmspace_operational_views','20261215075148_utmspace_activity','20261215075825_utmspace_activity_level_wing','20261215083000_utmspace_defect_detail','20261215090002_utmspace_timeline_request_hook'])await db.exec(readFileSync('supabase/migrations/'+migration+'.sql','utf8'));
+  for(const migration of ['20261215070000_utmspace_viewer_role','20261215070001_utmspace_viewer_scope','20261215070002_utmspace_operational_views','20261215075148_utmspace_activity','20261215075825_utmspace_activity_level_wing','20261215083000_utmspace_defect_detail','20261215090002_utmspace_timeline_request_hook','20261215090003_utmspace_checkout_defect_register'])await db.exec(readFileSync('supabase/migrations/'+migration+'.sql','utf8'));
+  // Replacing the existing timeline signature must not create a public grant
+  // or expose the private title projection helper as a new Data API endpoint.
+  for(const role of ['anon','authenticated','service_role']){
+   expect((await db.query("select has_function_privilege($1,'public.utmspace_checkout_defect_title(text)','EXECUTE') as title_helper,has_function_privilege($1,'public.utmspace_checkout_timeline(text)','EXECUTE') as timeline",[role])).rows).toEqual([{title_helper:false,timeline:role==='authenticated'}]);
+  }
   await db.exec("insert into profiles(id,role) values('00000000-0000-4000-8000-000000000002','utmspace_viewer');set test.uid='00000000-0000-4000-8000-000000000002';set role authenticated;");
   expect((await db.query('select role from profiles')).rows).toEqual([{role:'utmspace_viewer'}]);
-  const protectedRawTables=['profile_blocks','checkout_rooms','maintenance_jobs','complaint_activity','job_status_history','job_assignment_history','checkout_history','checkout_paint_tasks','appointments','app_notifications','private_finance','storage.objects'];
+  const protectedRawTables=['profile_blocks','checkout_rooms','checkout_defects','checkout_photos','checkout_batches','maintenance_jobs','complaint_activity','job_status_history','job_assignment_history','checkout_history','checkout_paint_tasks','appointments','app_notifications','private_finance','storage.objects'];
   for(const table of protectedRawTables){
    expect((await db.query('select * from '+table)).rows,table).toEqual([]);
    await expect(db.exec("insert into "+table+" values(2,'fake')")).rejects.toThrow(/row-level security/);
@@ -69,7 +80,7 @@ it("restricts new portal identities regardless of profile state; retains every l
    return db.exec('select check_checkout_summary_request()');
   };
   for(const method of ['GET','HEAD'])await expect(hook(method,'/profiles')).resolves.toBeDefined();
-  for(const method of ['GET','POST','PATCH','DELETE'])for(const path of ['/checkout_rooms','/maintenance_jobs','/complaint_activity','/job_status_history','/job_assignment_history','/checkout_history','/checkout_paint_tasks','/appointments','/private_finance','/private_projection','/rpc/assign_checkout_cleaner','/rpc/checkout_status_report','/rpc/utmspace_checkout_snapshot_typo','/rpc/utmspace_activity_typo','/rpc/utmspace_activity/','/rpc/utmspace_defect_detail_typo','/rpc/utmspace_defect_detail/','/rpc/utmspace_defect_timeline_typo','/rpc/utmspace_defect_timeline/','/rpc/utmspace_checkout_timeline_typo','/rpc/utmspace_checkout_timeline/','/rpc/graphql']){
+  for(const method of ['GET','POST','PATCH','DELETE'])for(const path of ['/checkout_rooms','/checkout_defects','/checkout_photos','/checkout_batches','/maintenance_jobs','/complaint_activity','/job_status_history','/job_assignment_history','/checkout_history','/checkout_paint_tasks','/appointments','/private_finance','/private_projection','/rpc/assign_checkout_cleaner','/rpc/checkout_status_report','/rpc/utmspace_checkout_snapshot_typo','/rpc/utmspace_activity_typo','/rpc/utmspace_activity/','/rpc/utmspace_defect_detail_typo','/rpc/utmspace_defect_detail/','/rpc/utmspace_defect_timeline_typo','/rpc/utmspace_defect_timeline/','/rpc/utmspace_checkout_timeline_typo','/rpc/utmspace_checkout_timeline/','/rpc/utmspace_checkout_defect_title','/rpc/graphql']){
    await expect(hook(method,path)).rejects.toThrow(/restricted to Block A & B/);
   }
   for(const method of ['POST','PATCH','DELETE'])await expect(hook(method,'/profiles')).rejects.toThrow(/restricted to Block A & B/);

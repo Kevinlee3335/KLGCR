@@ -1,6 +1,7 @@
 import type {createClient} from "@/lib/supabase/server";
 import {checkoutProgressStatuses, type CheckoutProgressStatus} from "./checkout-progress";
 import {isUtmspaceCheckoutReference} from "./utmspace-access";
+import {isUtmspaceCheckoutDefectTitle} from "./utmspace-checkout-defect-titles";
 
 const eventLabels = [
   "Check-out record created", "Room inspection submitted", "Inspection completed", "Maintenance assigned",
@@ -12,10 +13,20 @@ const eventLabels = [
 const maintenanceStatuses = ["No repair defects recorded","Completed","Pending Material","Awaiting assignment","Awaiting inspection","In Progress"] as const;
 const cleaningStatuses = ["Completed","In Progress","Awaiting verification","Awaiting assignment","Not handed to cleaning"] as const;
 const paintingStatuses = ["assigned","in_progress","completed"] as const;
+const defectScopes = ["maintenance","housekeeping","painting","utmspace_reference","none"] as const;
+const defectStatuses = ["completed","pending","reference_only","not_required"] as const;
+const completionBases = ["defect_record","room_cleaning"] as const;
 type EventLabel = typeof eventLabels[number];
 type MaintenanceStatus = typeof maintenanceStatuses[number];
 type CleaningStatus = typeof cleaningStatuses[number];
 type PaintingStatus = typeof paintingStatuses[number];
+export type UtmspaceCheckoutDefect = {
+  description:string;
+  work_scope:typeof defectScopes[number];
+  status:typeof defectStatuses[number];
+  completed_at:string|null;
+  completion_basis:typeof completionBases[number]|null;
+};
 export type UtmspaceCheckoutTimeline = {
   reference:string; block:"A"|"B"; room:string;
   current_status:CheckoutProgressStatus|"pending_material";
@@ -23,6 +34,7 @@ export type UtmspaceCheckoutTimeline = {
   maintenance_status:MaintenanceStatus; cleaning_status:CleaningStatus;
   painting_status:PaintingStatus|null; ready:boolean; ready_at:string|null;
   events:{label:EventLabel;at:string|null}[];
+  defects:UtmspaceCheckoutDefect[];
 };
 const record=(value:unknown):value is Record<string,unknown>=>!!value && typeof value==="object" && !Array.isArray(value);
 const member=<T extends string>(choices:readonly T[],value:unknown):value is T=>typeof value==="string" && choices.includes(value as T);
@@ -40,16 +52,39 @@ export function checkedUtmspaceCheckoutTimeline(input:unknown, reference:string)
     || !member(maintenanceStatuses,input.maintenance_status) || !member(cleaningStatuses,input.cleaning_status)
     || !(input.painting_status===null || member(paintingStatuses,input.painting_status))
     || typeof input.ready!=="boolean" || !timestampOrNull(input.ready_at) || (!input.ready&&input.ready_at!==null)
-    || !Array.isArray(input.events)) return null;
+    || !Array.isArray(input.events) || !Array.isArray(input.defects)) return null;
   const events:UtmspaceCheckoutTimeline["events"]=[];
   for (const item of input.events) {
     if (!record(item) || !member(eventLabels,item.label) || !timestampOrNull(item.at)) return null;
     events.push({label:item.label,at:item.at});
   }
+  const defects:UtmspaceCheckoutDefect[]=[];
+  for (const item of input.defects) {
+    if (!record(item) || !isUtmspaceCheckoutDefectTitle(item.description) || !member(defectScopes,item.work_scope)
+      || !member(defectStatuses,item.status) || !timestampOrNull(item.completed_at)
+      || !(item.completion_basis===null || member(completionBases,item.completion_basis))) return null;
+    const {description,work_scope,status,completed_at,completion_basis}=item;
+    const referenceOnly=work_scope==="utmspace_reference", none=work_scope==="none";
+    if (referenceOnly ? status!=="reference_only"
+      : none ? status!=="not_required"
+      : status!=="completed" && status!=="pending") return null;
+    if (status==="completed") {
+      if (completion_basis==="room_cleaning") {
+        // This is the approved room-level housekeeping status; it does NOT
+        // provide evidence of any individual repair/completion timestamp.
+        if (work_scope!=="housekeeping" || input.ready!==true || completed_at!==null) return null;
+      } else if (completion_basis!=="defect_record") return null;
+    } else if (completion_basis!==null || completed_at!==null) return null;
+    defects.push({description,work_scope,status,completed_at,completion_basis});
+  }
+  // All repair detail counts must agree with the same authoritative progress
+  // snapshot. Never silently show partial rows as if they were complete.
+  const repairs=defects.filter(item=>item.work_scope==="maintenance" || item.work_scope==="painting");
+  if (repairs.length!==input.repair_count || repairs.filter(item=>item.status==="pending").length!==input.remaining_count) return null;
   // No unknown or raw source fields can leave this server-side boundary.
   return {reference,block:input.block,room:input.room,current_status:input.current_status as UtmspaceCheckoutTimeline["current_status"],
     repair_count:input.repair_count,remaining_count:input.remaining_count,maintenance_status:input.maintenance_status,
-    cleaning_status:input.cleaning_status,painting_status:input.painting_status,ready:input.ready,ready_at:input.ready_at,events};
+    cleaning_status:input.cleaning_status,painting_status:input.painting_status,ready:input.ready,ready_at:input.ready_at,events,defects};
 }
 export async function loadUtmspaceCheckoutTimeline(db:Awaited<ReturnType<typeof createClient>>,reference:string) {
   if (!isUtmspaceCheckoutReference(reference)) return null;

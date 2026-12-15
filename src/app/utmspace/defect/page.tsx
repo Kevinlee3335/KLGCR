@@ -7,7 +7,7 @@ import { formatDate, titleCase } from "@/lib/phase2";
 import { UtmspaceStatusTimeline } from "@/components/utmspace-status-timeline";
 import { loadUtmspaceDefectTimeline } from "@/lib/utmspace-defect-timeline";
 import { createClient } from "@/lib/supabase/server";
-import { loadUtmspaceDefect, utmspaceDefectBackHref, utmspaceDefectSelection, type UtmspaceComplaintDetail, type UtmspaceDefectRecord, type UtmspaceJobDetail } from "@/lib/utmspace-defect";
+import { loadUtmspaceDefect, utmspaceDefectBackHref, utmspaceDefectSelection, type UtmspaceDefectRecord, type UtmspaceJobDetail } from "@/lib/utmspace-defect";
 import "./defect.css";
 
 export const dynamic="force-dynamic";
@@ -16,29 +16,23 @@ export const metadata={title:"Defect Form · UTMSPACE"};
 
 const location=(record:UtmspaceDefectRecord)=>`Block ${record.block} · ${record.location}`;
 const dateTime=(timestamp:string|null)=>timestamp ? formatDate(timestamp) : "—";
-const dateOnly=(date:string|null)=>date ? new Intl.DateTimeFormat("en-MY",{timeZone:"Asia/Kuala_Lumpur",dateStyle:"medium"}).format(new Date(`${date}T00:00:00+08:00`)) : "—";
+const dateFormatter=new Intl.DateTimeFormat("en-MY",{timeZone:"Asia/Kuala_Lumpur",dateStyle:"medium"});
+const dateOnly=(date:string)=>dateFormatter.format(new Date(`${date}T00:00:00+08:00`));
 function Field({label,children,wide=false}:{label:string;children:ReactNode;wide?:boolean}) {
   return <div className={wide ? "utm-defect-field utm-defect-wide" : "utm-defect-field"}><dt>{label}</dt><dd>{children}</dd></div>;
 }
 function SafeDescription({summary}:{summary:string|null}) {
   return summary || <span className="subtle">Detailed description is not available in this read-only view.</span>;
 }
-function RecordFields({data,kind}:{data:UtmspaceDefectRecord;kind:"complaint"|"job"}) {
+function RecordFields({data,kind,scheduledDate}:{data:UtmspaceDefectRecord;kind:"complaint"|"job";scheduledDate:string|null}) {
   return <>
     <Field label={kind==="complaint" ? "Complaint No." : "Job No."}>{data.reference}</Field>
     <Field label="Room / location">{location(data)}</Field>
     <Field label="Assigned staff">{data.staff || "—"}</Field>
     <Field label="Category">{data.category}</Field>
+    {scheduledDate && <Field label="Scheduled date">{dateOnly(scheduledDate)}</Field>}
     <Field label="Description" wide><SafeDescription summary={data.defect_summary}/></Field>
   </>;
-}
-function RelatedComplaint({data}:{data:UtmspaceComplaintDetail}) {
-  return <section className="panel utm-defect-panel" aria-labelledby="utm-related-complaint">
-    <div className="utm-defect-section-head"><h3 id="utm-related-complaint">Related complaint</h3><div className="utm-defect-badges">{data.priority && <PriorityBadge value={data.priority}/>}<StatusBadge value={data.status}/></div></div>
-    <dl className="utm-defect-grid"><RecordFields data={data} kind="complaint"/>
-      <Field label="Submitted">{dateTime(data.submitted_at)}</Field><Field label="Assigned">{dateTime(data.assigned_at)}</Field>
-    </dl>
-  </section>;
 }
 function RelatedJobs({rows}:{rows:UtmspaceJobDetail[]}) {
   return <section className="panel utm-defect-panel" aria-labelledby="utm-related-jobs">
@@ -61,6 +55,13 @@ export default async function UtmspaceDefectPage({searchParams}:{searchParams:Pr
   const db=selection ? await createClient() : null;
   const data=selection && db ? await loadUtmspaceDefect(db,selection) : null;
   const timeline=selection && db && data ? await loadUtmspaceDefectTimeline(db,selection,data) : null;
+  // Status dates are already presented in the authoritative timeline. Keep an
+  // actual scheduled date only if it does not duplicate a current appointment
+  // schedule for that Malaysia calendar day. A cancelled/rescheduled entry is
+  // historical and is not evidence of the current schedule.
+  const scheduledFor=data?.kind==="job" ? data.scheduled_for : null;
+  const scheduledDate=scheduledFor && !timeline?.some(event=>event.label==="Appointment Scheduled For" && event.at!==null
+    && dateFormatter.format(new Date(event.at))===dateOnly(scheduledFor)) ? scheduledFor : null;
   const backHref=selection ? utmspaceDefectBackHref(selection.origin) : "/utmspace";
   const backLabel=selection?.origin.kind==="activity" ? "Back to list" : selection?.origin.kind==="jobs" ? "Back to maintenance jobs" : selection?.origin.kind==="dashboard" ? "Back to dashboard jobs" : "Back to dashboard";
   return <div className="utm-defect-page">
@@ -73,24 +74,15 @@ export default async function UtmspaceDefectPage({searchParams}:{searchParams:Pr
     : <>
       <section className="panel utm-defect-panel" aria-labelledby="utm-record-title">
         <div className="utm-defect-section-head"><h3 id="utm-record-title">{data.kind==="complaint" ? "Complaint details" : "Maintenance job details"}</h3><div className="utm-defect-badges">{data.priority && <PriorityBadge value={data.priority}/>}<StatusBadge value={data.status}/></div></div>
-        <dl className="utm-defect-grid"><RecordFields data={data} kind={data.kind}/></dl>
+        <dl className="utm-defect-grid"><RecordFields data={data} kind={data.kind} scheduledDate={scheduledDate}/></dl>
       </section>
       <UtmspaceStatusTimeline currentStatus={titleCase(data.status)} events={timeline ?? []} unavailable={timeline===null}/>
-      <section className="panel utm-defect-panel" aria-labelledby="utm-progress-title">
-        <h3 id="utm-progress-title">Progress</h3>
-        <dl className="utm-defect-grid">
-          {data.kind==="complaint" ? <Field label="Submitted">{dateTime(data.submitted_at)}</Field> : <Field label="Scheduled date">{dateOnly(data.scheduled_for)}</Field>}
-          <Field label="Assigned">{dateTime(data.assigned_at)}</Field>
-          {data.kind==="job" && <><Field label="In Progress">{dateTime(data.started_at)}</Field><Field label="Completed">{dateTime(data.completed_at)}</Field></>}
-        </dl>
-      </section>
       {data.appointments.length>0 && <section className="panel utm-defect-panel" aria-labelledby="utm-appointment-title">
         <h3 id="utm-appointment-title">{selection.context==="tenant_not_available" ? "Last missed appointment" : "Today's appointments"}</h3>
         <div className="utm-defect-related">{data.appointments.map((visit,index)=><div className="utm-defect-appointment" key={`${visit.appointment_at}:${index}`}>
           <dl className="utm-defect-grid"><Field label="Appointment">{dateTime(visit.appointment_at)}</Field><Field label="Assigned staff">{visit.staff || "—"}</Field><Field label="Status"><StatusBadge value={visit.status}/></Field></dl>
         </div>)}</div>
       </section>}
-      {data.linked_complaint && <RelatedComplaint data={data.linked_complaint}/>}
       {data.linked_jobs.length>0 && <RelatedJobs rows={data.linked_jobs}/>}
     </>}
   </div>;
