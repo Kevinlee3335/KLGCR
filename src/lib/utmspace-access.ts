@@ -2,6 +2,7 @@
 const readPaths = new Set([
   "/utmspace",
   "/utmspace/jobs",
+  "/utmspace/activity",
   "/utmspace/checkouts",
   "/utmspace/summary",
   "/account",

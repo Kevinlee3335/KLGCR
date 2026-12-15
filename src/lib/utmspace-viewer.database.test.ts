@@ -36,7 +36,7 @@ it("restricts new portal identities regardless of profile state; retains every l
    insert into private_finance values(1,'Private amount');
    insert into storage.objects values(1,'Private evidence');
   `);
-  for(const migration of ['20261215070000_utmspace_viewer_role','20261215070001_utmspace_viewer_scope'])await db.exec(readFileSync('supabase/migrations/'+migration+'.sql','utf8'));
+  for(const migration of ['20261215070000_utmspace_viewer_role','20261215070001_utmspace_viewer_scope','20261215070002_utmspace_operational_views','20261215075148_utmspace_activity'])await db.exec(readFileSync('supabase/migrations/'+migration+'.sql','utf8'));
   await db.exec("insert into profiles(id,role) values('00000000-0000-4000-8000-000000000002','utmspace_viewer');set test.uid='00000000-0000-4000-8000-000000000002';set role authenticated;");
   expect((await db.query('select role from profiles')).rows).toEqual([{role:'utmspace_viewer'}]);
   for(const table of ['profile_blocks','checkout_rooms','maintenance_jobs','app_notifications','private_finance','storage.objects']){
@@ -51,14 +51,14 @@ it("restricts new portal identities regardless of profile state; retains every l
    return db.exec('select check_checkout_summary_request()');
   };
   for(const method of ['GET','HEAD'])await expect(hook(method,'/profiles')).resolves.toBeDefined();
-  for(const method of ['GET','POST','PATCH','DELETE'])for(const path of ['/checkout_rooms','/maintenance_jobs','/private_finance','/private_projection','/rpc/assign_checkout_cleaner','/rpc/checkout_status_report','/rpc/utmspace_checkout_snapshot_typo','/rpc/graphql']){
+  for(const method of ['GET','POST','PATCH','DELETE'])for(const path of ['/checkout_rooms','/maintenance_jobs','/private_finance','/private_projection','/rpc/assign_checkout_cleaner','/rpc/checkout_status_report','/rpc/utmspace_checkout_snapshot_typo','/rpc/utmspace_activity_typo','/rpc/utmspace_activity/','/rpc/graphql']){
    await expect(hook(method,path)).rejects.toThrow(/restricted to Block A & B/);
   }
   for(const method of ['POST','PATCH','DELETE'])await expect(hook(method,'/profiles')).rejects.toThrow(/restricted to Block A & B/);
-  const rpcPaths=['/rpc/utmspace_operational_metrics','/rpc/utmspace_maintenance_jobs','/rpc/utmspace_checkout_snapshot'];
+  const rpcPaths=['/rpc/utmspace_operational_metrics','/rpc/utmspace_maintenance_jobs','/rpc/utmspace_checkout_snapshot','/rpc/utmspace_activity'];
   for(const path of rpcPaths){
    await expect(hook('POST',path)).resolves.toBeDefined();
-   for(const method of ['GET','PATCH','DELETE'])await expect(hook(method,path)).rejects.toThrow(/restricted to Block A & B/);
+   for(const method of ['GET','HEAD','PATCH','DELETE','PUT','OPTIONS'])await expect(hook(method,path)).rejects.toThrow(/restricted to Block A & B/);
   }
   for(const patch of ['is_active=false','is_active=true,deleted_at=now()']){
    await db.exec("reset role;update profiles set "+patch+" where role='utmspace_viewer';set role authenticated;");

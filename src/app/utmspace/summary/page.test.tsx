@@ -4,7 +4,7 @@ import type {ImportedCheckoutReport} from "@/lib/checkout-imported-summary";
 const mocks=vi.hoisted(()=>({requireRole:vi.fn(),from:vi.fn(),frame:vi.fn(),select:vi.fn(),is:vi.fn(),in:vi.fn(),order:vi.fn(),range:vi.fn()}));
 vi.mock("@/lib/auth",()=>({requireRole:mocks.requireRole}));
 vi.mock("@/lib/supabase/admin",()=>({createAdminClient:()=>({from:mocks.from})}));
-vi.mock("@/components/checkout-summary-frame",()=>({CheckoutSummaryFrame:({blocks,reports}:{blocks:string;reports:ImportedCheckoutReport[]})=>{mocks.frame({blocks,reports});return <div>Summary frame</div>;}}));
+vi.mock("@/components/checkout-summary-frame",()=>({CheckoutSummaryFrame:({blocks,reports,fullPage}:{blocks:string;reports:ImportedCheckoutReport[];fullPage?:boolean})=>{mocks.frame({blocks,reports,fullPage});return <div>Summary frame</div>;}}));
 import Page from "./page";
 beforeEach(()=>{
   vi.clearAllMocks();
@@ -29,8 +29,10 @@ describe("UTMSPACE AB summary projection",()=>{
     expect(mocks.in).toHaveBeenCalledWith("blocks.code",["A","B"]);
     expect(mocks.is).toHaveBeenCalledWith("deleted_at",null);
     expect(mocks.is).toHaveBeenCalledWith("batch_archived_at",null);
-    const shown=mocks.frame.mock.calls[0][0] as {blocks:string;reports:ImportedCheckoutReport[]};
+    const shown=mocks.frame.mock.calls[0][0] as {blocks:string;reports:ImportedCheckoutReport[];fullPage?:boolean};
     expect(shown.blocks).toEqual("AB");
+    expect(shown.fullPage).toBe(true);
+    expect(screen.getByRole("heading",{name:"Room Summary Status · Block A & B"}).closest(".utm-summary-page")).not.toBeNull();
     expect(shown.reports.map(r=>r.roomNo)).toEqual(["A101","B202"]);
     expect(shown.reports.map(r=>r.defects[0].completed)).toEqual([true,true]);
     expect(shown.reports.every(r=>/^[0-9a-f-]{36}$/.test(r.checkoutId))).toBe(true);

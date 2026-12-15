@@ -98,18 +98,18 @@ it("strips hints on a request without verified claims and preserves the login re
 
 it("keeps the Block A & B portal exact-path and method restricted, including direct URLs",async()=>{
   mocks.middlewareRole.mockResolvedValue({ data: { ...profile, role:"utmspace_viewer" } });
-  for(const path of ["/utmspace","/utmspace/jobs?block=B","/utmspace/checkouts","/utmspace/summary","/account","/checkout-ab-inspection.html?summary=1","/checkout-imported-reports.js","/checkout-imported-reports.css"]){
+  for(const path of ["/utmspace","/utmspace/jobs?block=B","/utmspace/activity?metric=new_complaints","/utmspace/activity?metric=in_progress","/utmspace/checkouts","/utmspace/summary","/account","/checkout-ab-inspection.html?summary=1","/checkout-imported-reports.js","/checkout-imported-reports.css"]){
     const response=await middleware(request(path));
     expect(response.headers.get("location"),path).toBeNull();
     expect(response.headers.get("cache-control"),path).toBe("private, no-store");
   }
-  for(const path of ["/admin","/admin/jobs","/admin/checkouts/inspection","/staff","/documents","/checkout-summary","/checkout-ab-inspection.html","/checkout-cd-inspection.html?summary=1","/utmspace/unknown"]){
+  for(const path of ["/admin","/admin/jobs","/admin/checkouts/inspection","/staff","/documents","/checkout-summary","/checkout-ab-inspection.html","/checkout-cd-inspection.html?summary=1","/utmspace/unknown","/utmspace/activity/unknown","/utmspace/activity.json","/utmspace/activity-private"]){
     expect((await middleware(request(path))).headers.get("location"),path).toBe("https://example.test/utmspace");
   }
   for(const path of ["/api/daily-briefing","/api/push/subscribe","/api/documents/library","/api/finance","/api/billing-preview","/api/private/some.png"]){
     expect((await middleware(request(path))).status,path).toBe(403);
   }
-  for(const path of ["/utmspace","/utmspace/jobs","/utmspace/checkouts","/utmspace/summary","/account","/admin/users","/api/daily-briefing"]){
+  for(const path of ["/utmspace","/utmspace/jobs","/utmspace/activity","/utmspace/checkouts","/utmspace/summary","/account","/admin/users","/api/daily-briefing"]){
     expect((await middleware(new NextRequest("https://example.test"+path,{method:"POST"}))).status,path).toBe(403);
   }
   for(const path of ["/api/auth/sync-session","/utmspace/logout"]){
@@ -120,6 +120,7 @@ it("keeps the Block A & B portal exact-path and method restricted, including dir
 it("fails closed when a signed-in portal subject is disabled or the role lookup is unavailable",async()=>{
   mocks.middlewareRole.mockResolvedValue({ data: { ...profile, role:"utmspace_viewer", is_active:false } });
   expect((await middleware(request("/utmspace"))).headers.get("location")).toBe("https://example.test/login?logout=1");
+  expect((await middleware(request("/utmspace/activity?metric=new_complaints"))).headers.get("location")).toBe("https://example.test/login?logout=1");
   expect((await middleware(request("/api/finance"))).status).toBe(403);
   mocks.middlewareRole.mockResolvedValue({ data:null,error:{message:"Timed out"} });
   expect((await middleware(request("/api/push/subscribe"))).status).toBe(503);
@@ -127,7 +128,21 @@ it("fails closed when a signed-in portal subject is disabled or the role lookup 
 
 it("requires an Auth session for the new portal",async()=>{
   mocks.claims.mockResolvedValue({ data:null });
-  for (const path of ["/utmspace","/utmspace/jobs","/utmspace/checkouts","/utmspace/summary"]){
+  for (const path of ["/utmspace","/utmspace/jobs","/utmspace/activity","/utmspace/checkouts","/utmspace/summary"]){
     expect((await middleware(request(path))).headers.get("location")).toBe("https://example.test/login?next="+encodeURIComponent(path));
   }
+});
+
+it("accepts only exact read methods on the portal activity page", async()=>{
+  mocks.middlewareRole.mockResolvedValue({ data: { ...profile, role:"utmspace_viewer" } });
+  const url = "https://example.test/utmspace/activity?metric=new_complaints";
+  expect((await middleware(new NextRequest(url,{method:"HEAD"}))).headers.get("location")).toBeNull();
+  for(const method of ["PUT","PATCH","DELETE","OPTIONS"]){
+    expect((await middleware(new NextRequest(url,{method}))).status,method).toBe(403);
+  }
+});
+
+it.each([["checkout_viewer", "/checkout-summary"], ["gym_patrol", "/gym"]])("does not expand %s access through the portal activity route", async(role,home)=>{
+  mocks.middlewareRole.mockResolvedValue({ data: { ...profile, role } });
+  expect((await middleware(request("/utmspace/activity?metric=new_complaints"))).headers.get("location")).toBe("https://example.test"+home);
 });

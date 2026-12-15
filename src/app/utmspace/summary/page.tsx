@@ -1,6 +1,7 @@
 import {requireRole} from "@/lib/auth";
 import {createAdminClient} from "@/lib/supabase/admin";
 import {CheckoutSummaryFrame} from "@/components/checkout-summary-frame";
+import "./summary.css";
 import {importedCheckoutReport, checkoutFindingComplete, type CheckoutSummarySourceRow, type ImportedCheckoutReport} from "@/lib/checkout-imported-summary";
 
 export const dynamic = "force-dynamic";
@@ -36,8 +37,8 @@ export default async function Page() {
     }
     if (failed || !data || data.length < 500) break;
   }
-  return <section>
-    <div className="section-head"><div><h2>Room Summary Status · Block A &amp; B</h2><p className="subtle">Maintenance, cleaning and Ready for Occupancy · Current batch</p></div></div>
-    {failed ? <p className="error" role="alert">Could not load current status. Refresh to try again.</p> : <CheckoutSummaryFrame blocks="AB" reports={reports}/>}
+  return <section className="utm-summary-page">
+    <div className="section-head utm-summary-heading"><div><h2>Room Summary Status · Block A &amp; B</h2><p className="subtle">Maintenance, cleaning and Ready for Occupancy · Current batch</p></div></div>
+    {failed ? <p className="error" role="alert">Could not load current status. Refresh to try again.</p> : <CheckoutSummaryFrame blocks="AB" reports={reports} fullPage/>}
   </section>;
 }
