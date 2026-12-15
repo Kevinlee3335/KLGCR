@@ -16,11 +16,11 @@ const jobs:UtmspaceJobResult={
 };
 type Params=Record<string,string|string[]|undefined>;
 const props=(params:Params={})=>({searchParams:Promise.resolve(params)});
-const jobRegion=()=>screen.getByRole("region",{name:"Maintenance Jobs",exact:true});
+const jobRegion=()=>screen.getByRole("region",{name:"Maintenance Jobs"});
 const kpiRegion=()=>screen.getByRole("region",{name:"Block A and B operational summary"});
 const linksToExactForm=(origin:"dashboard"|"jobs")=>{
   const region=jobRegion();
-  const table=within(region).getByRole("region",{name:"Maintenance jobs table",exact:true});
+  const table=within(region).getByRole("region",{name:"Maintenance jobs table"});
   const rows=within(table).getAllByRole("row").slice(1);
   const mobile=[...region.querySelectorAll<HTMLElement>(".record-card")];
   jobs.rows.forEach((job,index)=>{

@@ -66,7 +66,7 @@ it("resolves each live UTMSPACE row by exact canonical reference, bounded contex
     // Assert that every current approved non-Other picker triple matches the
     // immutable SQL taxonomy, while its free note is never returned.
     const catalog=Object.entries(defectOptions).flatMap(([area,items])=>Object.entries(items)
-      .filter(([item])=>item!=="Other").flatMap(([item,issues])=>issues.filter(issue=>issue!=="Other")
+      .filter(([item])=>item!=="Other").flatMap(([item,issues])=>(issues as readonly string[]).filter(issue=>issue!=="Other")
         .map(issue=>`${area} — ${item} — ${issue}`)));
     const catalogResults=await db.query<{summary:string}>("select public.utmspace_defect_summary(value || ' (PRIVATE_NOTE)',null) summary from jsonb_array_elements_text($1::jsonb) value",[JSON.stringify(catalog)]);
     expect(catalogResults.rows.map(r=>r.summary)).toEqual(catalog);
