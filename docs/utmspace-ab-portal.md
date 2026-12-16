@@ -42,8 +42,8 @@ complaint or job identity, never a room-based guess, and independently
 checks the active A/B viewer, Google Form provenance and allowed list
 context. It shows operational status, assigned staff, timestamps, linked
 eligible A/B references and safe approved defect detail; unapproved text,
-photos, private contact data and internal notes are not returned. Existing
-Admin forms and privileges are not shared.
+photos, private contact data and internal notes are not returned. Admin data
+loaders, write controls, and privileges are not shared.
 
 The status timeline shows the actual current status and chronological,
 timestamped lifecycle history in the same read-only Defect Form. The
@@ -60,6 +60,17 @@ If a metric record no longer matches the selected list, its existing context
 guard still applies. The lower duplicate Progress panel and job Related
 Complaint panel are omitted; meaningful nonduplicate scheduled dates remain
 in the principal details, and complaint appointment/linked-job details remain.
+
+The subsequent 16 December presentation decision is to use Admin's existing
+Maintenance Job Detail display conventions and reuse the Admin Job Activity
+Timeline display component: full available workspace, dates and times on
+separate lines, the same operational status labels and visible staff name
+badges. Retain the authorized event-specific actor, recipient, previous
+assignee and performer attribution. This is presentation reuse, not reuse of
+Admin data loaders, unrestricted history payloads, internal notes, material
+details, photos or action controls; all existing UTMSPACE projections and
+read-only authorization gates remain authoritative. No new data access is
+authorized by the presentation decision.
 
 Current-batch checkout status and progress use the same authoritative records,
 repair/cleaning/painting classification and pending-material override as
@@ -87,6 +98,16 @@ from KLG repair counts and are not asserted to be completed. The existing
 checkout timeline RPC, current-batch A/B restrictions and automatic refresh
 apply to this register as well. The A/B summary uses the existing summary renderer/projection
 without C/D navigation, editing, source photo or record-detail links.
+The subsequent 16 December presentation decision is to use the Admin
+Check-out Room detail layout and its History table presentation (Activity,
+Staff, Date & Time, Notes). Reuse display components, while populating this
+table only with the existing UTMSPACE-projected lifecycle events and safe
+event-specific recorded operational names. Notes may communicate verified
+assignment/previous assignee and performed/recorded-by attribution; never
+display raw Admin history notes, raw IDs, internal evidence or photos. Keep
+the full existing authorized room progress, individual defect register,
+historical chronology and actual current status, and keep the Admin and
+UTMSPACE privilege/data-loading paths separate.
 The UTMSPACE summary uses the full available workspace beside the navigation,
 with a route-specific, read-only wide matrix layout at desktop widths and
 horizontal table scrolling when a narrow phone screen requires it. Existing

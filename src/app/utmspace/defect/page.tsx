@@ -3,8 +3,8 @@ import type { ReactNode } from "react";
 import { DirectPageLink } from "@/components/direct-page-link";
 import { PriorityBadge, StatusBadge } from "@/components/phase2-ui";
 import { requireRole } from "@/lib/auth";
-import { formatDate, titleCase } from "@/lib/phase2";
-import { UtmspaceStatusTimeline } from "@/components/utmspace-status-timeline";
+import { formatDate } from "@/lib/phase2";
+import { UtmspaceJobActivity } from "./job-activity";
 import { loadUtmspaceDefectTimeline } from "@/lib/utmspace-defect-timeline";
 import { createClient } from "@/lib/supabase/server";
 import { loadUtmspaceDefect, utmspaceDefectBackHref, utmspaceDefectSelection, type UtmspaceDefectRecord, type UtmspaceJobDetail } from "@/lib/utmspace-defect";
@@ -23,16 +23,6 @@ function Field({label,children,wide=false}:{label:string;children:ReactNode;wide
 }
 function SafeDescription({summary}:{summary:string|null}) {
   return summary || <span className="subtle">Detailed description is not available in this read-only view.</span>;
-}
-function RecordFields({data,kind,scheduledDate}:{data:UtmspaceDefectRecord;kind:"complaint"|"job";scheduledDate:string|null}) {
-  return <>
-    <Field label={kind==="complaint" ? "Complaint No." : "Job No."}>{data.reference}</Field>
-    <Field label="Room / location">{location(data)}</Field>
-    <Field label="Assigned staff">{data.staff || "—"}</Field>
-    <Field label="Category">{data.category}</Field>
-    {scheduledDate && <Field label="Scheduled date">{dateOnly(scheduledDate)}</Field>}
-    <Field label="Description" wide><SafeDescription summary={data.defect_summary}/></Field>
-  </>;
 }
 function RelatedJobs({rows}:{rows:UtmspaceJobDetail[]}) {
   return <section className="panel utm-defect-panel" aria-labelledby="utm-related-jobs">
@@ -66,17 +56,25 @@ export default async function UtmspaceDefectPage({searchParams}:{searchParams:Pr
   const backLabel=selection?.origin.kind==="activity" ? "Back to list" : selection?.origin.kind==="jobs" ? "Back to maintenance jobs" : selection?.origin.kind==="dashboard" ? "Back to dashboard jobs" : "Back to dashboard";
   return <div className="utm-defect-page">
     <div className="section-head utm-defect-heading">
-      <div><h2>Defect Form</h2>{data && <p className="subtle">{location(data)}</p>}</div>
-      <DirectPageLink href={backHref} className="button secondary button-link utm-defect-back"><ArrowLeft size={16} aria-hidden="true"/>{backLabel}</DirectPageLink>
+      {data?<div className="utm-defect-identity"><p className="eyebrow">{data.reference}</p><h2>{location(data)}</h2>
+        {data.kind==="job" && data.assigned_at && <p className="subtle">Assigned {formatDate(data.assigned_at)}</p>}
+        {data.kind==="complaint" && data.submitted_at && <p className="subtle">Submitted {formatDate(data.submitted_at)}</p>}
+      </div>:<h2>Defect Form</h2>}
+      <div className="actions utm-defect-actions">
+        {data && <div role="group" aria-label="Current status" className="utm-defect-badges">{data.priority && <PriorityBadge value={data.priority}/>}<StatusBadge value={data.status}/></div>}
+        <DirectPageLink href={backHref} className="button secondary button-link utm-defect-back"><ArrowLeft size={16} aria-hidden="true"/>{backLabel}</DirectPageLink>
+      </div>
     </div>
     {!selection ? <p className="error" role="alert">Invalid defect selection. Return to the dashboard and select a record.</p>
     : !data ? <p className="error" role="alert">This defect is not available in the selected list. Return to the list and select a current record.</p>
     : <>
-      <section className="panel utm-defect-panel" aria-labelledby="utm-record-title">
-        <div className="utm-defect-section-head"><h3 id="utm-record-title">{data.kind==="complaint" ? "Complaint details" : "Maintenance job details"}</h3><div className="utm-defect-badges">{data.priority && <PriorityBadge value={data.priority}/>}<StatusBadge value={data.status}/></div></div>
-        <dl className="utm-defect-grid"><RecordFields data={data} kind={data.kind} scheduledDate={scheduledDate}/></dl>
+      <section className="panel detail-grid" aria-label={data.kind==="complaint" ? "Complaint details" : "Maintenance job details"}>
+        <div><span>Assigned Staff</span><strong>{data.staff || "—"}</strong></div>
+        <div><span>Category</span><strong>{data.category}</strong></div>
+        {scheduledDate && <div><span>Scheduled date</span><strong>{dateOnly(scheduledDate)}</strong></div>}
+        <div className="field-wide"><span>Description</span><p><SafeDescription summary={data.defect_summary}/></p></div>
       </section>
-      <UtmspaceStatusTimeline currentStatus={titleCase(data.status)} events={timeline ?? []} unavailable={timeline===null}/>
+      <UtmspaceJobActivity events={timeline} kind={data.kind}/>
       {data.appointments.length>0 && <section className="panel utm-defect-panel" aria-labelledby="utm-appointment-title">
         <h3 id="utm-appointment-title">{selection.context==="tenant_not_available" ? "Last missed appointment" : "Today's appointments"}</h3>
         <div className="utm-defect-related">{data.appointments.map((visit,index)=><div className="utm-defect-appointment" key={`${visit.appointment_at}:${index}`}>
