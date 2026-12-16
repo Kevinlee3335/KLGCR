@@ -1,10 +1,11 @@
 import { formatDate } from "@/lib/phase2";
+import { checkedUtmspaceTimelineName,type UtmspaceTimelineAttribution } from "@/lib/utmspace-timeline-actors";
 import "./utmspace-status-timeline.css";
 
 export type UtmspaceStatusTimelineEvent = {
   label: string;
   at: string | null;
-};
+} & UtmspaceTimelineAttribution;
 
 type Props = {
   currentStatus: string;
@@ -24,9 +25,26 @@ function statusTone(status:string) {
   }
 }
 
+/** Show only independently verified event staff and assignment fields. Missing
+ * or withheld names stay absent; the event itself remains visible.
+ */
+function EventAttribution({event}:{event:UtmspaceStatusTimelineEvent}) {
+  const actor=checkedUtmspaceTimelineName(event.actor_name);
+  const previous=checkedUtmspaceTimelineName(event.previous_assignee_name);
+  const assigned=checkedUtmspaceTimelineName(event.assigned_to_name);
+  const performer=checkedUtmspaceTimelineName(event.performed_by_name);
+  if(!actor&&!previous&&!assigned&&!performer) return null;
+  return <dl className="utmspace-timeline-attribution">
+    {performer&&<div><dt>Completed by</dt><dd>{performer}</dd></div>}
+    {actor&&actor!==performer&&<div><dt>{performer?"Recorded by":"By"}</dt><dd>{actor}</dd></div>}
+    {previous&&<div><dt>Previously assigned to</dt><dd>{previous}</dd></div>}
+    {assigned&&<div><dt>Assigned to</dt><dd>{assigned}</dd></div>}
+  </dl>;
+}
+
 /** Shared read-only timeline for the externally projected UTMSPACE records.
- * The caller supplies only allowlisted labels and timestamps from recorded events.
- * Current status comes from the authoritative record, never inferred from history.
+ * The caller supplies only allowlisted labels, timestamps and role-gated
+ * recorded staff attributions. Current status is never inferred from history.
  */
 export function UtmspaceStatusTimeline({currentStatus, events, unavailable=false, headingId="utmspace-status-timeline-title"}:Props) {
   const sorted = events.map((event,index)=>({event,index})).sort((a,b)=>{
@@ -49,7 +67,10 @@ export function UtmspaceStatusTimeline({currentStatus, events, unavailable=false
         {sorted.map(({event,index})=><li key={index}>
           <div className="utmspace-timeline-marker" aria-hidden="true"/>
           {event.at ? <time dateTime={event.at}>{formatDate(event.at)}</time> : <span className="utmspace-timeline-undated">Date not recorded</span>}
-          <strong>{event.label}</strong>
+          <div className="utmspace-timeline-event">
+            <strong>{event.label}</strong>
+            <EventAttribution event={event}/>
+          </div>
         </li>)}
       </ol>}
   </section>;

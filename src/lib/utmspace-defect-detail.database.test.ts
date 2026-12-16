@@ -9,7 +9,7 @@ type Detail = Record<string, unknown> | null;
 const contexts = ["new_complaints","intake_today","kiv_complaints","tenant_not_available","today_jobs","in_progress","pending_material","under_monitoring","completed_today","today_appointments"] as const;
 const keys = ["kind","reference","block","location","category","status","priority","staff","submitted_at","assigned_at","scheduled_for","started_at","completed_at","defect_summary","linked_complaint","linked_jobs","appointments"].sort();
 
-it("resolves each live UTMSPACE row by exact canonical reference, bounded context and immutable safe defect projection", async () => {
+it("resolves each live UTMSPACE row by exact canonical reference, Google Form provenance, bounded context and immutable safe defect projection", async () => {
   const db = new PGlite();
   try {
     await db.exec(`
@@ -59,8 +59,26 @@ it("resolves each live UTMSPACE row by exact canonical reference, bounded contex
         (3,2,3,'confirmed',(now() at time zone 'Asia/Kuala_Lumpur')::date,'10:00',2,'PRIVATE_REMARK','PRIVATE_REMARK'),
         (4,2,3,'rescheduled',(now() at time zone 'Asia/Kuala_Lumpur')::date,'11:00',2,'PRIVATE_REMARK','PRIVATE_REMARK'),
         (5,5,6,'confirmed',(now() at time zone 'Asia/Kuala_Lumpur')::date,'10:00',3,'PRIVATE_REMARK','PRIVATE_REMARK');
+      alter table complaints add column source text default 'google_form';
+      update complaints set source='flex' where id=3;
+      insert into complaints(id,complaint_no,block_id,room_no,category,priority,status,submitted_at,source,description) values
+        (30,'KLGCR-CMP-2026-0030',1,'A329','Fire Safety','normal','new',now(),'google_form','Door Handle Loose'),
+        (31,'KLGCR-CMP-2026-0031',1,'A329','Door','normal','new',now(),'manual','PRIVATE MANUAL'),
+        (32,'KLGCR-CMP-2026-0032',2,'B210','Bathroom','normal','kiv',now(),'cleaning','PRIVATE CLEANER'),
+        (33,'KLGCR-CMP-2026-0033',1,'A329','Electrical','normal','new',now(),null,'PRIVATE UNKNOWN'),
+        (34,'KLGCR-CMP-2026-0034',2,'B210','Room Maintenance','normal','closed',now(),'other','PRIVATE OTHER');
+      insert into maintenance_jobs(id,job_no,complaint_id,block_id,room_no,category,description,assigned_to,priority,status,assigned_at,started_at,completed_at,scheduled_for) values
+        (30,'KLGCR-JOB-2026-0030',3,2,'B210','Fire Safety','PRIVATE_FIRE',3,'normal','in_progress',now(),now(),null,null),
+        (31,'KLGCR-JOB-2026-0031',31,1,'A329','Door','PRIVATE_MANUAL',3,'normal','assigned',now(),null,null,(now() at time zone 'Asia/Kuala_Lumpur')::date),
+        (32,'KLGCR-JOB-2026-0032',32,2,'B210','Bathroom','PRIVATE_CLEANER',3,'normal','pending_material',now(),null,null,null),
+        (33,'KLGCR-JOB-2026-0033',33,1,'A329','Electrical','PRIVATE_UNKNOWN',3,'normal','under_monitoring',now(),now(),null,null),
+        (34,'KLGCR-JOB-2026-0034',34,2,'B210','Room Maintenance','PRIVATE_OTHER',3,'normal','completed',now(),now(),now(),null),
+        (35,'KLGCR-JOB-2026-0035',null,2,'B210','Room Maintenance','PRIVATE_ORPHAN',3,'normal','in_progress',now(),now(),null,null);
+      insert into appointments values
+        (30,31,31,'confirmed',(now() at time zone 'Asia/Kuala_Lumpur')::date,'08:00',3,'PRIVATE_REMARK','PRIVATE_REMARK'),
+        (31,31,2,'confirmed',(now() at time zone 'Asia/Kuala_Lumpur')::date,'09:00',3,'PRIVATE_REMARK','PRIVATE_REMARK');
     `);
-    for (const migration of ["20261215070002_utmspace_operational_views","20261215075148_utmspace_activity","20261215075825_utmspace_activity_level_wing","20261215083000_utmspace_defect_detail"]) {
+    for (const migration of ["20261215070002_utmspace_operational_views","20261215075148_utmspace_activity","20261215075825_utmspace_activity_level_wing","20261215083000_utmspace_defect_detail","20261216035000_utmspace_google_form_scope"]) {
       await db.exec(readFileSync(`supabase/migrations/${migration}.sql`,"utf8"));
     }
     // Assert that every current approved non-Other picker triple matches the
@@ -110,8 +128,15 @@ it("resolves each live UTMSPACE row by exact canonical reference, bounded contex
       expect.objectContaining({reference:"JOB-2026-0011",defect_summary:"Room — Air Conditioning — Leaking"}),
       expect.objectContaining({reference:"KLGCR-JOB-2026-0001",defect_summary:"Room — Door Closer — Loose"}),
     ]});
-    expect(await read("complaint","KLGCR-CMP-2026-0003","new_complaints")).toMatchObject({location:"Level 3 · Wing A",defect_summary:"Hose Reel — Inspection defect reported"});
-    expect(await read("complaint","KLGCR-CMP-2026-0010","new_complaints")).toMatchObject({defect_summary:null});
+    expect(await read("complaint","KLGCR-CMP-2026-0030","new_complaints")).toMatchObject({location:"A329",category:"Fire Safety",defect_summary:"Door Handle — Loose"});
+    for (const ref of ["KLGCR-CMP-2026-0003","KLGCR-CMP-2026-0010","KLGCR-CMP-2026-0031","KLGCR-CMP-2026-0032","KLGCR-CMP-2026-0033","KLGCR-CMP-2026-0034"]) {
+      for (const context of ["new_complaints","intake_today","kiv_complaints"])
+        expect(await read("complaint",ref,context)).toBeNull();
+    }
+    for (const ref of ["KLGCR-JOB-2026-0030","KLGCR-JOB-2026-0031","KLGCR-JOB-2026-0032","KLGCR-JOB-2026-0033","KLGCR-JOB-2026-0034","KLGCR-JOB-2026-0035"]) {
+      for (const context of ["maintenance_jobs",...contexts.filter(c=>!["new_complaints","intake_today","kiv_complaints"].includes(c))])
+        expect(await read("job",ref,context)).toBeNull();
+    }
     const job=await read("job","KLGCR-JOB-2026-0001","maintenance_jobs");
     safe(job);
     expect(job).toMatchObject({kind:"job",location:"A326",defect_summary:"Room — Door Closer — Loose",linked_jobs:[],linked_complaint:{reference:"KLGCR-CMP-2026-0001",defect_summary:"Door Handle — Loose"}});
@@ -162,9 +187,7 @@ it("resolves each live UTMSPACE row by exact canonical reference, bounded contex
       insert into appointments values(6,5,12,'confirmed',(now() at time zone 'Asia/Kuala_Lumpur')::date,'12:00',3,'PRIVATE_REMARK','PRIVATE_REMARK'),
         (7,5,1,'confirmed',(now() at time zone 'Asia/Kuala_Lumpur')::date,'13:00',3,'PRIVATE_REMARK','PRIVATE_REMARK');
       set role authenticated;`);
-    const mismatch=await read("job","KLGCR-JOB-2026-0012","in_progress");
-    safe(mismatch);
-    expect(mismatch).toMatchObject({linked_complaint:null,appointments:[]});
+    expect(await read("job","KLGCR-JOB-2026-0012","in_progress")).toBeNull();
     expect(await read("job","KLGCR-JOB-2026-0012","today_appointments")).toBeNull();
     expect(await read("job","KLGCR-JOB-2026-0001","today_appointments")).toBeNull();
     const still=await read("complaint","KLGCR-CMP-2026-0001","new_complaints"); safe(still);
@@ -180,7 +203,7 @@ it("resolves each live UTMSPACE row by exact canonical reference, bounded contex
     expect(await read("complaint","KLGCR-CMP-2026-0001","new_complaints")).toBeNull();
     expect(await read("job","KLGCR-JOB-2026-0002","maintenance_jobs")).toBeNull();
     expect(await read("complaint","KLGCR-CMP-2026-0003","new_complaints")).toBeNull();
-    expect(await read("complaint","KLGCR-CMP-2026-0003","intake_today")).toMatchObject({status:"assigned"});
+    expect(await read("complaint","KLGCR-CMP-2026-0003","intake_today")).toBeNull();
     expect(await read("job","KLGCR-JOB-2026-0008","in_progress")).toBeNull();
     expect(await read("job","KLGCR-JOB-2026-0008","completed_today")).toMatchObject({status:"completed"});
     await db.exec("reset role;set role anon");

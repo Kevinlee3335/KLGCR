@@ -2,6 +2,7 @@ import type { createClient } from "@/lib/supabase/server";
 import { jobStatuses,titleCase } from "@/lib/phase2";
 import type { UtmspaceDefectDetail,UtmspaceDefectSelection } from "./utmspace-defect";
 import type { UtmspaceStatusTimelineEvent } from "@/components/utmspace-status-timeline";
+import { checkedUtmspaceTimelineAttribution } from "./utmspace-timeline-actors";
 
 type Client=Awaited<ReturnType<typeof createClient>>;
 const record=(value:unknown):value is Record<string,unknown>=>!!value && typeof value==="object" && !Array.isArray(value);
@@ -10,7 +11,8 @@ const actualTimestamp=(value:unknown):value is string=>typeof value==="string"
 
 function safeEventLabel(event:unknown,status:unknown,kind:"job"|"complaint",currentStatus:string):string|null {
   // Event types and status codes are deliberately fixed. Never pass through
-  // raw history descriptions, action strings, names, notes or photo metadata.
+  // raw history descriptions, action strings, notes or photo metadata. Actor
+  // and assignment names follow the separately validated projection fields.
   if (event==="complaint_submitted" && status===null) return "Complaint Submitted";
   if (event==="complaint_reviewed" && status===null) return "Complaint Reviewed";
   if (kind==="complaint") {
@@ -28,6 +30,7 @@ function safeEventLabel(event:unknown,status:unknown,kind:"job"|"complaint",curr
   if (event==="job_transferred" && status===null) return "Job Transferred";
   if ((event==="job_status_changed" || event==="job_status_updated") && typeof status==="string" && jobStatuses.some(value=>value===status))
     return event==="job_status_updated" ? `${titleCase(status)} Updated` : titleCase(status);
+  if (event==="appointment_created" && status===null) return "Appointment Created";
   if (event==="appointment_scheduled" && status===null) return "Appointment Scheduled For";
   if (event==="appointment_cancelled_schedule" && status===null) return "Cancelled appointment (scheduled for)";
   if (event==="appointment_rescheduled_schedule" && status===null) return "Rescheduled appointment (scheduled for)";
@@ -50,7 +53,7 @@ export async function loadUtmspaceDefectTimeline(db:Client,selection:UtmspaceDef
     if (!record(row) || !actualTimestamp(row.timestamp)) return null;
     const label=safeEventLabel(row.event,row.status,selection.kind,detail.status);
     if (!label) return null;
-    events.push({label,at:row.timestamp});
+    events.push({label,at:row.timestamp,...checkedUtmspaceTimelineAttribution(row)});
   }
   return events;
 }
