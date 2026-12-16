@@ -2,6 +2,7 @@ import type {createClient} from "@/lib/supabase/server";
 import {checkoutProgressStatuses, type CheckoutProgressStatus} from "./checkout-progress";
 import {isUtmspaceCheckoutReference} from "./utmspace-access";
 import {isUtmspaceCheckoutDefectTitle} from "./utmspace-checkout-defect-titles";
+import {checkedUtmspaceTimelineAttribution,type UtmspaceTimelineAttribution} from "./utmspace-timeline-actors";
 
 const eventLabels = [
   "Check-out record created", "Room inspection submitted", "Inspection completed", "Maintenance assigned",
@@ -33,7 +34,7 @@ export type UtmspaceCheckoutTimeline = {
   repair_count:number; remaining_count:number;
   maintenance_status:MaintenanceStatus; cleaning_status:CleaningStatus;
   painting_status:PaintingStatus|null; ready:boolean; ready_at:string|null;
-  events:{label:EventLabel;at:string|null}[];
+  events:({label:EventLabel;at:string|null} & UtmspaceTimelineAttribution)[];
   defects:UtmspaceCheckoutDefect[];
 };
 const record=(value:unknown):value is Record<string,unknown>=>!!value && typeof value==="object" && !Array.isArray(value);
@@ -56,7 +57,7 @@ export function checkedUtmspaceCheckoutTimeline(input:unknown, reference:string)
   const events:UtmspaceCheckoutTimeline["events"]=[];
   for (const item of input.events) {
     if (!record(item) || !member(eventLabels,item.label) || !timestampOrNull(item.at)) return null;
-    events.push({label:item.label,at:item.at});
+    events.push({label:item.label,at:item.at,...checkedUtmspaceTimelineAttribution(item)});
   }
   const defects:UtmspaceCheckoutDefect[]=[];
   for (const item of input.defects) {

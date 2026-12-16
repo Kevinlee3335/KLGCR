@@ -45,11 +45,11 @@ describe("UTMSPACE read-only Defect Form",()=>{
     const reference="KLGCR-JOB-2026-0410";
     const detail={...data,reference,location:"A509",status:"completed"};
     const history={kind:"job",reference,block:"A",current_status:"completed",events:[
-      {event:"job_assigned",status:"assigned",timestamp:"2026-12-15T00:55:00Z"},
-      {event:"job_status_changed",status:"in_progress",timestamp:"2026-12-15T01:01:00Z"},
+      {event:"job_assigned",status:"assigned",timestamp:"2026-12-15T00:55:00Z",actor_name:"Fikri",assigned_to_name:"Abdullah"},
+      {event:"job_status_changed",status:"in_progress",timestamp:"2026-12-15T01:01:00Z",actor_name:"Abdullah"},
       {event:"job_status_changed",status:"pending_material",timestamp:"2026-12-15T01:02:00Z",note:"Private timeline note",photo_url:"private/photo"},
-      {event:"job_status_changed",status:"in_progress",timestamp:"2026-12-15T02:10:00Z"},
-      {event:"job_status_changed",status:"completed",timestamp:"2026-12-15T03:49:00Z"},
+      {event:"job_status_changed",status:"in_progress",timestamp:"2026-12-15T02:10:00Z",actor_name:"Abdullah"},
+      {event:"job_status_changed",status:"completed",timestamp:"2026-12-15T03:49:00Z",actor_name:"Abdullah"},
     ]};
     mocks.rpc.mockImplementation(async(name:string)=>({data:name==="utmspace_defect_detail"?detail:history,error:null}));
     render(await page({...params,reference}));
@@ -60,6 +60,10 @@ describe("UTMSPACE read-only Defect Form",()=>{
     expect(within(timeline).getAllByText("Completed")).toHaveLength(2);
     const rows=within(timeline).getAllByRole("listitem");
     expect(rows.map(row=>row.querySelector("strong")?.textContent)).toEqual(["Job Assigned","In Progress","Pending Material","In Progress","Completed"]);
+    expect(rows[0]).toHaveTextContent("ByFikriAssigned toAbdullah");
+    expect(rows[1]).toHaveTextContent("ByAbdullah");
+    expect(rows[2].querySelector("dl")).toBeNull();
+    expect(rows[4]).toHaveTextContent("ByAbdullah");
     for(const [index,timeLabel] of ["8:55 am","9:01 am","9:02 am","10:10 am","11:49 am"].entries()) expect(rows[index]).toHaveTextContent(timeLabel);
     expect(screen.queryByText(/Private timeline note|private\/photo/)).toBeNull();
     expect(screen.queryByRole("heading",{name:"Progress"})).toBeNull();

@@ -38,6 +38,25 @@ describe("UTMSPACE checkout timeline boundary",()=>{
     expect(result?.defects).toEqual(fixture.defects);
     expect(JSON.stringify(result)).not.toContain("private");
   });
+  it("keeps recorded actor, transferred assignees and distinct completion performer, never using raw notes as names",()=>{
+    const events=[
+      {label:"Maintenance assigned",at:completedAt,actor_name:"Kevin Lee",assigned_to_name:"Faiz",previous_assignee_name:null},
+      {label:"Maintenance reassigned",at:completedAt,actor_name:"Fikri",assigned_to_name:"Abdullah",previous_assignee_name:"Faiz"},
+      {label:"Painting completed",at:completedAt,actor_name:"Kevin Lee",performed_by_name:"General Worker"},
+      {label:"Repair work completed",at:null,actor_name:null,assigned_to_name:null,note:"PRIVATE"},
+      {label:"Cleaner assigned",at:completedAt,actor_name:"James",assigned_to_name:"O’Neil A/P Devi"},
+      {label:"Cleaning completed",at:null,actor_name:"<script>",assigned_to_name:"0123456789",previous_assignee_name:"N\nAME",performed_by_name:{name:"private"}},
+    ];
+    const result=checkedUtmspaceCheckoutTimeline({...fixture,events},reference);
+    expect(result?.events).toEqual([
+      events[0],events[1],events[2],
+      {label:"Repair work completed",at:null,actor_name:null,assigned_to_name:null},
+      events[4],
+      {label:"Cleaning completed",at:null,actor_name:null,assigned_to_name:null,previous_assignee_name:null,performed_by_name:null},
+    ]);
+    expect(result?.defects).toEqual(fixture.defects);
+    expect(JSON.stringify(result)).not.toMatch(/PRIVATE|<script>|0123456789/);
+  });
   it("does not fabricate missing item completion dates, accepts pending repair/cleaning and explicit withheld title rows",()=>{
     const data={...fixture,current_status:"rectification",ready:false,ready_at:null,repair_count:2,remaining_count:1,cleaning_status:"Not handed to cleaning",
       defects:[{...repair,completed_at:null},pending,{...cleaning,status:"pending",completion_basis:null,description:"Defect title withheld"},referenceItem]};

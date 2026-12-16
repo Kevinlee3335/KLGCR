@@ -39,6 +39,26 @@ describe("UTMSPACE exact defect timeline projection",()=>{
       {label:"Completed",at:"2026-12-15T03:49:00Z"},
     ]);
   });
+  it("retains recorded actor and historical assignment names separately, with unproved or malformed identities omitted",async()=>{
+    const {db}=mockClient({...jobTimeline,events:[
+      {...event("complaint_submitted",null),actor_name:null,reporter_name:"Private resident"},
+      {...event("complaint_reviewed",null),actor_name:"Fikri"},
+      {...event("job_assigned","assigned"),actor_name:"Kevin Lee",assigned_to_name:"A/L Ramesh",previous_assignee_name:null},
+      {...event("job_transferred",null),actor_name:"Kevin Lee",previous_assignee_name:"A/L Ramesh",assigned_to_name:"Abdullah"},
+      {...event("job_completed","completed"),actor_name:"Abdullah",assigned_to_name:null},
+      {...event("job_status_changed","in_progress"),actor_name:"staff@email.example",assigned_to_name:"0123456789",previous_assignee_name:"Private\nNote"},
+      {...event("appointment_created",null),actor_name:"Fikri",assigned_to_name:"Abdullah"},
+    ]});
+    expect(await loadUtmspaceDefectTimeline(db,jobSelection,job)).toEqual([
+      {label:"Complaint Submitted",at:statusTime,actor_name:null},
+      {label:"Complaint Reviewed",at:statusTime,actor_name:"Fikri"},
+      {label:"Job Assigned",at:statusTime,actor_name:"Kevin Lee",assigned_to_name:"A/L Ramesh",previous_assignee_name:null},
+      {label:"Job Transferred",at:statusTime,actor_name:"Kevin Lee",previous_assignee_name:"A/L Ramesh",assigned_to_name:"Abdullah"},
+      {label:"Completed",at:statusTime,actor_name:"Abdullah",assigned_to_name:null},
+      {label:"In Progress",at:statusTime,actor_name:null,assigned_to_name:null,previous_assignee_name:null},
+      {label:"Appointment Created",at:statusTime,actor_name:"Fikri",assigned_to_name:"Abdullah"},
+    ]);
+  });
   it("shows actual KIV and review updates without claiming approval or invented dates",async()=>{
     const {db}=mockClient({kind:"complaint",reference:complaintNo,block:"A",current_status:"kiv",events:[
       event("complaint_submitted",null),event("complaint_reviewed",null),event("complaint_status_changed","under_review"),

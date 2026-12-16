@@ -42,6 +42,25 @@ describe("Read-only check-out timeline page",()=>{
     expect(screen.getByRole("link",{name:"Back to Check-out Rooms"})).toHaveAttribute("href","/utmspace/checkouts");
     expect(container.querySelector("form,input,textarea,select,button,img")).toBeNull();
   });
+  it("shows the exact recorded check-out staff and assignments without changing uploaded findings or timelines",async()=>{
+    const events=[
+      {label:"Maintenance assigned",at:"2026-12-03T01:00:00Z",actor_name:"Fikri",assigned_to_name:"Abdullah"},
+      {label:"Repair work completed",at:"2026-12-03T02:00:00Z",actor_name:"Abdullah"},
+      {label:"Painting completed",at:"2026-12-03T03:00:00Z",actor_name:"Kevin Lee",performed_by_name:"General Worker"},
+      {label:"Cleaner assigned",at:"2026-12-03T04:00:00Z",actor_name:"Fikri",assigned_to_name:"Ariffin"},
+      {label:"Cleaning completed",at:"2026-12-14T04:44:00Z",actor_name:"Ariffin"},
+    ];
+    mocks.rpc.mockResolvedValue({data:{...fixture,events},error:null});
+    render(await page());
+    const timeline=screen.getByRole("region",{name:"Timeline Status"});
+    const eventRows=within(timeline).getAllByRole("listitem");
+    expect(eventRows[0]).toHaveTextContent("ByFikriAssigned toAbdullah");
+    expect(eventRows[1]).toHaveTextContent("ByAbdullah");
+    expect(eventRows[2]).toHaveTextContent("Completed byGeneral WorkerRecorded byKevin Lee");
+    expect(eventRows[3]).toHaveTextContent("ByFikriAssigned toAriffin");
+    expect(eventRows[4]).toHaveTextContent("ByAriffin");
+    expect(rows()).toHaveLength(5);
+  });
   it("retains A101's housekeeping finding even with 0 repair defects, distinguishes a true empty register",async()=>{
     mocks.rpc.mockResolvedValue({data:{...fixture,room:"A101",repair_count:0,remaining_count:0,maintenance_status:"No repair defects recorded",painting_status:null,defects:[floor]},error:null});
     const {unmount}=render(await page());

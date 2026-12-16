@@ -30,6 +30,7 @@ it("projects scoped timeline and all defect register rows, preserves actual stat
     await db.exec(views.slice(views.indexOf("create function public.utmspace_room_number"),views.indexOf("create function public.utmspace_operational_metrics")));
     await db.exec(`
       set app.uid='${uid(1)}';
+      create table app_notifications(recipient_id uuid,type text,title text,entity_id uuid,created_at timestamptz);
       insert into profiles(id,full_name,role,username,is_active,deleted_at) values
        ('${uid(11)}','UTMSPACE01','utmspace_viewer','utmspace01',true,null),
        ('${uid(12)}','UTMSPACE02','utmspace_viewer','utmspace02',true,null),
@@ -72,25 +73,40 @@ it("projects scoped timeline and all defect register rows, preserves actual stat
       values ('${room(1)}','Wardrobe moldy','utmspace','open','{"originalItem":"Almari","title":"Private person at private@example.test","originalAction":"Do not disclose","sourceId":"DF-2026-99999"}');
       update checkout_defects set utmspace_pdf_source='{"title":"Private person at private@example.test","sourceId":"DF-2026-99999","originalFinding":"Private original source"}'
       where checkout_room_id='${room(1)}' and description='Sink leaking';
-      insert into checkout_paint_tasks(checkout_room_id,status,worker_name,created_at,completed_at) values
-       ('${room(1)}','completed','Private worker','2026-12-02 10:00+08','2026-12-02 13:00+08');
+      insert into checkout_paint_tasks(checkout_room_id,status,worker_name,created_by,created_at,completed_at) values
+       ('${room(1)}','completed','Private worker','${uid(2)}','2026-12-02 10:00+08','2026-12-02 13:00+08');
       insert into material_requests(checkout_room_id,status) values ('${room(8)}','pending');
       insert into checkout_history(checkout_room_id,actor_id,action,notes,from_status,to_status,created_at) values
        ('${room(1)}','${uid(1)}','record_created','Private notes',null,'second_inspection','2026-12-01 10:00+08'),
        ('${room(1)}','${uid(1)}','inspection_completed','Private notes','second_inspection','rectification','2026-12-02 09:00+08'),
        ('${room(1)}','${uid(5)}','rectification_completed','Private notes','rectification','verification','2026-12-02 11:00+08'),
-       ('${room(1)}','${uid(5)}','painting_completed','Private notes',null,null,'2026-12-02 13:00:00.4+08'),
-       ('${room(1)}','${uid(3)}','bulk_assigned','Private notes','verification','cleaning','2026-12-02 15:00+08'),
+       ('${room(1)}','${uid(2)}','painting_completed','Painting completed by General Worker: GW',null,null,'2026-12-02 13:00:00.4+08'),
+       ('${room(1)}','${uid(1)}','bulk_assigned','cleaner assigned to ${uid(3)}','verification','cleaning','2026-12-02 15:00+08'),
        ('${room(1)}','${uid(3)}','cleaning_completed','Private notes','cleaning','ready_for_occupancy','2026-12-03 10:00:00.4+08'),
        ('${room(1)}','${uid(1)}','internal_private_action','Sensitive action text',null,null,'2026-12-03 11:00+08'),
        ('${room(2)}','${uid(3)}','cleaning_completed','Private notes','cleaning','ready_for_occupancy','2026-12-02 10:00+08'),
-       ('${room(2)}','${uid(1)}','super_admin_cleaning_reopened','Private notes','ready_for_occupancy','cleaning','2026-12-02 11:00+08');
+       ('${room(2)}','${uid(1)}','super_admin_cleaning_reopened','Private notes','ready_for_occupancy','cleaning','2026-12-02 11:00+08'),
+       ('${room(8)}','${uid(2)}','bulk_assigned','maintenance assigned to 5ef5b933-d80a-46c5-b91b-50e13fae78fe','second_inspection','rectification','2026-12-02 08:00+08'),
+       ('${room(8)}','${uid(1)}','task_transferred','Abdullah → General Worker. Reason: Private reason 0123456789','rectification','rectification','2026-12-02 09:00+08'),
+       ('${room(8)}','${uid(2)}','maintenance_assigned','Private notes','second_inspection','rectification','2026-12-02 10:00+08'),
+       ('${room(8)}','${uid(1)}','task_transferred','General Worker → private@example.test. Reason: Private reason','rectification','rectification','2026-12-02 11:00+08'),
+       ('${room(8)}','${uid(7)}','rectification_progress','Private notes','rectification','rectification','2026-12-02 12:00+08'),
+       ('${room(8)}','${uid(1)}','cleaner_task_transferred','Cleaner → Other Cleaner. Reason: Private reason','cleaning','cleaning','2026-12-02 13:00+08');
+      -- Exact same-room notification identifies actual first assignment target
+      -- (not today's assigned_to); silence for ambiguous or wrong-room matches.
+      insert into app_notifications(recipient_id,type,title,entity_id,created_at) values
+       ('5ef5b933-d80a-46c5-b91b-50e13fae78fe','checkout_assigned','New check-out room for rectification','${room(1)}','2026-12-02 09:00:00.2+08'),
+       ('${uid(5)}','checkout_assigned','New check-out room for rectification','${room(2)}','2026-12-02 09:00:00.2+08'),
+       ('${uid(5)}','checkout_assigned','New check-out room for rectification','${room(8)}','2026-12-02 10:00:00.2+08'),
+       ('5ef5b933-d80a-46c5-b91b-50e13fae78fe','checkout_assigned','New check-out room for rectification','${room(8)}','2026-12-02 10:00:00.3+08');
       grant usage on schema public,auth to authenticated;
       grant select on all tables in schema public to authenticated;
     `);
     await db.exec(migration("20261215070003_utmspace_checkout_snapshot"));
     await db.exec(migration("20261215090001_utmspace_checkout_timeline"));
     await db.exec(migration("20261215090003_utmspace_checkout_defect_register"));
+    await db.exec(migration("20261216035001_utmspace_timeline_staff_name"));
+    await db.exec(migration("20261216035003_utmspace_checkout_timeline_staff"));
     async function timeline(n:number) {
       const {result}=(await db.query<{result:UtmspaceCheckoutTimeline|null}>("select utmspace_checkout_timeline($1) result",[ref(n)])).rows[0];
       return result;
@@ -112,6 +128,17 @@ it("projects scoped timeline and all defect register rows, preserves actual stat
       "Check-out record created","Inspection completed","Maintenance assigned","Painting assigned","Repair work completed","Painting completed","Cleaner assigned","Ready for Occupancy","Cleaning completed",
     ]);
     expect(ready?.events.filter(e=>e.label==="Ready for Occupancy")).toHaveLength(1);
+    expect(ready?.events).toEqual(expect.arrayContaining([
+      expect.objectContaining({label:"Check-out record created",actor_name:"Kevin"}),
+      expect.objectContaining({label:"Inspection completed",actor_name:"Kevin",assigned_to_name:null}),
+      expect.objectContaining({label:"Maintenance assigned",actor_name:"Kevin",assigned_to_name:"Abdullah"}),
+      expect.objectContaining({label:"Painting assigned",actor_name:"Fikri",assigned_to_name:null}),
+      expect.objectContaining({label:"Painting completed",actor_name:"Fikri",performed_by_name:"GW"}),
+      expect.objectContaining({label:"Repair work completed",actor_name:"General Worker"}),
+      expect.objectContaining({label:"Cleaner assigned",actor_name:"Kevin",assigned_to_name:"Cleaner"}),
+      expect.objectContaining({label:"Cleaning completed",actor_name:"Cleaner"}),
+      expect.objectContaining({label:"Ready for Occupancy",actor_name:"Cleaner"}),
+    ]));
     expect(ready?.events.find(e=>e.label==="Painting completed")?.at).toEqual("2026-12-02T05:00:00+00:00");
     expect(JSON.stringify(ready)).not.toMatch(/Private|Sensitive|private@example|0123456789|DF-2026-99999|00000000-0000|10000000-0000/);
     expect(ready?.defects).toHaveLength(6);
@@ -124,6 +151,17 @@ it("projects scoped timeline and all defect register rows, preserves actual stat
       {description:"No Defect",work_scope:"none",status:"not_required",completed_at:null,completion_basis:null},
     ]));
     await expect(db.query("select public.utmspace_checkout_defect_title('Floor dirty')")).rejects.toThrow(/permission denied/i);
+    await expect(db.query("select public.utmspace_timeline_staff_name('Kevin','admin')")).rejects.toThrow(/permission denied/i);
+    const pending=await timeline(8);
+    expect(pending?.events).toEqual(expect.arrayContaining([
+      expect.objectContaining({label:"Maintenance assigned",actor_name:"Fikri",assigned_to_name:"Abdullah"}),
+      expect.objectContaining({label:"Maintenance reassigned",actor_name:"Kevin",previous_assignee_name:"Abdullah",assigned_to_name:"General Worker"}),
+      expect.objectContaining({label:"Maintenance assigned",actor_name:"Fikri",assigned_to_name:null}),
+      expect.objectContaining({label:"Maintenance reassigned",actor_name:"Kevin",previous_assignee_name:null,assigned_to_name:null}),
+      expect.objectContaining({label:"Repair progress recorded",actor_name:null}),
+      expect.objectContaining({label:"Cleaner reassigned",actor_name:"Kevin",previous_assignee_name:"Cleaner",assigned_to_name:"Other Cleaner"}),
+    ]));
+    expect(JSON.stringify(pending)).not.toMatch(/Private|private@example|0123456789|00000000-0000|10000000-0000|5ef5b933/);
     const reopened=await timeline(2);
     expect(reopened).toMatchObject({current_status:"cleaning",ready:false,ready_at:null,cleaning_status:"In Progress"});
     expect(reopened?.events.map(e=>e.label)).toEqual(["Check-out record created","Cleaning completed","Ready for Occupancy","Cleaning reopened"]);
@@ -157,8 +195,8 @@ it("projects scoped timeline and all defect register rows, preserves actual stat
     await db.exec(`reset role;set app.uid='${uid(1)}';
       update checkout_defects set rectified_at='2026-12-04 12:00+08' where checkout_room_id='${room(1)}' and status='rectified';
       set app.uid='${uid(11)}';set role authenticated`);
-    expect((await timeline(1))?.events.filter(e=>e.label==="Repair work completed").map(e=>e.at)).toEqual([
-      "2026-12-02T03:00:00+00:00","2026-12-04T04:00:00+00:00"
+    expect((await timeline(1))?.events.filter(e=>e.label==="Repair work completed").map(e=>[e.at,e.actor_name])).toEqual([
+      ["2026-12-02T03:00:00+00:00","General Worker"],["2026-12-04T04:00:00+00:00","General Worker"]
     ]);
   } finally { await db.close(); }
 },180_000);

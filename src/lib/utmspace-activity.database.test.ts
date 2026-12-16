@@ -8,7 +8,7 @@ type Page = { rows: ActivityRow[]; page: number; total: number };
 const METRICS = ["new_complaints", "intake_today", "kiv_complaints", "tenant_not_available", "today_jobs", "in_progress", "pending_material", "under_monitoring", "completed_today", "today_appointments"];
 const FIELDS = ["reference","block","location","category","status","staff","priority","submitted_at","scheduled_for","appointment_at","assigned_at","started_at","completed_at"].sort();
 
-it("scopes all dashboard detail lists to A/B, matches existing counts exactly, and exposes only safe read-only fields", async () => {
+it("scopes all dashboard detail lists to Google Form and A/B, matches existing counts exactly, and exposes only safe read-only fields", async () => {
   const db = new PGlite();
   try {
     await db.exec(`
@@ -76,8 +76,32 @@ it("scopes all dashboard detail lists to A/B, matches existing counts exactly, a
         (10,9,'no_show',(now() at time zone 'Asia/Kuala_Lumpur')::date,'10:00',1,'PRIVATE REMARKS','PRIVATE REMARKS'),
         (11,13,'cancelled',(now() at time zone 'Asia/Kuala_Lumpur')::date,'10:00',2,'PRIVATE REMARKS','PRIVATE REMARKS'),
         (12,13,'confirmed',(now() at time zone 'Asia/Kuala_Lumpur')::date+1,'10:00',2,'PRIVATE REMARKS','PRIVATE REMARKS');
+      alter table complaints add column source text default 'google_form';
+      alter table maintenance_jobs add column complaint_id int;
+      alter table appointments add column complaint_id int;
+      create table public.fire_safety_inspection_defects(complaint_id integer unique);
+      update maintenance_jobs set complaint_id=case block_id when 1 then 1 when 2 then 2 when 3 then 7 when 4 then 8 end;
+      update appointments a set complaint_id=j.complaint_id from maintenance_jobs j where j.id=a.job_id;
+      insert into complaints(id,complaint_no,block_id,room_no,category,priority,status,submitted_at,source) values
+        (17,'KLGCR-CMP-2026-0017',1,'A107','Door','normal','new',now(),'manual'),
+        (18,'KLGCR-CMP-2026-0018',2,'B108','Fire Safety','normal','new',now(),'flex'),
+        (19,'KLGCR-CMP-2026-0019',1,'A109','Fire Safety','normal','new',now(),'google_form'),
+        (20,'KLGCR-CMP-2026-0020',2,'B110','Door','normal','kiv',now(),'cleaning'),
+        (21,'KLGCR-CMP-2026-0021',1,'A111','Door','normal','closed',now(),'other');
+      insert into fire_safety_inspection_defects values(18),(19);
+      insert into maintenance_jobs(id,job_no,complaint_id,block_id,room_no,category,assigned_to,priority,status,scheduled_for,completed_at) values
+        (17,'KLGCR-JOB-2026-0017',17,1,'A107','Door',3,'normal','in_progress',(now() at time zone 'Asia/Kuala_Lumpur')::date,null),
+        (18,'KLGCR-JOB-2026-0018',18,2,'B108','Fire Safety',3,'normal','pending_material',null,null),
+        (19,'KLGCR-JOB-2026-0019',19,1,'A109','Fire Safety',3,'normal','under_monitoring',null,null),
+        (20,'KLGCR-JOB-2026-0020',20,2,'B110','Door',3,'normal','completed',null,now()),
+        (21,'KLGCR-JOB-2026-0021',null,1,'A111','Door',3,'normal','in_progress',null,null),
+        (22,'KLGCR-JOB-2026-0022',7,1,'A112','Door',3,'normal','assigned',(now() at time zone 'Asia/Kuala_Lumpur')::date,null);
+      insert into appointments(id,job_id,complaint_id,status,appointment_date,appointment_time,assigned_staff) values
+        (17,17,17,'confirmed',(now() at time zone 'Asia/Kuala_Lumpur')::date,'08:00',3),
+        (18,2,7,'confirmed',(now() at time zone 'Asia/Kuala_Lumpur')::date,'08:00',3),
+        (19,3,1,'confirmed',(now() at time zone 'Asia/Kuala_Lumpur')::date,'09:00',3);
     `);
-    for (const filename of ["20261215070002_utmspace_operational_views", "20261215075148_utmspace_activity", "20261215075825_utmspace_activity_level_wing"]) {
+    for (const filename of ["20261215070002_utmspace_operational_views", "20261215075148_utmspace_activity", "20261215075825_utmspace_activity_level_wing", "20261216035000_utmspace_google_form_scope"]) {
       await db.exec(readFileSync(`supabase/migrations/${filename}.sql`, "utf8"));
     }
     expect((await db.query("select utmspace_activity_category('FIRE SAFETY') fire,utmspace_activity_category('WINDOW') window_category,utmspace_activity_category('Bathroom · Door Knob') bathroom_door,utmspace_activity_category('Cleaner Common Area Report') cleaner,utmspace_activity_location('B','B123','Cleaner Common Area Report') common_location")).rows).toEqual([{fire:"Fire Safety",window_category:"Window",bathroom_door:"Door",cleaner:"Cleaning",common_location:"Common area"}]);
@@ -96,7 +120,7 @@ it("scopes all dashboard detail lists to A/B, matches existing counts exactly, a
           expect(row.location).toMatch(new RegExp(`^(?:${row.block}[0-9]{3,4}(?:-[A-Z0-9]{1,3})?|Level [1-8] · Wing [AB]|Common area|Location withheld)$`));
           expect(row.reference).toMatch(/^(?:(?:KLGCR-)?(?:CMP|JOB)-[0-9]{4}-[0-9]{4,8}|Reference withheld)$/);
         }
-        expect(JSON.stringify(detail)).not.toMatch(/PRIVATE|C STAFF|C101|C666|D101|B422|Corridor/);
+        expect(JSON.stringify(detail)).not.toMatch(/PRIVATE|C STAFF|C101|C666|D101|B422|Corridor|KLGCR-(CMP|JOB)-2026-00(17|18|19|20|21|22)/);
       }
     };
     await db.exec("set role authenticated;set test.viewer='inactive'");

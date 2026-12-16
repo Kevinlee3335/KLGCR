@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { PGlite } from "@electric-sql/pglite";
 import { expect, it } from "vitest";
 
-it("projects live A/B-only counts and safe paginated room jobs, with a viewer guard", async () => {
+it("projects live Google Form A/B-only counts and safe paginated room jobs, with a viewer guard", async () => {
   const db = new PGlite();
   try {
     await db.exec(`
@@ -47,8 +47,44 @@ it("projects live A/B-only counts and safe paginated room jobs, with a viewer gu
         (5,4,'confirmed',(now() at time zone 'Asia/Kuala_Lumpur')::date),
         (6,6,'confirmed',(now() at time zone 'Asia/Kuala_Lumpur')::date),
         (7,1,'no_show',(now() at time zone 'Asia/Kuala_Lumpur')::date);
+      -- Explicit source, linked-work provenance, and defensive exclusion of
+      -- system fire records, even when a source was misclassified.
+      alter table complaints add column source text default 'google_form';
+      alter table maintenance_jobs add column complaint_id int;
+      alter table appointments add column complaint_id int;
+      create table public.fire_safety_inspection_defects(complaint_id integer unique);
+      update maintenance_jobs set complaint_id=case block_id when 1 then 1 when 2 then 2 when 3 then 5 when 4 then 6 end;
+      update appointments a set complaint_id=j.complaint_id from maintenance_jobs j where j.id=a.job_id;
+      insert into complaints(id,block_id,status,submitted_at,description,source) values
+        (20,1,'new',now(),'manual','manual'),
+        (21,1,'kiv',now(),'cleaner','cleaning'),
+        (22,2,'new',now(),'fire flex','flex'),
+        (23,2,'closed',now(),'other','other'),
+        (24,2,'new',now(),'unknown',null),
+        (25,1,'new',now(),'fire-linked google marker','google_form');
+      insert into fire_safety_inspection_defects values(25);
+      insert into maintenance_jobs(id,job_no,complaint_id,block_id,room_no,category,assigned_to,priority,status,scheduled_for,completed_at)
+      values
+        (20,'JOB-MANUAL',20,1,'A111','Bathroom',3,'normal','in_progress',(now() at time zone 'Asia/Kuala_Lumpur')::date,null),
+        (21,'JOB-CLEANING',21,1,'A112','Door',3,'normal','under_monitoring',null,null),
+        (22,'JOB-FLEX',22,2,'B113','Electrical',3,'normal','pending_material',null,null),
+        (23,'JOB-OTHER',23,2,'B114','Room Maintenance',3,'normal','completed',null,now()),
+        (24,'JOB-UNKNOWN',24,2,'B115','Room Maintenance',3,'normal','assigned',(now() at time zone 'Asia/Kuala_Lumpur')::date,null),
+        (25,'JOB-FIRE',25,1,'A116','Fire Safety',3,'normal','assigned',(now() at time zone 'Asia/Kuala_Lumpur')::date,null),
+        (26,'JOB-ORPHAN',null,1,'A117','Room Maintenance',3,'normal','in_progress',null,null),
+        (27,'JOB-CROSS',5,1,'A118','Room Maintenance',3,'normal','in_progress',null,null);
+      insert into appointments(id,job_id,complaint_id,status,appointment_date) values
+        (20,20,20,'confirmed',(now() at time zone 'Asia/Kuala_Lumpur')::date),
+        (21,2,5,'confirmed',(now() at time zone 'Asia/Kuala_Lumpur')::date),
+        (22,3,1,'confirmed',(now() at time zone 'Asia/Kuala_Lumpur')::date),
+        (23,26,null,'confirmed',(now() at time zone 'Asia/Kuala_Lumpur')::date);
     `);
     await db.exec(readFileSync("supabase/migrations/20261215070002_utmspace_operational_views.sql", "utf8"));
+    await db.exec(readFileSync("supabase/migrations/20261216035000_utmspace_google_form_scope.sql", "utf8"));
+    for(const role of ["anon","authenticated","service_role"]) {
+      const grants=await db.query("select has_table_privilege($1,'public.utmspace_google_form_complaints_private','SELECT') c,has_table_privilege($1,'public.utmspace_google_form_jobs_private','SELECT') j,has_table_privilege($1,'public.utmspace_google_form_appointments_private','SELECT') a",[role]);
+      expect(grants.rows).toEqual([{c:false,j:false,a:false}]);
+    }
     expect((await db.query("select utmspace_room_number('A','floor 3 | 319') as room, utmspace_room_number('A','FLOR 3 | 319') as legacy, utmspace_room_number('B','b-123-2') as bed, utmspace_room_number('A','C101') as mismatch, utmspace_room_number('A','Corridor · A123') as corridor, utmspace_room_number('C','C101') as outside")).rows).toEqual([{room:"A319",legacy:"A319",bed:"B123-2",mismatch:null,corridor:null,outside:null}]);
     await db.exec("set test.viewer='inactive'; set role authenticated;");
     await expect(db.query("select * from utmspace_operational_metrics()")).rejects.toThrow(/viewer access required/);
@@ -76,9 +112,12 @@ it("projects live A/B-only counts and safe paginated room jobs, with a viewer gu
     await db.exec("reset role; update maintenance_jobs set status='completed',completed_at=now() where id=2; set role authenticated;");
     expect(Number((await db.query<Record<string,number>>("select * from utmspace_operational_metrics()")).rows[0].completed_today)).toBe(2);
     expect((await page("p_status=>'completed',p_block=>'A'")).rows.map(r=>r.room).sort()).toEqual(["A101","A102"]);
-    await db.exec("reset role; insert into maintenance_jobs(id,job_no,block_id,room_no,category,status,priority) select n,'JOB-'||n,1,'A103','Bathroom','assigned','normal' from generate_series(100,175)n;set role authenticated;");
+    await db.exec("reset role; insert into maintenance_jobs(id,job_no,block_id,room_no,category,status,priority,complaint_id) select n,'JOB-'||n,1,'A103','Bathroom','assigned','normal',1 from generate_series(100,175)n;set role authenticated;");
     expect((await page()).rows).toHaveLength(50);
     expect((await page("p_page=>2")).rows).toHaveLength(32);
+    await db.exec("reset role; update complaints set source='manual' where id=1; set role authenticated;");
+    expect((await page("p_block=>'A'")).total).toBe(0);
+    expect(Number((await db.query<Record<string,number>>("select * from utmspace_operational_metrics()")).rows[0].new_complaints)).toBe(0);
     await db.exec("reset role;set role anon;");
     await expect(db.query("select utmspace_operational_metrics()")).rejects.toThrow(/permission denied/);
     await expect(db.query("select utmspace_maintenance_jobs()")).rejects.toThrow(/permission denied/);

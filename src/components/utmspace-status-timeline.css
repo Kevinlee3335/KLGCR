@@ -14,12 +14,19 @@
 .utmspace-timeline-events>li:not(:last-child)::after{content:"";position:absolute;width:1px;background:#d6c7a5;top:21px;bottom:-21px;left:10px}
 .utmspace-timeline-marker{width:13px;height:13px;box-sizing:border-box;background:#fffdf8;border:3px solid #aa8841;border-radius:50%;margin:4px 0 0 4px;z-index:1}
 .utmspace-timeline-events>li time,.utmspace-timeline-undated{font-size:12px;color:#746d60;overflow-wrap:anywhere}
-.utmspace-timeline-events>li>strong{font-size:14px;overflow-wrap:anywhere}
+.utmspace-timeline-event{min-width:0;display:grid;gap:5px;align-items:start}
+.utmspace-timeline-event>strong{font-size:14px;overflow-wrap:anywhere}
+.utmspace-timeline-attribution{margin:0;min-width:0;display:flex;gap:4px 18px;flex-wrap:wrap}
+.utmspace-timeline-attribution>div{display:flex;align-items:baseline;flex-wrap:wrap;gap:2px 5px;min-width:0;max-width:100%}
+.utmspace-timeline-attribution dt{font-size:12px;color:#746d60;font-weight:500;overflow-wrap:anywhere}
+.utmspace-timeline-attribution dt::after{content:":"}
+.utmspace-timeline-attribution dd{margin:0;font-size:13px;font-weight:650;color:#403b2e;min-width:0;overflow-wrap:anywhere}
 .utmspace-timeline .subtle{font-size:13px;margin-bottom:0}
 @media(max-width:680px){
   .utmspace-timeline{padding:16px}
   .utmspace-timeline-events>li{grid-template-columns:22px minmax(0,1fr);row-gap:4px;padding:9px 0}
   .utmspace-timeline-events>li time,.utmspace-timeline-undated{grid-column:2;grid-row:2}
-  .utmspace-timeline-events>li>strong{grid-column:2;grid-row:1}
+  .utmspace-timeline-event{grid-column:2;grid-row:1}
+  .utmspace-timeline-attribution{display:grid;gap:3px}
   .utmspace-timeline-marker{grid-column:1;grid-row:1/3}
 }
