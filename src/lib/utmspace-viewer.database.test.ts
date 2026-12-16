@@ -57,7 +57,7 @@ it("restricts new portal identities regardless of profile state; retains every l
   // The dedicated timeline fixtures test the actual RPC projections and role
   // grants. This deliberately minimal fixture exercises the exact request hook
   // with its complete existing history and the final timeline hook migration.
-  for(const migration of ['20261215070000_utmspace_viewer_role','20261215070001_utmspace_viewer_scope','20261215070002_utmspace_operational_views','20261215075148_utmspace_activity','20261215075825_utmspace_activity_level_wing','20261215083000_utmspace_defect_detail','20261215090002_utmspace_timeline_request_hook','20261215090003_utmspace_checkout_defect_register'])await db.exec(readFileSync('supabase/migrations/'+migration+'.sql','utf8'));
+  for(const migration of ['20261215070000_utmspace_viewer_role','20261215070001_utmspace_viewer_scope','20261215070002_utmspace_operational_views','20261215075148_utmspace_activity','20261215075825_utmspace_activity_level_wing','20261215083000_utmspace_defect_detail','20261215090002_utmspace_timeline_request_hook','20261215090003_utmspace_checkout_defect_register','20261216043002_utmspace_photo_request_hook'])await db.exec(readFileSync('supabase/migrations/'+migration+'.sql','utf8'));
   // Replacing the existing timeline signature must not create a public grant
   // or expose the private title projection helper as a new Data API endpoint.
   for(const role of ['anon','authenticated','service_role']){
@@ -80,11 +80,11 @@ it("restricts new portal identities regardless of profile state; retains every l
    return db.exec('select check_checkout_summary_request()');
   };
   for(const method of ['GET','HEAD'])await expect(hook(method,'/profiles')).resolves.toBeDefined();
-  for(const method of ['GET','POST','PATCH','DELETE'])for(const path of ['/checkout_rooms','/checkout_defects','/checkout_photos','/checkout_batches','/maintenance_jobs','/complaint_activity','/job_status_history','/job_assignment_history','/checkout_history','/checkout_paint_tasks','/appointments','/private_finance','/private_projection','/rpc/assign_checkout_cleaner','/rpc/checkout_status_report','/rpc/utmspace_checkout_snapshot_typo','/rpc/utmspace_activity_typo','/rpc/utmspace_activity/','/rpc/utmspace_defect_detail_typo','/rpc/utmspace_defect_detail/','/rpc/utmspace_defect_timeline_typo','/rpc/utmspace_defect_timeline/','/rpc/utmspace_checkout_timeline_typo','/rpc/utmspace_checkout_timeline/','/rpc/utmspace_checkout_defect_title','/rpc/graphql']){
+  for(const method of ['GET','POST','PATCH','DELETE'])for(const path of ['/checkout_rooms','/checkout_defects','/checkout_photos','/checkout_batches','/maintenance_jobs','/complaint_activity','/job_status_history','/job_assignment_history','/checkout_history','/checkout_paint_tasks','/appointments','/private_finance','/private_projection','/rpc/assign_checkout_cleaner','/rpc/checkout_status_report','/rpc/utmspace_checkout_snapshot_typo','/rpc/utmspace_activity_typo','/rpc/utmspace_activity/','/rpc/utmspace_defect_detail_typo','/rpc/utmspace_defect_detail/','/rpc/utmspace_defect_timeline_typo','/rpc/utmspace_defect_timeline/','/rpc/utmspace_checkout_timeline_typo','/rpc/utmspace_checkout_timeline/','/rpc/utmspace_checkout_defect_title','/rpc/utmspace_checkout_photo_locator','/rpc/utmspace_defect_photo_locator','/rpc/utmspace_checkout_photos/','/rpc/utmspace_defect_photos/','/rpc/utmspace_defect_photos_typo','/rpc/graphql']){
    await expect(hook(method,path)).rejects.toThrow(/restricted to Block A & B/);
   }
   for(const method of ['POST','PATCH','DELETE'])await expect(hook(method,'/profiles')).rejects.toThrow(/restricted to Block A & B/);
-  const rpcPaths=['/rpc/utmspace_operational_metrics','/rpc/utmspace_maintenance_jobs','/rpc/utmspace_checkout_snapshot','/rpc/utmspace_activity','/rpc/utmspace_defect_detail','/rpc/utmspace_defect_timeline','/rpc/utmspace_checkout_timeline'];
+  const rpcPaths=['/rpc/utmspace_operational_metrics','/rpc/utmspace_maintenance_jobs','/rpc/utmspace_checkout_snapshot','/rpc/utmspace_activity','/rpc/utmspace_defect_detail','/rpc/utmspace_defect_timeline','/rpc/utmspace_checkout_timeline','/rpc/utmspace_defect_photos','/rpc/utmspace_checkout_photos'];
   for(const path of rpcPaths){
    await expect(hook('POST',path)).resolves.toBeDefined();
    for(const method of ['GET','HEAD','PATCH','DELETE','PUT','OPTIONS'])await expect(hook(method,path)).rejects.toThrow(/restricted to Block A & B/);

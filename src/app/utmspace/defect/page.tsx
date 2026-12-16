@@ -5,6 +5,8 @@ import { PriorityBadge, StatusBadge } from "@/components/phase2-ui";
 import { requireRole } from "@/lib/auth";
 import { formatDate } from "@/lib/phase2";
 import { UtmspaceJobActivity } from "./job-activity";
+import { UtmspaceDefectPhotos } from "./photos";
+import { loadUtmspaceDefectPhotos } from "@/lib/utmspace-photos";
 import { loadUtmspaceDefectTimeline } from "@/lib/utmspace-defect-timeline";
 import { createClient } from "@/lib/supabase/server";
 import { loadUtmspaceDefect, utmspaceDefectBackHref, utmspaceDefectSelection, type UtmspaceDefectRecord, type UtmspaceJobDetail } from "@/lib/utmspace-defect";
@@ -44,7 +46,13 @@ export default async function UtmspaceDefectPage({searchParams}:{searchParams:Pr
   const selection=utmspaceDefectSelection(await searchParams);
   const db=selection ? await createClient() : null;
   const data=selection && db ? await loadUtmspaceDefect(db,selection) : null;
-  const timeline=selection && db && data ? await loadUtmspaceDefectTimeline(db,selection,data) : null;
+  // Only request the photo projection after both the dedicated role and exact
+  // record have been verified. Fetch it alongside history to avoid a second
+  // serial wait while preserving the existing read-only detail scope.
+  const [timeline,photos]=selection && db && data ? await Promise.all([
+    loadUtmspaceDefectTimeline(db,selection,data),
+    loadUtmspaceDefectPhotos({kind:selection.kind,reference:selection.reference,context:selection.context}),
+  ]) : [null,null];
   // Status dates are already presented in the authoritative timeline. Keep an
   // actual scheduled date only if it does not duplicate a current appointment
   // schedule for that Malaysia calendar day. A cancelled/rescheduled entry is
@@ -75,6 +83,7 @@ export default async function UtmspaceDefectPage({searchParams}:{searchParams:Pr
         <div className="field-wide"><span>Description</span><p><SafeDescription summary={data.defect_summary}/></p></div>
       </section>
       <UtmspaceJobActivity events={timeline} kind={data.kind}/>
+      <UtmspaceDefectPhotos detail={data} photos={photos}/>
       {data.appointments.length>0 && <section className="panel utm-defect-panel" aria-labelledby="utm-appointment-title">
         <h3 id="utm-appointment-title">{selection.context==="tenant_not_available" ? "Last missed appointment" : "Today's appointments"}</h3>
         <div className="utm-defect-related">{data.appointments.map((visit,index)=><div className="utm-defect-appointment" key={`${visit.appointment_at}:${index}`}>

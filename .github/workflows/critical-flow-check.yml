@@ -182,6 +182,9 @@ jobs:
             src/lib/utmspace-activity.database.test.ts \
             src/lib/utmspace-defect-detail.database.test.ts \
             src/lib/utmspace-defect-timeline.database.test.ts \
+            src/lib/utmspace-defect-photo.database.test.ts \
+            src/lib/utmspace-checkout-photos.database.test.ts \
+            src/lib/utmspace-photos.test.ts \
             src/lib/utmspace-defect.test.ts \
             src/lib/utmspace-defect-timeline.test.ts \
             src/components/utmspace-status-timeline.test.tsx \

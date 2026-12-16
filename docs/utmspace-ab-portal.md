@@ -24,8 +24,9 @@ still eligible; the exclusion is determined by intake provenance, not by
 matching category or description text. Apply this same source gate to every
 ordinary Dashboard metric and drill-down, the embedded and standalone
 Maintenance Jobs lists, the direct Defect Form, its timeline and related
-records. Completion Photos, finance, servicing and internal navigation are
-not exposed. The job list remains deliberately restricted to room locations,
+records. The separate all-site Completion Photos dashboard, finance, servicing
+and internal navigation are not exposed. Authorized record-specific evidence is
+visible only on the corresponding detail page as described below. The job list remains deliberately restricted to room locations,
 with validated aliases, safe categories, staff/status/times, pagination and
 filters; no tenant contact data, free-text notes or photos are returned.
 Therefore eligible Google Form dashboard aggregates for block-specific
@@ -42,7 +43,8 @@ complaint or job identity, never a room-based guess, and independently
 checks the active A/B viewer, Google Form provenance and allowed list
 context. It shows operational status, assigned staff, timestamps, linked
 eligible A/B references and safe approved defect detail; unapproved text,
-photos, private contact data and internal notes are not returned. Admin data
+private contact data and internal notes are not returned. Authorized
+record-specific evidence is loaded through a separate restricted projection. Admin data
 loaders, write controls, and privileges are not shared.
 
 The status timeline shows the actual current status and chronological,
@@ -53,8 +55,8 @@ by, assigned to and previous assignee where explicitly recorded). Use only
 fixed operational event/status labels, actual recorded lifecycle dates and
 authoritative recorded actor/assignment facts; never attribute an old event
 to a current assignee, infer an unknown performer, fabricate a name or date,
-expose a resident/tenant identity, or return private notes, evidence, IDs,
-contact information or internal procurement details. An earlier completion
+expose a resident/tenant identity, or return private notes, unapproved evidence,
+internal IDs, contact information or internal procurement details. An earlier completion
 never overrides the authoritative current status after a reopen.
 If a metric record no longer matches the selected list, its existing context
 guard still applies. The lower duplicate Progress panel and job Related
@@ -68,9 +70,9 @@ separate lines, the same operational status labels and visible staff name
 badges. Retain the authorized event-specific actor, recipient, previous
 assignee and performer attribution. This is presentation reuse, not reuse of
 Admin data loaders, unrestricted history payloads, internal notes, material
-details, photos or action controls; all existing UTMSPACE projections and
-read-only authorization gates remain authoritative. No new data access is
-authorized by the presentation decision.
+details or action controls; all existing UTMSPACE projections and read-only
+authorization gates remain authoritative. The separately confirmed evidence
+decision below supersedes the earlier exclusion of record-specific photos.
 
 Current-batch checkout status and progress use the same authoritative records,
 repair/cleaning/painting classification and pending-material override as
@@ -104,10 +106,32 @@ Staff, Date & Time, Notes). Reuse display components, while populating this
 table only with the existing UTMSPACE-projected lifecycle events and safe
 event-specific recorded operational names. Notes may communicate verified
 assignment/previous assignee and performed/recorded-by attribution; never
-display raw Admin history notes, raw IDs, internal evidence or photos. Keep
+display raw Admin history notes, raw IDs or unrelated internal evidence. Keep
 the full existing authorized room progress, individual defect register,
 historical chronology and actual current status, and keep the Admin and
 UTMSPACE privilege/data-loading paths separate.
+## Record-specific photo evidence (confirmed 16 December 2026)
+The two A/B read-only accounts may view the original student-submitted
+photo links on eligible Google Form defect/complaint forms, the corresponding
+maintenance completion evidence, and original UTMSPACE PDF-imported
+inspection photographs and recorded work-completion photographs on eligible
+current-batch A/B checkout room detail pages. Reuse Admin photo presentation
+and maintain actual photo provenance; do not attribute a photograph to an
+invented lifecycle event. Original Google Form photos use their existing
+Google Drive links and retain existing Google Drive permissions; this does
+not change external file sharing. Private completion and checkout photos
+are served from an authenticated same-origin evidence endpoint using the
+current viewer context plus a service-only exact photo locator. Viewer metadata
+contains no raw storage paths. Private no-store image delivery revalidates scope
+and content; no public bucket, signed bearer link or arbitrary storage-path access. No photo upload, replacement, deletion or
+other editing is available to the viewers. The previous exclusion of all
+photos is superseded only for this restricted record-specific evidence.
+Nothing grants access to internal inspection/fire-inspection records,
+unrelated tenant data, other blocks, archived checkout batches or arbitrary
+storage objects. Preserve the unseen/empty state where no evidence was
+actually recorded; do not manufacture images or claim that unavailable
+photos were uploaded.
+
 The UTMSPACE summary uses the full available workspace beside the navigation,
 with a route-specific, read-only wide matrix layout at desktop widths and
 horizontal table scrolling when a narrow phone screen requires it. Existing
@@ -120,9 +144,9 @@ UTMSPACE portal. No business-data copy.
 - Every page requires a verified active utmspace_viewer profile.
 - Middleware exact-path and method allowlist blocks admin, staff, unrelated APIs
   and arbitrary server actions. Logout and own account password changes remain.
-- Existing PostgREST request hook permits own profile reads and only the seven
+- Existing PostgREST request hook permits own profile reads and only the approved
   role-guarded projected RPCs (metrics, activity, room jobs, checkout, defect detail,
-  defect timeline and checkout timeline). Restrictive RLS policies deny all other base
+  defect timeline, checkout timeline and the two scoped photo-evidence RPCs). Restrictive RLS policies deny all other base
   business tables and storage for these identities, including disabled ones.
 - Projection functions do not accept arbitrary block scope; their private data
   access is explicitly gated. Ordinary complaint/job/appointment projections
