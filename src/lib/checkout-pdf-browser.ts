@@ -4,6 +4,10 @@ import {
   type CheckoutPdfPage,
   type CheckoutPdfParseResult,
 } from "@/lib/checkout-pdf-parser";
+import {
+  isCheckoutPmReportPage, parseCheckoutPmHeader, parseCheckoutPmPhotoCards, checkoutPmItemSourceId,
+  type CheckoutPmHeader, type CheckoutPmPhotoCard,
+} from "./checkout-pm-pdf-parser";
 import type { PDFPageProxy } from "pdfjs-dist/types/src/display/api";
 import { MAX_CHECKOUT_PDF_BYTES, MAX_CHECKOUT_PDF_MB } from "./checkout-pdf-limits";
 
@@ -30,6 +34,7 @@ export type CheckoutPdfProgress = {
 export type CheckoutPdfBrowserResult = Omit<CheckoutPdfParseResult, "rooms"> & {
   sourceFileName: string;
   sourceSha256: string;
+  sourceRoomMismatch?: { filenameRoom: string; pdfRoom: string };
   rooms: (Omit<CheckoutPdfParseResult["rooms"][number], "defects"> & {
     defects: (Omit<CheckoutPdfParseResult["rooms"][number]["defects"][number], "photos"> & {
       photos: CheckoutPdfPhoto[];
@@ -168,6 +173,47 @@ export function checkoutPdfMissingPhotoCaptions(
     if (!source || source.supported === false) return [];
     return [{ sourceId: source.sourceId, label: captionLabel(caption), caption }];
   });
+}
+
+/** PM cards may be side by side on the same y coordinate. Resolve both the
+ * actual image and its caption in the same card, never by vertical position alone. */
+export function checkoutPmPhotoMatches(
+  images: readonly PdfPhotoBox[],
+  cards: readonly CheckoutPmPhotoCard[],
+  positions: readonly PdfTextPosition[],
+): { matches: { image: PdfPhotoBox; card: CheckoutPmPhotoCard; label: CheckoutPdfPhoto["label"] }[]; errors: string[] } {
+  const cardAbove = (x: number, y: number) => cards
+    .filter(card => x >= card.xMin - 2 && x < card.xMax - 2 && card.y > y)
+    .sort((a,b) => a.y-b.y)[0];
+  const matched = new Set<PdfTextPosition>();
+  const errors = new Set<string>();
+  const matches: { image: PdfPhotoBox; card: CheckoutPmPhotoCard; label: CheckoutPdfPhoto["label"] }[] = [];
+  for (const image of images) {
+    const card = cardAbove((image.xMin+image.xMax)/2, (image.yMin+image.yMax)/2);
+    if (!card) continue;
+    const caption=photoCaption(image,positions);
+    const captionOwner=caption && cardAbove(caption.x+(caption.width||0)/2, caption.y);
+    if (!caption || !captionOwner || captionOwner !== card || matched.has(caption)
+      || image.xMin < card.xMin-3 || image.xMax > card.xMax+3) {
+      if (image.xMax-image.xMin >=25 && image.yMax-image.yMin >=25) errors.add(`Gambar ${card.number}: photo and its caption cannot be matched safely in the same appendix card.`);
+      continue;
+    }
+    matched.add(caption);
+    matches.push({image,card,label:captionLabel(caption)});
+  }
+  for (const caption of positions.filter(pos=>photoCaptionPattern.test(pos.text.trim()))) {
+    const card=cardAbove(caption.x+(caption.width||0)/2,caption.y);
+    if (!card) errors.add("A photo caption is outside its PM appendix card.");
+    else if (!matched.has(caption)) errors.add(`Gambar ${card.number}: a captioned photo is missing or unreadable.`);
+  }
+  for (const card of cards) if (!matches.some(match=>match.card===card)) errors.add(`Gambar ${card.number}: no captioned evidence photo could be decoded.`);
+  return {matches,errors:[...errors]};
+}
+
+/** PM room header is authoritative; a conflicting filename must be acknowledged in review. */
+export function checkoutPmFilenameMismatch(filename: string, headerRoom: string) {
+  const rooms = [...new Set([...filename.toUpperCase().matchAll(/(?:^|[^A-Z0-9])([AB][ -]?\d{3,4})(?=$|[^A-Z0-9])/g)].map(match=>match[1].replace(/[ -]/g,"")))];
+  return rooms.some(room=>room!==headerRoom) ? { filenameRoom:rooms.join(", "), pdfRoom:headerRoom } : undefined;
 }
 
 function ensureNotAborted(signal?: AbortSignal) {
@@ -312,6 +358,7 @@ export async function readCheckoutPdf(
   const pages: CheckoutPdfPage[] = [];
   const photos = new Map<string, CheckoutPdfPhoto[]>();
   const warnings: string[] = [];
+  let pmHeader: CheckoutPmHeader | undefined;
   let previousSource: { sourceId: string; evidenceKey?: string; supported: boolean } | undefined;
   let totalPhotoBytes = 0;
   let totalPhotos = 0;
@@ -336,10 +383,16 @@ export async function readCheckoutPdf(
         const positions: PdfTextPosition[] = text.items.flatMap(item => "str" in item && item.str.trim()
           ? [{ text: item.str, x: item.transform[4], y: item.transform[5], width: item.width }] : []);
         const lines = groupCheckoutPdfLines(positions);
+        if (isCheckoutPmReportPage(lines)) {
+          if (pmHeader || pageNumber !== 1) throw new Error("Upload one original PM room checklist at a time; do not mix PM and DF reports.");
+          pmHeader = parseCheckoutPmHeader(lines) || undefined;
+          if (!pmHeader) throw new Error("The PM room header, inspection date or reference is missing or inconsistent.");
+        }
         // A new room's table must not inherit the last detail from the preceding room.
         if (lines.some(line => /REKOD\s+KEROSAKAN\s+BILIK|RINGKASAN\s+MENGIKUT\s+BILIK/i.test(line.text))) previousSource = undefined;
         const viewport = page.getViewport({ scale: 1 });
-        pages.push({ pageNumber, width: viewport.width, height: viewport.height, lines });
+        const pmPhotoCards = pmHeader ? parseCheckoutPmPhotoCards(positions,viewport.width) : undefined;
+        pages.push({ pageNumber, width: viewport.width, height: viewport.height, lines, ...(pmPhotoCards ? { pmPhotoCards } : {}) });
         const anchors = lines.flatMap(line => {
           const detail = parseCheckoutPdfDetailHeading(line.text);
           return detail ? [{ sourceId: detail.sourceId, y: line.y, evidenceKey: photoIdentity(detail.blockCode, detail.roomNo, detail.sourceId), supported: /^[AB]$/i.test(detail.blockCode) }] : [];
@@ -347,6 +400,35 @@ export async function readCheckoutPdf(
         // The report's summary/header must never supply a photo association.
         const operatorList = await page.getOperatorList();
         const boxes = checkoutPdfImageBoxes(operatorList, pdfjs.OPS);
+        const savePhoto = async (image:PdfPhotoBox, sourceId:string, label:CheckoutPdfPhoto["label"], evidenceKey:string) => {
+          const decoded = await decodedImage(page, image.image, signal);
+          ensureNotAborted(signal);
+          const key = evidenceKey;
+          const list = photos.get(key) || [];
+          const photo = await encodeCheckoutPdfPhoto(decoded, `${sourceId}-${label}-${list.length + 1}.jpg`, signal);
+          totalPhotoBytes += photo.size;
+          if (totalPhotoBytes > MAX_EXTRACTED_PHOTO_BYTES) throw new Error("This report contains too many large photos for one upload. Split it into smaller PDFs.");
+          list.push({ file: photo, label: label, sourcePage: pageNumber });
+          photos.set(key, list);
+          totalPhotos++;
+          progress(pageNumber, pdf.numPages, "photos", `Reading page ${pageNumber} of ${pdf.numPages} · ${totalPhotos} photos prepared…`);
+        };
+        if (pmHeader) {
+          const headingCount=positions.filter(pos=>/^Gambar\s+\d+\b/i.test(pos.text.trim())).length;
+          const hasCaption=positions.some(pos=>photoCaptionPattern.test(pos.text.trim()));
+          if (headingCount!==(pmPhotoCards?.length || 0) || (hasCaption && !pmPhotoCards?.length)) {
+            throw new Error(`Page ${pageNumber}: a PM appendix photo heading is missing or incomplete. No forms have been created from this upload.`);
+          }
+          if (pmPhotoCards?.length) {
+            const matched=checkoutPmPhotoMatches(boxes,pmPhotoCards,positions);
+            if (matched.errors.length) throw new Error(`Page ${pageNumber}: ${matched.errors[0]} No forms have been created from this upload.`);
+            for (const {image,card,label} of matched.matches) {
+              const sourceId=checkoutPmItemSourceId(pmHeader.inspectionId,card.itemNo);
+              await savePhoto(image,sourceId,label,photoIdentity(pmHeader.blockCode,pmHeader.roomNo,sourceId));
+            }
+          }
+          continue;
+        }
         const missingPhotos = checkoutPdfMissingPhotoCaptions(boxes, anchors, positions, previousSource);
         if (missingPhotos.length) {
           const missing = missingPhotos[0];
@@ -364,17 +446,7 @@ export async function readCheckoutPdf(
           }
           const detailAnchor = anchors.find(anchor => anchor.sourceId === target.sourceId);
           if (detailAnchor ? !detailAnchor.supported : !previousSource?.supported) continue;
-          const decoded = await decodedImage(page, image.image, signal);
-          ensureNotAborted(signal);
-          const key = target.evidenceKey || target.sourceId;
-          const list = photos.get(key) || [];
-          const photo = await encodeCheckoutPdfPhoto(decoded, `${target.sourceId}-${target.label}-${list.length + 1}.jpg`, signal);
-          totalPhotoBytes += photo.size;
-          if (totalPhotoBytes > MAX_EXTRACTED_PHOTO_BYTES) throw new Error("This report contains too many large photos for one upload. Split it into smaller PDFs.");
-          list.push({ file: photo, label: target.label, sourcePage: pageNumber });
-          photos.set(key, list);
-          totalPhotos++;
-          progress(pageNumber, pdf.numPages, "photos", `Reading page ${pageNumber} of ${pdf.numPages} · ${totalPhotos} photos prepared…`);
+          await savePhoto(image,target.sourceId,target.label,target.evidenceKey || target.sourceId);
         }
         if (anchors.length) previousSource = anchors[anchors.length - 1];
       } finally { page.cleanup(); }
@@ -387,12 +459,14 @@ export async function readCheckoutPdf(
       const details = parsed.blockingErrors.slice(0, 4).join(" ");
       throw new Error(`The PDF is incomplete or inconsistent. No forms have been created from this upload. ${details}${parsed.blockingErrors.length > 4 ? " Check the full source report for the remaining mismatches." : ""}`);
     }
-    if (!parsed.rooms.length) throw new Error("No Block A/B defect details were found. Upload the UTMSPACE room defect report including its detailed findings, rather than a summary or scanned image.");
+    if (!parsed.rooms.length) throw new Error(pmHeader ? "No detailed Not OK findings were found in this PM checklist." : "No Block A/B defect details were found. Upload the UTMSPACE room defect report or original PM checklist including its detailed findings, rather than a summary or scanned image.");
+    const sourceRoomMismatch=pmHeader ? checkoutPmFilenameMismatch(file.name,pmHeader.roomNo) : undefined;
     progress(pdf.numPages, pdf.numPages, "complete", `${parsed.rooms.length} rooms · ${parsed.rooms.reduce((count, room) => count + room.defects.length, 0)} defects · ${totalPhotos} photos ready for review.`, true);
     return {
       ...parsed,
       sourceFileName: file.name,
       sourceSha256,
+      ...(sourceRoomMismatch ? {sourceRoomMismatch} : {}),
       warnings: [...new Set([...parsed.warnings, ...warnings])],
       rooms: parsed.rooms.map(room => ({ ...room, defects: room.defects.map(defect => ({ ...defect, photos: photos.get(photoIdentity(room.blockCode, room.roomNo, defect.sourceId)) || [] })) })),
     };

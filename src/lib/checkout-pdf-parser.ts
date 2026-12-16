@@ -1,13 +1,17 @@
+import { isCheckoutPmReportPage, parseCheckoutPmReport, type CheckoutPmPhotoCard } from "./checkout-pm-pdf-parser";
+
 /** Pure parser for the detailed UTMSPACE room-defect report, not its summary tables.
  * Lines must be supplied in reading order. Coordinates are retained unchanged so
  * the PDF extraction layer can associate the original photographs with each DF.
  */
 export type CheckoutPdfLine = { text: string; x: number; y: number };
-export type CheckoutPdfPage = { pageNumber: number; lines: CheckoutPdfLine[]; width: number; height: number };
+export type CheckoutPdfPage = { pageNumber: number; lines: CheckoutPdfLine[]; width: number; height: number; pmPhotoCards?: CheckoutPmPhotoCard[] };
 
 export type CheckoutPdfDefect = {
   sourceId: string;
   inspectionId?: string;
+  pmSourceKind?: "checklist" | "note";
+  pmPhotoNumbers?: number[];
   originalItem: string;
   originalFinding: string;
   originalAction?: string;
@@ -367,6 +371,7 @@ function reconcileCheckoutPdfReport(pages: CheckoutPdfPage[], parsedRooms: Check
 
 export function parseCheckoutPdfPages(pages: CheckoutPdfPage[]): CheckoutPdfParseResult {
   const orderedPages = [...pages].sort((a, b) => a.pageNumber - b.pageNumber);
+  if (orderedPages.some(page => isCheckoutPmReportPage(page.lines))) return parseCheckoutPmReport(orderedPages, translateCheckoutPdfFinding);
   const metadata = new Map<string, SourceMetadata>();
   // The table provides the reported date; it does not create defects. Never use
   // the report's generated date, repair due date or subsequent status-log date.

@@ -16,7 +16,8 @@ export const checkoutPdfRoomSchema = z.object({
   filename: z.string().trim().min(1).max(255),
   fileHash: z.string().regex(/^[a-f0-9]{64}$/),
   defects: z.array(z.object({
-    sourceId: z.string().regex(/^DF-\d{4}-\d{4,8}$/),
+    // PM source references preserve the actual inspection number and its printed item / note ordinal.
+    sourceId: z.string().regex(/^(?:DF-\d{4}-\d{4,8}|PM-\d{4}-\d{4,8}-(?:ITEM|NOTE)-[1-9]\d{0,2})$/),
     inspectionId: z.string().regex(/^PM-\d{4}-\d{4,8}$/).optional(),
     originalItem: sourceText.min(1),
     originalFinding: sourceText.min(1),
@@ -37,6 +38,14 @@ export const checkoutPdfRoomSchema = z.object({
   if (!room.roomNo.startsWith(room.blockCode)) {
     context.addIssue({ code: "custom", path: ["roomNo"], message: "The room number must match its block." });
   }
+  // A PM item's stable deduplication reference must belong to its real inspection.
+  room.defects.forEach((defect, index) => {
+    const pm = defect.sourceId.match(/^(PM-\d{4}-\d{4,8})-(?:ITEM|NOTE)-[1-9]\d{0,2}$/);
+    if (pm && pm[1] !== defect.inspectionId) {
+      context.addIssue({ code: "custom", path: ["defects", index, "inspectionId"],
+        message: "The PM finding reference must match its inspection reference." });
+    }
+  });
   const ids = room.defects.map(defect => defect.sourceId);
   if (new Set(ids).size !== ids.length) {
     context.addIssue({ code: "custom", path: ["defects"], message: "Duplicate UTMSPACE defect reference in this room." });

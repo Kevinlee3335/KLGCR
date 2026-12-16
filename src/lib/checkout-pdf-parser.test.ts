@@ -384,3 +384,75 @@ describe("conservative Malay finding translation", () => {
     expect(parseCheckoutPdfDetailHeading("DF-2026-0002 — T06 / Aras 1 / BK 01-01 — Aircond berfungsi")).toMatchObject({ blockCode: "T06", roomNo: "BK 01-01" });
   });
 });
+
+describe("single-room UTMSPACE PM checklists", () => {
+  const header = [
+    "CHECKLIST PREVENTIVE MAINTENANCE BILIK ASRAMA", "SEKSYEN FASILITI",
+    "Blok / Bangunan Blok B Aras 2", "No. Bilik B204 Kapasiti 2",
+    "Tarikh Pemeriksaan 14/12/2026 Pemeriksa / PIC Inspector",
+    "No. Rujukan PM-2026-9999",
+    "RINGKASAN TINDAKAN MENGIKUT PIHAK BERTANGGUNGJAWAB",
+    "Pihak Bil. Item / Penemuan", "item",
+    "K-Hotel 2 1. Kebersihan Dinding (kulat)", "2. Kebersihan Siling (kulat)",
+  ];
+  const lineItems = [
+    "A. KEBERSIHAN", "Bil. Item Pemeriksaan Kekerapan Status Kritikaliti Tanggungjawab Tindakan Pembetulan PIC",
+    "1 Kebersihan Lantai Bulanan ☑ OK ☐ Not OK Rendah",
+    "2 Kebersihan Dinding Bulanan ☐ OK ☑ Not OK Rendah K-Hotel",
+    "Penemuan: kulat", "[Gambar 1]",
+    "3 Kebersihan Siling Bulanan ☐ OK ☑ Not OK Rendah K-Hotel",
+    "Penemuan: kulat [Gambar 2]",
+    "REKOD TINDAKAN PEMBETULAN", "Bil. Item / Penemuan Tindakan Pembetulan PIC Tarikh Aduan Tarikh Siap Verification", "Tiada",
+    "Catatan: [Semakan pembetulan]", "Disediakan oleh (Pemeriksa) Disemak oleh Disahkan oleh",
+  ];
+  const cards = [
+    { number:1,itemNo:2,originalItem:"Kebersihan Dinding",originalFinding:"kulat",xMin:38,xMax:305,y:769 },
+    { number:2,itemNo:3,originalItem:"Kebersihan Siling",originalFinding:"kulat",xMin:305,xMax:595,y:769 },
+  ];
+  const pm = (mutate: (lines:string[])=>string[] = lines=>lines, photoCards=cards) => [
+    page(1,mutate([...header,...lineItems])),
+    {...page(2,["LAMPIRAN GAMBAR"]),pmPhotoCards:photoCards},
+  ];
+
+  it("creates only real Not OK rows with stable source PM and checklist item IDs", () => {
+    const result=parseCheckoutPdfPages(pm());
+    expect(result.blockingErrors).toEqual([]);
+    expect(result.rooms[0]).toMatchObject({roomNo:"B204",blockCode:"B",level:"2"});
+    expect(result.rooms[0].defects).toMatchObject([
+      {sourceId:"PM-2026-9999-ITEM-2",inspectionId:"PM-2026-9999",originalItem:"Kebersihan Dinding",originalFinding:"kulat",description:"Wall moldy",sourceStatus:"Not OK",reportedDate:"2026-12-14",needsReview:true,pmPhotoNumbers:[1]},
+      {sourceId:"PM-2026-9999-ITEM-3",inspectionId:"PM-2026-9999",originalItem:"Kebersihan Siling",originalFinding:"kulat",description:"Ceiling moldy",sourceStatus:"Not OK",reportedDate:"2026-12-14",needsReview:true,pmPhotoNumbers:[2]},
+    ]);
+  });
+
+  it("surfaces the explicit wardrobe Catatan as a separate reviewed note and never makes up an item number or photo", () => {
+    const result=parseCheckoutPdfPages(pm(lines=>lines.map(text=>text.startsWith("Catatan:")?text+" almari berkulat":text)));
+    expect(result.blockingErrors).toEqual([]);
+    expect(result.rooms[0].defects[2]).toMatchObject({sourceId:"PM-2026-9999-NOTE-1",pmSourceKind:"note",originalItem:"Almari",originalFinding:"almari berkulat",sourceStatus:"Catatan [Semakan pembetulan]",description:"Wardrobe moldy",needsReview:true,pmPhotoNumbers:[]});
+    expect(result.warnings.join(" ")).toContain("outside the checklist total");
+  });
+
+  it("blocks a missing or swapped evidence card and mismatching original appendix finding", () => {
+    expect(parseCheckoutPdfPages(pm(lines=>lines,cards.slice(0,1))).blockingErrors.join(" ")).toContain("Gambar 2");
+    expect(parseCheckoutPdfPages(pm(lines=>lines,[{...cards[0],itemNo:3},cards[1]])).blockingErrors.join(" ")).toContain("does not match");
+    expect(parseCheckoutPdfPages(pm(lines=>lines,[{...cards[0],originalFinding:"kotor"},cards[1]])).blockingErrors.join(" ")).toContain("does not match");
+  });
+
+  it("blocks summary mismatch and finding attached to a checked OK row", () => {
+    expect(parseCheckoutPdfPages(pm(lines=>lines.map(text=>text.replace("K-Hotel 2 1.","K-Hotel 3 1.")))).blockingErrors.join(" ")).toContain("summary count");
+    expect(parseCheckoutPdfPages(pm(lines=>lines.map(text=>text.replace("Dinding Bulanan ☐ OK ☑ Not OK","Dinding Bulanan ☑ OK ☐ Not OK")))).blockingErrors.join(" ")).toContain("checked OK but also contains a finding");
+  });
+
+  it.each(["UTMSPACE","K-Hotel / UTM","K-Hotel dan UTMSPACE"])("blocks unconfirmed or mixed ownership: %s", owner => {
+    const result=parseCheckoutPdfPages(pm(lines=>lines.map(text=>text.startsWith("2 Kebersihan Dinding")?text.replace("K-Hotel",owner):text)));
+    expect(result.blockingErrors.join(" ")).toContain("responsibility");
+  });
+
+  it("does not interpret arbitrary note text or previously corrected findings as new work", () => {
+    expect(parseCheckoutPdfPages(pm(lines=>lines.map(text=>text.startsWith("Catatan:")?text+" unknown note":text))).blockingErrors.join(" ")).toContain("unrecognised inspection note");
+    expect(parseCheckoutPdfPages(pm(lines=>lines.map(text=>text==="Tiada"?"2 Kebersihan Dinding repaired":text))).blockingErrors.join(" ")).toContain("correction record");
+  });
+
+  it("blocks an invalid header rather than deriving the room from the report filename", () => {
+    expect(parseCheckoutPdfPages(pm(lines=>lines.map(text=>text.replace("B204 Kapasiti","A204 Kapasiti")))).blockingErrors.join(" ")).toContain("Block / Level / Room");
+  });
+});
