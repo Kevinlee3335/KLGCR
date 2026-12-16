@@ -104,7 +104,7 @@ it("keeps original PDF and operational checkout evidence strictly scoped; no raw
 
    for(const n of [1,2]) {
      await db.exec(`set app.uid='${uid(n)}';set role authenticated;`);
-     const {rows}=await db.query("select * from public.utmspace_checkout_photos($1)",[ref(1)]);
+     const {rows}=await db.query<{id:string;kind:string;caption:string;created_at:Date}>("select * from public.utmspace_checkout_photos($1)",[ref(1)]);
      expect(rows.map(r=>Object.keys(r))).toEqual(Array(5).fill(["id","kind","caption","created_at"]));
      expect(rows.map(r=>r.id)).toEqual([1,2,3,4,5].map(photo));
      expect(rows.map(r=>r.kind)).toEqual(["original","original","completion","cleaning","completion"]);
