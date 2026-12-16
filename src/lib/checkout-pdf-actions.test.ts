@@ -21,7 +21,8 @@ vi.mock("@/lib/supabase/server", () => ({ createClient: async () => ({
       select: () => query,
       eq: (key: string, value: unknown) => { filters.push(row => row[key] === value); return query; },
       is: (key: string, value: unknown) => { filters.push(row => (row[key] ?? null) === value); return query; },
-      in: (key: string, values: unknown[]) => { filters.push(row => values.includes(row[key])); return query; },
+      in: (key: string, values: unknown[]) => { filters.push(row => values.includes(key === "utmspace_pdf_source->pmCorrectionReference->>sourceId"
+        ? row.utmspace_pdf_source?.pmCorrectionReference?.sourceId : row[key])); return query; },
       maybeSingle: async () => ({ ...result(), data: result().data[0] || null }),
       then: (resolve: any) => Promise.resolve(result()).then(resolve),
     };
@@ -150,4 +151,55 @@ describe("PDF import server boundaries", () => {
     await expect(finishCheckoutPdfRoom(input(), importId, [])).rejects.toThrow("Forbidden");
     expect(state.rpc).not.toHaveBeenCalled(); expect(state.sign).not.toHaveBeenCalled();
   });
+});
+
+describe("bulk PM correction references and preview restrictions", () => {
+  function corrected(): CheckoutPdfRoomInput {
+    const value = input(), item = value.defects[0];
+    return { ...value, defects: [{
+      ...item, sourceId: "PM-2026-0370-ITEM-3", inspectionId:"PM-2026-0370",
+      pmSourceResponsibility:"K-Hotel", originalAction:"Tanggungjawab (PM): K-Hotel", sourceStatus:"Not OK",
+      pmCorrectionReference: { sourceId:"DF-2026-0321", reportedDate:"2026-11-04", sourceStatus:"Baru", pageNumber:15, y:321, pic:"K-Hotel" },
+      conflictingDetails:[{originalItem:item.originalItem,originalFinding:item.originalFinding,sourceStatus:"Baru",originalAction:"Source DF: DF-2026-0321 · PIC: K-Hotel · Tarikh Aduan: 2026-11-04 · Tarikh Siap: -",pageNumber:15}],
+    }] };
+  }
+  it("shows preview-only diagnostics without turning them into a valid write", async () => {
+    const value = corrected();
+    value.defects[0] = { ...value.defects[0], description:"", title:"", importBlockReason:"Source responsibility requires review." };
+    expect(await getCheckoutPdfReinspectionCandidate(value)).toEqual({ candidate:null });
+    expect(await prepareCheckoutPdfRoom(value)).toHaveProperty("error");
+    expect(await finishCheckoutPdfRoom(value,importId,[])).toHaveProperty("error");
+    expect(state.sign).not.toHaveBeenCalled();
+    expect(state.rpc).not.toHaveBeenCalled();
+  });
+  it("blocks existing exact DF aliases at candidate, prepare and finish without altering old work", async () => {
+    const value = corrected();
+    const paths = [0,1].map(photoIndex=>({path:path(photoIndex),sourceId:value.defects[0].sourceId,photoIndex}));
+    state.tables.checkout_defects.push({ utmspace_source_key:"A:A207:DF-2026-0321", checkout_room_id:"historic" });
+    const snapshot = JSON.stringify(state.tables);
+    expect(await getCheckoutPdfReinspectionCandidate(value)).toHaveProperty("blockedReason");
+    expect(await prepareCheckoutPdfRoom(value)).toHaveProperty("error");
+    expect(await finishCheckoutPdfRoom(value,importId,paths)).toHaveProperty("error");
+    expect(state.sign).not.toHaveBeenCalled();
+    expect(state.rpc).not.toHaveBeenCalled();
+    expect(JSON.stringify(state.tables)).toBe(snapshot);
+  });
+  it("retains the genuine DF action register reference but writes only the stable PM identity", async () => {
+    const value = corrected(), sourceId=value.defects[0].sourceId;
+    const paths=[0,1].map(photoIndex=>({path:path(photoIndex),sourceId,photoIndex}));
+    expect(await prepareCheckoutPdfRoom(value)).toHaveProperty("uploads");
+    expect(await finishCheckoutPdfRoom(value,importId,paths)).toMatchObject({created:true});
+    expect(state.rpc.mock.calls[0][1].p_room.defects).toHaveLength(1);
+    expect(state.rpc.mock.calls[0][1].p_room.defects[0]).toMatchObject({sourceId,pmCorrectionReference:{sourceId:"DF-2026-0321",sourceStatus:"Baru"}});
+  });
+});
+
+it("blocks a legacy DF whose genuine source reference was already kept in an imported PM finding", async () => {
+  state.tables.checkout_defects.push({utmspace_source_key:"A:A207:PM-2026-0370-ITEM-3",
+    utmspace_pdf_source:{pmCorrectionReference:{sourceId:"DF-2026-0321"}}});
+  const value=input();
+  expect(await prepareCheckoutPdfRoom(value)).toHaveProperty("error");
+  expect(await finishCheckoutPdfRoom(value,importId,[0,1].map(photoIndex=>({path:path(photoIndex),sourceId:value.defects[0].sourceId,photoIndex})))).toHaveProperty("error");
+  expect(state.sign).not.toHaveBeenCalled();
+  expect(state.rpc).not.toHaveBeenCalled();
 });

@@ -12,6 +12,15 @@ export type CheckoutPdfDefect = {
   inspectionId?: string;
   pmSourceKind?: "checklist" | "note";
   pmPhotoNumbers?: number[];
+  /** Actual PM responsibility from this original checklist, not an edited English title. */
+  pmSourceResponsibility?: "K-Hotel" | "UTMSPACE";
+  /** Actual pre-existing source action register reference, not a second KLG defect. */
+  pmCorrectionReference?: {
+    sourceId: string; reportedDate: string; sourceStatus: "Baru"; pageNumber: number; y: number;
+    pic?: "K-Hotel" | "UTMSPACE";
+  };
+  /** Diagnostic findings lacking source responsibility can be reviewed, not selected for import. */
+  importBlockReason?: string;
   originalItem: string;
   originalFinding: string;
   originalAction?: string;
