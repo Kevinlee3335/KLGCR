@@ -12,6 +12,15 @@ const modern=(n:number,p:number)=>`${uuid(n)}/completion/${photo(p)}.jpg`;
 const legacy=(n:number,p:number)=>`${uuid(n)}/1760000000000-${photo(p)}.jpg`;
 type Photo={id:string;kind:"original"|"completion";reference:string;created_at:string|null};
 
+it("keeps the owner-only photo scope predicates identical to the deployed defect-detail gate",()=>{
+  const base=readFileSync("supabase/migrations/20261216035000_utmspace_google_form_scope.sql","utf8");
+  const deployed=base.slice(base.indexOf("create or replace function public.utmspace_defect_detail("),base.indexOf("revoke all on function public.utmspace_defect_detail"))
+    .replace("create or replace function public.utmspace_defect_detail(","create function public.utmspace_defect_photo_scope_private(")
+    .replace("security definer","security invoker")
+    .replace("  if public.is_utmspace_viewer() is not true then\n    raise exception 'UTMSPACE viewer access required' using errcode='42501';\n  end if;\n","");
+  expect(readFileSync("supabase/migrations/20261216043000_utmspace_defect_photo_scope.sql","utf8")).toContain(deployed);
+});
+
 it("projects only exact eligible Google Form evidence and exposes private locators only to service_role",async()=>{
   const db=new PGlite();
   try{
@@ -46,11 +55,37 @@ it("projects only exact eligible Google Form evidence and exposes private locato
       }).join(",")};
       insert into fire_safety_inspection_defects values(7);
       insert into maintenance_jobs(id,job_no,complaint_id,block_id,room_no,category,description,priority,status,assigned_at,completed_at) values
-      ${[{n:1,c:1,b:1},{n:2,c:1,b:1},{n:3,c:2,b:2},{n:4,c:3,b:3},{n:5,c:4,b:4},{n:6,c:5,b:1},{n:7,c:6,b:1},{n:8,c:7,b:1},{n:9,c:1,b:3},{n:10,c:3,b:1},{n:11,c:1,b:1},{n:12,c:8,b:1},{n:13,c:9,b:1},{n:14,c:10,b:1}].map(({n,c,b})=>
+      ${[{n:1,c:1,b:1},{n:2,c:1,b:1},{n:3,c:2,b:2},{n:4,c:3,b:3},{n:5,c:4,b:4},{n:6,c:5,b:1},{n:7,c:6,b:1},{n:8,c:7,b:1},{n:9,c:1,b:3},{n:10,c:3,b:1},{n:11,c:1,b:1},{n:12,c:8,b:1},{n:13,c:9,b:1},{n:14,c:10,b:1},{n:15,c:1,b:1},{n:16,c:2,b:2}].map(({n,c,b})=>
         `('${uuid(n)}','${ref("JOB",n)}',${c},${b},'${["","A","B","C","D"][b]}326','${n===11?"Common Area":"Door"}','Door Handle Loose','normal','completed',now(),now())`).join(",")};
+      update complaints set status='kiv' where id=2;
+      update maintenance_jobs set status='assigned',completed_at=null,scheduled_for=(now() at time zone 'Asia/Kuala_Lumpur')::date where id='${uuid(12)}';
+      update maintenance_jobs set status='in_progress',completed_at=null where id in ('${uuid(13)}','${uuid(16)}');
+      update maintenance_jobs set status='pending_material',completed_at=null where id='${uuid(14)}';
+      update maintenance_jobs set status='under_monitoring',completed_at=null where id='${uuid(15)}';
+      insert into appointments values
+        (1,9,'${uuid(13)}','no_show',(now() at time zone 'Asia/Kuala_Lumpur')::date,'08:00',null,'PRIVATE','PRIVATE'),
+        (2,10,'${uuid(14)}','rescheduled',(now() at time zone 'Asia/Kuala_Lumpur')::date,'09:00',null,'PRIVATE','PRIVATE'),
+        (3,2,'${uuid(16)}','no_show',(now() at time zone 'Asia/Kuala_Lumpur')::date,'10:00',null,'PRIVATE','PRIVATE'),
+        (4,2,'${uuid(16)}','confirmed',(now() at time zone 'Asia/Kuala_Lumpur')::date,'11:00',null,'PRIVATE','PRIVATE'),
+        (5,1,'${uuid(12)}','confirmed',(now() at time zone 'Asia/Kuala_Lumpur')::date,'12:00',null,'PRIVATE','PRIVATE');
     `);
     for(const migration of ["20261215070002_utmspace_operational_views","20261215075148_utmspace_activity","20261215075825_utmspace_activity_level_wing","20261215083000_utmspace_defect_detail","20261216035000_utmspace_google_form_scope","20261216043000_utmspace_defect_photo_scope"])
       await db.exec(readFileSync(`supabase/migrations/${migration}.sql`,"utf8"));
+    // Actual owner-side scope parity across all ten activity metrics and the
+    // room-only maintenance list; include malformed relation (appointment #5),
+    // no-show with a future confirmed visit (#3/#4), and non-completion states.
+    await db.exec(`set request.jwt.claim.sub='${viewer}'`);
+    const mismatches=await db.query(`
+      with choices as (
+        select 'complaint' kind,complaint_no reference,ctx from complaints
+          cross join unnest(array['new_complaints','intake_today','kiv_complaints']) ctx
+        union all
+        select 'job',job_no,ctx from maintenance_jobs cross join unnest(array['maintenance_jobs','tenant_not_available','today_jobs',
+          'in_progress','pending_material','under_monitoring','completed_today','today_appointments']) ctx
+      ) select count(*)::int mismatches from choices
+        where public.utmspace_defect_detail(kind,reference,ctx) is distinct from public.utmspace_defect_photo_scope_private(kind,reference,ctx)
+    `);
+    expect(mismatches.rows).toEqual([{mismatches:0}]);
     const rows=[
       {id:1,job:1,path:modern(1,1),mime:"image/jpeg"},
       {id:2,job:1,path:legacy(1,2),mime:"image/jpeg"},
@@ -102,7 +137,8 @@ it("projects only exact eligible Google Form evidence and exposes private locato
     expect(await list("complaint",ref("CMP",10),"new_complaints")).toHaveLength(1);
     await expect(list("job",ref("JOB",1),"new_complaints")).rejects.toThrow(/Invalid UTMSPACE defect reference or context/);
     await expect(locate("job",ref("JOB",1),"maintenance_jobs",photo(1))).rejects.toThrow(/permission denied/);
-    await expect(db.query("select public.utmspace_defect_photo_rows_private('job','KLGCR-JOB-2026-0001','maintenance_jobs')")).rejects.toThrow(/permission denied/);
+    await expect(db.query("select public.utmspace_defect_photo_rows_private('job','KLGCR-JOB-2026-0001','{}'::jsonb)")).rejects.toThrow(/permission denied/);
+    await expect(db.query("select public.utmspace_defect_photo_scope_private('job','KLGCR-JOB-2026-0001','maintenance_jobs')")).rejects.toThrow(/permission denied/);
     await expect(db.query("select * from public.maintenance_job_photos")).rejects.toThrow(/permission denied/);
     await expect(db.query("select * from storage.objects")).rejects.toThrow(/permission denied/);
     for(const user of [disabled,admin]){
@@ -111,6 +147,8 @@ it("projects only exact eligible Google Form evidence and exposes private locato
     }
     await db.exec(`reset role;set role service_role;set request.jwt.claim.sub='${admin}';set request.jwt.claims='{"role":"service_role"}'`);
     await expect(list("job",ref("JOB",1),"maintenance_jobs")).rejects.toThrow(/permission denied/);
+    await expect(db.query("select public.utmspace_defect_photo_scope_private('job','KLGCR-JOB-2026-0001','maintenance_jobs')")).rejects.toThrow(/permission denied/);
+    await expect(db.query("select public.utmspace_defect_photo_rows_private('job','KLGCR-JOB-2026-0001','{}'::jsonb)")).rejects.toThrow(/permission denied/);
     expect(await locate("job",ref("JOB",1),"maintenance_jobs",photo(1))).toMatchObject({id:photo(1),bucket:"maintenance-evidence",storage_path:modern(1,1),external_url:null});
     expect(await locate("job",ref("JOB",1),"maintenance_jobs",photo(2))).toMatchObject({storage_path:legacy(1,2)});
     expect(await locate("job",ref("JOB",1),"maintenance_jobs","original-"+ref("CMP",1))).toMatchObject({kind:"original",bucket:null,storage_path:null,external_url:drive});
