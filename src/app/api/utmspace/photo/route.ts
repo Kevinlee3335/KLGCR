@@ -24,7 +24,7 @@ export async function GET(request:Request) {
     const selection=parseUtmspacePhotoQuery(new URL(request.url).searchParams);
     if(!selection)return unavailable();
     const profile=await getSessionProfile();
-    if(profile?.role!=="utmspace_viewer"||!profile.is_active||profile.deleted_at)return unavailable();
+    if(profile?.role!=="utmspace_viewer"||!profile.is_active||("deleted_at" in profile&&profile.deleted_at))return unavailable();
     const rows=await readUtmspacePhotoMetadata(await createClient(),selection.scope);
     const photo=rows?.find(item=>item.id===selection.photoId);
     if(!photo)return unavailable();
