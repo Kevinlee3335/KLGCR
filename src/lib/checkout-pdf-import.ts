@@ -9,12 +9,28 @@ export const checkoutPdfPhotoSchema = z.object({
 });
 
 const sourceText = z.string().trim().max(2000);
+/** Reinspection is restricted to one actual PM reference and one valid source report date. */
+export function checkoutPdfReinspectionReport(defects: {
+  sourceId: string; inspectionId?: string; reportedDate?: string;
+}[]) {
+  const first = defects[0];
+  if (!first?.inspectionId || !first.reportedDate || !/^\d{4}-\d{2}-\d{2}$/.test(first.reportedDate)) return null;
+  const date = new Date(first.reportedDate + "T00:00:00Z");
+  if (!Number.isFinite(date.getTime()) || date.toISOString().slice(0, 10) !== first.reportedDate) return null;
+  if (!defects.every(defect => defect.sourceId.startsWith(first.inspectionId + "-")
+      && defect.inspectionId === first.inspectionId && defect.reportedDate === first.reportedDate)) return null;
+  return { inspectionId: first.inspectionId, reportedDate: first.reportedDate };
+}
+
 export const checkoutPdfRoomSchema = z.object({
   blockId: z.number().int().positive(),
   blockCode: z.enum(["A", "B"]),
   roomNo: z.string().trim().regex(/^[AB][0-9]{3,4}$/, "A room number such as A103 is required."),
   filename: z.string().trim().min(1).max(255),
   fileHash: z.string().regex(/^[a-f0-9]{64}$/),
+  // Explicit opt-in only, retaining the exact reviewed ready state for concurrency checks.
+  reinspectRoomId: z.string().uuid().optional(),
+  reinspectReadyAt: z.string().datetime({ offset: true }).optional(),
   defects: z.array(z.object({
     // PM source references preserve the actual inspection number and its printed item / note ordinal.
     sourceId: z.string().regex(/^(?:DF-\d{4}-\d{4,8}|PM-\d{4}-\d{4,8}-(?:ITEM|NOTE)-[1-9]\d{0,2})$/),
@@ -46,6 +62,12 @@ export const checkoutPdfRoomSchema = z.object({
         message: "The PM finding reference must match its inspection reference." });
     }
   });
+  if (room.reinspectRoomId !== undefined || room.reinspectReadyAt !== undefined) {
+    if (!room.reinspectRoomId || !room.reinspectReadyAt || !checkoutPdfReinspectionReport(room.defects)) {
+      context.addIssue({ code: "custom", path: ["reinspectRoomId"],
+        message: "Reopen only the exact reviewed Ready room with one new dated PM inspection." });
+    }
+  }
   const ids = room.defects.map(defect => defect.sourceId);
   if (new Set(ids).size !== ids.length) {
     context.addIssue({ code: "custom", path: ["defects"], message: "Duplicate UTMSPACE defect reference in this room." });

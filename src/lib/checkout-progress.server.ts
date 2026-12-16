@@ -1,11 +1,9 @@
-import { hasUnfinishedPainting } from "./checkout-progress";
+import { legacyCheckoutProgress } from "./checkout-progress";
 import type { PostgrestError, SupabaseClient } from "@supabase/supabase-js";
-import { checkoutProgress } from "./checkouts";
-import { hasOnlyNonRepairCheckoutNotes } from "./checkout-work-scope";
 import type { CheckoutProgressFilters, CheckoutProgressRow, LegacyCheckoutProgressRow } from "./checkout-progress";
 
 const PAGE_SIZE = 50;
-const LEGACY_COLUMNS = "id,reference_no,room_no,utmspace_defects,inspection_notes,status,assigned_to,cleaner_id,created_at,ready_at,block:blocks!block_id(code),assignee:profiles!assigned_to(full_name),cleaner:profiles!cleaner_id(full_name),defects:checkout_defects(description,status,work_scope),painting:checkout_paint_tasks(status)";
+const LEGACY_COLUMNS = "id,reference_no,room_no,utmspace_defects,inspection_notes,status,assigned_to,cleaner_id,created_at,ready_at,reinspection_started_at,block:blocks!block_id(code),assignee:profiles!assigned_to(full_name),cleaner:profiles!cleaner_id(full_name),defects:checkout_defects(description,status,work_scope,created_at),painting:checkout_paint_tasks(status,created_at)";
 
 function viewUnavailable(error: PostgrestError | null) {
   return error?.code === "42P01" || error?.code === "PGRST205";
@@ -56,20 +54,19 @@ export async function loadCheckoutOverviewRooms(db: SupabaseClient) {
 
 async function loadLegacyCheckoutOverviewRooms(db: SupabaseClient) {
   const { data, error } = await db.from("checkout_rooms")
-    .select("id,room_no,status,utmspace_defects,assigned_to,cleaner_id,block:blocks!block_id(code),defects:checkout_defects(description,status,work_scope),painting:checkout_paint_tasks(status)")
+    .select("id,room_no,status,utmspace_defects,assigned_to,cleaner_id,reinspection_started_at,block:blocks!block_id(code),defects:checkout_defects(description,status,work_scope,created_at),painting:checkout_paint_tasks(status,created_at)")
     .is("deleted_at", null).is("batch_archived_at", null);
   const rooms = (data || []) as unknown as LegacyCheckoutProgressRow[];
   return {
     rooms: rooms.map(room => {
-      const { total, remaining } = checkoutProgress(room.defects);
+      const { progress, canAssignMaintenance, canAssignCleaner } = legacyCheckoutProgress(room);
       return {
         id: room.id,
         room_no: room.room_no,
         block_code: room.block?.code ?? "",
-        defect_count: total,
-        can_assign_maintenance: room.status === "second_inspection" && !room.assigned_to && total > 0,
-        can_assign_cleaner: !room.cleaner_id && !hasUnfinishedPainting(room.painting || []) && ((room.status === "verification" && remaining === 0)
-          || (room.status === "second_inspection" && total === 0 && hasOnlyNonRepairCheckoutNotes(room.utmspace_defects, room.defects))),
+        defect_count: progress.total,
+        can_assign_maintenance: canAssignMaintenance,
+        can_assign_cleaner: canAssignCleaner,
       };
     }),
     error,

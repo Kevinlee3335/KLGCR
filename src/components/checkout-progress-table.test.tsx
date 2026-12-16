@@ -156,3 +156,34 @@ it.each(['assigned','in_progress'])('blocks cleaner selection while General Work
  expect(screen.getByLabelText('Select room B121')).toBeDisabled();
  expect(screen.getByRole('cell',{name:'Awaiting General Worker · Painting Not Completed'})).toBeInTheDocument();
 });
+
+it("shows reopened rooms' current repairs and painting without marking prior paint as current", () => {
+ const prior="2026-11-30T00:00:00Z", current="2026-12-16T04:00:00Z";
+ const data=[{...base,id:"reinspection",reference_no:"R-new",room_no:"B108",block:{code:"B"},status:"second_inspection" as const,
+   reinspection_started_at:current,utmspace_defects:"Wall moldy\nFan dirty",
+   defects:[{description:"Wall moldy",status:"rectified",work_scope:"maintenance",created_at:prior},
+    {description:"Fan dirty",status:"open",work_scope:"housekeeping",created_at:prior},
+    {description:"Wall moldy",status:"open",work_scope:"maintenance",created_at:current}],
+   painting:[{status:"completed",created_at:prior}]}];
+ const {rerender}=render(<CheckoutProgressTable rows={data} cleaners={[{id:"c1",full_name:"Cleaner"}]} maintenanceWorkers={[{id:"m1",full_name:"Abdullah"}]} isAdmin canAssignCleaner/>);
+ expect(screen.getByText("0/1 defects")).toBeInTheDocument();
+ expect(screen.getByRole("progressbar",{name:"Room B108 repair completion"})).toHaveValue(0);
+ expect(screen.getByRole("cell",{name:"Awaiting Maintenance · Painting Work Only"})).toBeInTheDocument();
+ expect(screen.queryByRole("link",{name:"Completed"})).not.toBeInTheDocument();
+ expect(screen.getByLabelText("Select maintenance room B108")).toBeEnabled();
+ expect(screen.getByLabelText("Select room B108")).toBeDisabled();
+ rerender(<CheckoutProgressTable rows={[{...data[0],painting:[...data[0].painting,{status:"assigned",created_at:current}]}]} cleaners={[{id:"c1",full_name:"Cleaner"}]} maintenanceWorkers={[{id:"m1",full_name:"Abdullah"}]} isAdmin canAssignCleaner/>);
+ expect(screen.getByRole("link",{name:"Assigned"})).toBeInTheDocument();
+});
+
+it("does not require maintenance for a cleaning-only reinspection after previous repair", () => {
+ const prior="2026-11-30T00:00:00Z",current="2026-12-16T04:00:00Z";
+ const row={...base,id:"clean-round",reference_no:"R-clean",room_no:"B112",block:{code:"B"},status:"second_inspection" as const,
+  reinspection_started_at:current,utmspace_defects:"Wall moldy",
+  defects:[{description:"Wall moldy",status:"rectified",work_scope:"maintenance",created_at:prior},{description:"Toilet dirty",status:"open",work_scope:"housekeeping",created_at:current}],
+  painting:[{status:"completed",created_at:prior}]};
+ render(<CheckoutProgressTable rows={[row]} cleaners={[{id:"c1",full_name:"Cleaner"}]} maintenanceWorkers={[{id:"m1",full_name:"Abdullah"}]} isAdmin canAssignCleaner/>);
+ expect(screen.getByRole("cell",{name:"Cleaning Only · Assign Cleaner"})).toBeInTheDocument();
+ expect(screen.getByLabelText("Select room B112")).toBeEnabled();
+ expect(screen.getByLabelText("Select maintenance room B112")).toBeDisabled();
+});

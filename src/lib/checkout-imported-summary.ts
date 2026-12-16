@@ -1,3 +1,5 @@
+import {hasPriorCheckoutCleaningCompletion} from "./checkouts";
+
 /** A display projection of reported defects, never a completed local checklist. */
 export type ImportedCheckoutReport = {
   checkoutId: string;
@@ -23,6 +25,7 @@ export type CheckoutSummarySourceRow = {
   room_no: string;
   status?: string;
   created_at: string;
+  prior_ready_at?: string | null;
   inspection_checklist: unknown;
   utmspace_pdf_source: unknown;
   blocks: { code: string } | { code: string }[] | null;
@@ -30,6 +33,7 @@ export type CheckoutSummarySourceRow = {
     id: string;
     description: string;
     status: string;
+    created_at?: string | null;
     work_scope?: string | null;
     utmspace_source_id?: string | null;
     utmspace_pdf_source?: unknown;
@@ -77,7 +81,7 @@ export function importedCheckoutReport(row: CheckoutSummarySourceRow): ImportedC
       sourceId: text(defect.utmspace_source_id) ?? text(finding?.sourceId),
       originalItem: text(finding?.originalItem),
       status: defect.status,
-      completed: checkoutFindingComplete(row.status, defect),
+      completed: checkoutFindingComplete(row.status, defect, row.prior_ready_at),
       ...(defect.work_scope ? {work_scope: defect.work_scope} : {}),
     };
   });
@@ -88,10 +92,10 @@ export function importedCheckoutReport(row: CheckoutSummarySourceRow): ImportedC
   };
 }
 
-/** Display only: retain original defect states and audit. Reopening removes Ready completion. */
-export function checkoutFindingComplete(roomStatus: string | undefined, defect: {status: string; work_scope?: string | null}) {
+/** Display only: retain source states, real earlier room-level cleaning, and audit. */
+export function checkoutFindingComplete(roomStatus: string | undefined, defect: {status: string; description?: string; work_scope?: string | null; created_at?: string | null}, priorReadyAt?: string | null) {
   if (defect.work_scope === "utmspace_reference") return false;
-  return roomStatus === "ready_for_occupancy" || defect.status === "rectified";
+  return roomStatus === "ready_for_occupancy" || defect.status === "rectified" || hasPriorCheckoutCleaningCompletion({...defect,description:defect.description??""},priorReadyAt);
 }
 
 export function checkoutReportProgress(report: ImportedCheckoutReport) {

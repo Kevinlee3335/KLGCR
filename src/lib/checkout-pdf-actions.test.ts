@@ -28,7 +28,7 @@ vi.mock("@/lib/supabase/server", () => ({ createClient: async () => ({
     return query;
   },
 }) }));
-import { prepareCheckoutPdfRoom, finishCheckoutPdfRoom } from "@/app/(dashboard)/admin/checkouts/pdf-actions";
+import { prepareCheckoutPdfRoom, finishCheckoutPdfRoom, getCheckoutPdfReinspectionCandidate } from "@/app/(dashboard)/admin/checkouts/pdf-actions";
 
 const input = (): CheckoutPdfRoomInput => ({ blockId: 1, blockCode: "A", roomNo: "A207", filename: "historical.pdf",
   fileHash: "b".repeat(64), defects: [{ sourceId: "DF-2026-0321", originalItem: "Kebersihan Dinding",
@@ -50,7 +50,7 @@ describe("PDF import server boundaries", () => {
   it("prepares only staged photo uploads and creates no database task", async () => {
     const result = await prepareCheckoutPdfRoom(input());
     expect(result).toHaveProperty("uploads");
-    if (!result.uploads) throw new Error("Expected uploads");
+    if (!("uploads" in result) || !result.uploads) throw new Error("Expected uploads");
     expect(result.uploads).toHaveLength(2);
     expect(result.uploads.map(photo => photo.photoIndex)).toEqual([0, 1]);
     expect(state.rpc).not.toHaveBeenCalled();
@@ -78,6 +78,42 @@ describe("PDF import server boundaries", () => {
     state.tables.checkout_defects = [];
     state.tables.checkout_rooms.push({id:"active",block_id:1,room_no:"A207"});
     expect(await prepareCheckoutPdfRoom(value)).toMatchObject({skipped:true,roomId:"active"});
+  });
+  it("discovers a newer eligible PM Ready room without mutation; confirmation is explicit",async()=>{
+    const value=input();
+    Object.assign(value.defects[0],{sourceId:"PM-2026-0321-ITEM-2",inspectionId:"PM-2026-0321",reportedDate:"2025-12-14"});
+    const roomId="00000000-0000-4000-8000-000000000325",readyAt="2025-12-07T08:30:18.970678+00:00";
+    state.tables.checkout_rooms.push({id:roomId,room_no:"A-207",block_id:1,status:"ready_for_occupancy",ready_at:readyAt,batch_id:"current",reference_no:"REF-A207"});
+    state.tables.checkout_batches=[{id:"current",state:"active"}];
+    state.tables.checkout_defects.push({checkout_room_id:roomId,description:"Wall moldy",status:"rectified",work_scope:"maintenance",utmspace_pdf_source:{inspectionId:"PM-2026-0100"}});
+    state.tables.checkout_paint_tasks=[{checkout_room_id:roomId,status:"completed"}];
+    const snapshot=JSON.stringify(state.tables);
+    expect(await getCheckoutPdfReinspectionCandidate(value)).toEqual({roomId,readyAt,referenceNo:"REF-A207"});
+    expect(state.sign).not.toHaveBeenCalled();expect(state.rpc).not.toHaveBeenCalled();expect(JSON.stringify(state.tables)).toBe(snapshot);
+    expect(await prepareCheckoutPdfRoom(value)).toMatchObject({skipped:true,roomId});
+    const confirmed={...value,reinspectRoomId:roomId,reinspectReadyAt:readyAt};
+    expect(await prepareCheckoutPdfRoom({...confirmed,reinspectReadyAt:"2025-12-07T08:30:18.970679+00:00"})).toHaveProperty("error");
+    expect(await prepareCheckoutPdfRoom(confirmed)).toHaveProperty("uploads");
+    state.rpc.mockResolvedValue({data:{created:true,roomId,reopened:true},error:null});
+    expect(await finishCheckoutPdfRoom(confirmed,importId,[0,1].map(photoIndex=>({path:path(photoIndex),sourceId:value.defects[0].sourceId,photoIndex})))).toMatchObject({created:true,roomId,reopened:true});
+    expect(state.rpc.mock.calls[0][1].p_room).toMatchObject({reinspectRoomId:roomId,reinspectReadyAt:readyAt});
+    state.tables.checkout_paint_tasks[0].status="in_progress";
+    expect(await getCheckoutPdfReinspectionCandidate(value)).toEqual({candidate:null});
+    expect(await prepareCheckoutPdfRoom(confirmed)).toHaveProperty("error");
+    state.tables.checkout_paint_tasks[0].status="completed";
+    state.tables.checkout_defects[0].status="open";
+    expect(await getCheckoutPdfReinspectionCandidate(value)).toEqual({candidate:null});
+    state.tables.checkout_defects[0].status="rectified";
+    state.tables.checkout_defects[0].utmspace_pdf_source.inspectionId="PM-2026-0321";
+    expect(await getCheckoutPdfReinspectionCandidate(value)).toEqual({candidate:null});
+    state.tables.checkout_defects[0].utmspace_pdf_source.inspectionId="PM-2026-0100";
+    state.tables.checkout_rooms.push({...state.tables.checkout_rooms[0],id:"duplicate"});
+    expect(await getCheckoutPdfReinspectionCandidate(value)).toHaveProperty("error");
+    state.tables.checkout_rooms.pop();
+    value.defects[0].reportedDate="2025-12-07";
+    expect(await getCheckoutPdfReinspectionCandidate(value)).toEqual({candidate:null});
+    state.role="management_viewer";
+    await expect(getCheckoutPdfReinspectionCandidate(value)).rejects.toThrow("Forbidden");
   });
   it("reports signing failure without creating a partial room", async () => {
     state.sign.mockResolvedValue({ data: null, error: { message: "Storage unavailable" } });

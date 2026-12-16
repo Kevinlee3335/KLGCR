@@ -75,3 +75,22 @@ it("follows completion and reopening without rewriting findings or counting UTM 
  expect(checkoutReportProgress(importedCheckoutReport(source)!)).toEqual({total:2,completed:1,percent:50});
  expect(source).toEqual(before);
 });
+
+it("shows old cleaning as completed after a PM reinspection, and separately counts the new pending findings",async()=>{
+ const {checkoutReportProgress}=await import("./checkout-imported-summary");
+ const source=row();
+ source.status="second_inspection";
+ source.prior_ready_at="2026-12-05T05:30:00Z";
+ source.checkout_defects=[
+   {id:"prior-clean",description:"Toilet dirty",status:"open",work_scope:"housekeeping",created_at:source.created_at},
+   {id:"prior-repair",description:"Wall moldy",status:"rectified",work_scope:"maintenance",created_at:source.created_at},
+   {id:"new-repair",description:"Wall moldy",status:"open",work_scope:"maintenance",created_at:"2026-12-16T04:52:00Z"},
+   {id:"new-clean",description:"Fan dirty",status:"open",work_scope:"housekeeping",created_at:"2026-12-16T04:52:00Z"},
+   {id:"ref",description:"Wardrobe moldy",status:"open",work_scope:"utmspace_reference",created_at:source.created_at}
+ ];
+ const before=structuredClone(source),report=importedCheckoutReport(source)!;
+ expect(report.defects.map(d=>d.completed)).toEqual([true,true,false,false,false]);
+ expect(checkoutReportProgress(report)).toEqual({total:4,completed:2,percent:50});
+ expect(source).toEqual(before);
+ expect(importedCheckoutReport({...source,status:"ready_for_occupancy"})?.defects.map(d=>d.completed)).toEqual([true,true,true,true,false]);
+});

@@ -9,14 +9,14 @@ const eventLabels = [
   "Maintenance reassigned", "Repair progress recorded", "Repair work completed", "Maintenance accepted for cleaning",
   "Materials requested", "Painting assigned", "Painting completed", "Painting defects rectified",
   "Cleaner assigned", "Cleaner reassigned", "Additional defects reported by Cleaner", "Cleaning completed",
-  "Cleaning reopened", "Returned for verification", "Returned for inspection", "Ready for Occupancy",
+  "Cleaning reopened", "Returned for verification", "Returned for inspection", "PM reinspection imported", "Ready for Occupancy",
 ] as const;
 const maintenanceStatuses = ["No repair defects recorded","Completed","Pending Material","Awaiting assignment","Awaiting inspection","In Progress"] as const;
 const cleaningStatuses = ["Completed","In Progress","Awaiting verification","Awaiting assignment","Not handed to cleaning"] as const;
 const paintingStatuses = ["assigned","in_progress","completed"] as const;
 const defectScopes = ["maintenance","housekeeping","painting","utmspace_reference","none"] as const;
 const defectStatuses = ["completed","pending","reference_only","not_required"] as const;
-const completionBases = ["defect_record","room_cleaning"] as const;
+const completionBases = ["defect_record","room_cleaning","prior_room_cleaning"] as const;
 type EventLabel = typeof eventLabels[number];
 type MaintenanceStatus = typeof maintenanceStatuses[number];
 type CleaningStatus = typeof cleaningStatuses[number];
@@ -27,6 +27,8 @@ export type UtmspaceCheckoutDefect = {
   status:typeof defectStatuses[number];
   completed_at:string|null;
   completion_basis:typeof completionBases[number]|null;
+  /** Omitted for original records; historic findings remain visible in a reopened room. */
+  current_round?:boolean;
 };
 export type UtmspaceCheckoutTimeline = {
   reference:string; block:"A"|"B"; room:string;
@@ -59,12 +61,16 @@ export function checkedUtmspaceCheckoutTimeline(input:unknown, reference:string)
     if (!record(item) || !member(eventLabels,item.label) || !timestampOrNull(item.at)) return null;
     events.push({label:item.label,at:item.at,...checkedUtmspaceTimelineAttribution(item)});
   }
+  const roundRecorded=events.some(event=>event.label==="PM reinspection imported"&&event.at!==null);
   const defects:UtmspaceCheckoutDefect[]=[];
   for (const item of input.defects) {
     if (!record(item) || !isUtmspaceCheckoutDefectTitle(item.description) || !member(defectScopes,item.work_scope)
       || !member(defectStatuses,item.status) || !timestampOrNull(item.completed_at)
       || !(item.completion_basis===null || member(completionBases,item.completion_basis))) return null;
     const {description,work_scope,status,completed_at,completion_basis}=item;
+    const round=item.current_round;
+    if (roundRecorded ? typeof round!=="boolean" : round!==undefined) return null;
+    if (round===false && status==="pending" && (work_scope==="maintenance"||work_scope==="painting")) return null;
     const referenceOnly=work_scope==="utmspace_reference", none=work_scope==="none";
     if (referenceOnly ? status!=="reference_only"
       : none ? status!=="not_required"
@@ -74,13 +80,15 @@ export function checkedUtmspaceCheckoutTimeline(input:unknown, reference:string)
         // This is the approved room-level housekeeping status; it does NOT
         // provide evidence of any individual repair/completion timestamp.
         if (work_scope!=="housekeeping" || input.ready!==true || completed_at!==null) return null;
+      } else if (completion_basis==="prior_room_cleaning") {
+        if (work_scope!=="housekeeping" || !roundRecorded || round!==false || completed_at!==null) return null;
       } else if (completion_basis!=="defect_record") return null;
     } else if (completion_basis!==null || completed_at!==null) return null;
-    defects.push({description,work_scope,status,completed_at,completion_basis});
+    defects.push({description,work_scope,status,completed_at,completion_basis,...(typeof round==="boolean"?{current_round:round}:{})});
   }
   // All repair detail counts must agree with the same authoritative progress
   // snapshot. Never silently show partial rows as if they were complete.
-  const repairs=defects.filter(item=>item.work_scope==="maintenance" || item.work_scope==="painting");
+  const repairs=defects.filter(item=>item.current_round!==false && (item.work_scope==="maintenance" || item.work_scope==="painting"));
   if (repairs.length!==input.repair_count || repairs.filter(item=>item.status==="pending").length!==input.remaining_count) return null;
   // No unknown or raw source fields can leave this server-side boundary.
   return {reference,block:input.block,room:input.room,current_status:input.current_status as UtmspaceCheckoutTimeline["current_status"],

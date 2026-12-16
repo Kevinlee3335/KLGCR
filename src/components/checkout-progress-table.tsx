@@ -1,5 +1,5 @@
 "use client";
-import { hasUnfinishedPainting } from "@/lib/checkout-progress";
+import { hasUnfinishedPainting, legacyCheckoutProgress } from "@/lib/checkout-progress";
 
 import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { useFormStatus } from "react-dom";
@@ -8,9 +8,8 @@ import { useRouter } from "next/navigation";
 import { ClipboardList, Search, X } from "lucide-react";
 import { bulkAssignCheckouts } from "@/app/(dashboard)/admin/checkouts/actions";
 import { assignPainting } from "@/app/(dashboard)/admin/checkouts/painting/actions";
-import { checkoutProgress, checkoutStatusLabel, isHousekeepingDefect, isRepairDefect } from "@/lib/checkouts";
+import { checkoutStatusLabel, isHousekeepingDefect, isRepairDefect } from "@/lib/checkouts";
 import { checkoutProgressHref, checkoutProgressStatuses, type CheckoutProgressFilters, type CheckoutProgressPagination, type CheckoutProgressRow, type LegacyCheckoutProgressRow } from "@/lib/checkout-progress";
-import { hasOnlyNonRepairCheckoutNotes } from "@/lib/checkout-work-scope";
 import { isPaintingDefect } from "@/lib/painting-eligibility";
 import styles from "./checkout-progress-controls.module.css";
 import followUp from "./monitoring-follow-up.module.css";
@@ -60,30 +59,22 @@ function prepareRoom(row: Row) {
     };
   }
 
-  const progress = checkoutProgress(row.defects);
-  const canAssignCleaner =
-    !row.cleaner_id && !hasUnfinishedPainting(row.painting || []) &&
-    ((row.status === "verification" && progress.remaining === 0) ||
-      (row.status === "second_inspection" &&
-        progress.total === 0 &&
-        hasOnlyNonRepairCheckoutNotes(row.utmspace_defects, row.defects)));
-  const canAssignMaintenance = row.status === "second_inspection" && !row.assigned_to && progress.total > 0;
+  const { defects, progress, painting: roundPainting, canAssignCleaner, canAssignMaintenance } = legacyCheckoutProgress(row);
   const openDefects = canAssignMaintenance
-    ? row.defects.filter((defect) => defect.status !== "rectified" && isRepairDefect(defect))
+    ? defects.filter((defect) => defect.status !== "rectified" && isRepairDefect(defect))
     : [];
   const paintingOnly = openDefects.length > 0 && openDefects.every(isPaintingDefect);
-  const canAssignPainting =
-    paintingOnly && !row.painting?.some((task) => task.status === "assigned" || task.status === "in_progress");
+  const canAssignPainting = paintingOnly && !hasUnfinishedPainting(roundPainting);
   const blockCode = (row.block?.code ?? "").trim().toUpperCase();
   const roomNumber = normalizeRoom(row.room_no);
   const fullRoom = roomNumber.startsWith(blockCode) ? roomNumber : `${blockCode}${roomNumber}`;
-  const display = displayStatus(row, canAssignCleaner, progress.total, paintingOnly);
+  const display = displayStatus({ ...row, defects, painting: roundPainting }, canAssignCleaner, progress.total, paintingOnly);
   const rank = statusOrder.findIndex(label => label === display.label);
-  const painting = paintingBadge(row.painting?.some((task) => task.status === "in_progress")
+  const painting = paintingBadge(roundPainting.some((task) => task.status === "in_progress")
     ? "in_progress"
-    : row.painting?.some((task) => task.status === "assigned")
+    : roundPainting.some((task) => task.status === "assigned")
       ? "assigned"
-      : row.painting?.some((task) => task.status !== "cancelled") ? "completed" : null);
+      : roundPainting.some((task) => task.status === "completed") ? "completed" : null);
 
   return {
     row,

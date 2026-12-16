@@ -3,7 +3,7 @@ import { Suspense } from "react";
 import { DirectPageLink } from "@/components/direct-page-link";
 import { AppShell } from "@/components/app-shell";
 import { requireRole } from "@/lib/auth";
-import { checkoutStatusLabel, type CheckoutRoom } from "@/lib/checkouts";
+import { checkoutCurrentRoundDefects, checkoutStatusLabel, type CheckoutRoom } from "@/lib/checkouts";
 import { createClient } from "@/lib/supabase/server";
 
 export default async function Page({ searchParams }: { searchParams: Promise<{ defectReported?: string }> }) {
@@ -32,10 +32,15 @@ async function RoomList({ userId, isCleaner }: { userId: string; isCleaner: bool
   const db = await createClient();
   const column = isCleaner ? "cleaner_id" : "assigned_to";
   const { data, error } = await db.from("checkout_rooms")
-    .select("id,reference_no,room_no,utmspace_defects,status,defects:checkout_defects(description,status,work_scope),block:blocks!block_id(code)")
+    .select("id,reference_no,room_no,utmspace_defects,status,reinspection_started_at,defects:checkout_defects(description,status,work_scope,created_at),block:blocks!block_id(code)")
     .is("deleted_at", null).is("batch_archived_at", null).eq(column, userId).order("updated_at", { ascending: false });
-  const rows = ((data || []) as unknown as (Pick<CheckoutRoom, "id" | "reference_no" | "room_no" | "utmspace_defects" | "status" | "block"> & { defects: { description: string; status: string; work_scope?: string | null }[] })[])
-    .filter(room => isCleaner || hasCheckoutMaintenanceFindings(room.defects ?? [], room.utmspace_defects));
+  const rows = ((data || []) as unknown as (Pick<CheckoutRoom, "id" | "reference_no" | "room_no" | "utmspace_defects" | "status" | "block" | "reinspection_started_at"> & { defects: { description: string; status: string; work_scope?: string | null; created_at?: string | null }[] })[])
+    .map(room => {
+      const currentDefects = checkoutCurrentRoundDefects(room.defects ?? [], room.reinspection_started_at);
+      const currentNotes = room.reinspection_started_at ? currentDefects.map(d => d.description).join("\n") : room.utmspace_defects;
+      return { ...room, currentDefects, currentNotes };
+    })
+    .filter(room => isCleaner || hasCheckoutMaintenanceFindings(room.currentDefects, room.currentNotes));
   if (!isCleaner) {
     // Keep the latest updates first within each group and surface rooms that still need repair.
     rows.sort((first, second) => Number(second.status === "rectification") - Number(first.status === "rectification"));
@@ -50,7 +55,7 @@ async function RoomList({ userId, isCleaner }: { userId: string; isCleaner: bool
             <span className={`status-badge status-${room.status}`}>{checkoutStatusLabel[room.status]}</span>
           </div>
           <h3>Block {room.block?.code} · Room {room.room_no}</h3>
-          <p>{checkoutStaffNotes(room.utmspace_defects, isCleaner ? "cleaner" : "maintenance_staff", room.defects) || "No additional findings."}</p>
+          <p>{checkoutStaffNotes(room.currentNotes, isCleaner ? "cleaner" : "maintenance_staff", room.currentDefects) || "No additional findings."}</p>
         </DirectPageLink>)}
       </div>
       {!error && !rows.length && <div className="empty"><strong>No rooms assigned</strong><span>New handovers will appear here.</span></div>}

@@ -10,7 +10,7 @@ const scopeLabels:Record<UtmspaceCheckoutDefect["work_scope"],string>={
   none:"No work required",
 };
 function statusLabel(item:UtmspaceCheckoutDefect) {
-  if(item.status==="completed") return item.completion_basis==="room_cleaning" ? "Completed — room cleaning" : "Completed";
+  if(item.status==="completed") return item.completion_basis==="prior_room_cleaning" ? "Completed — previous room cleaning" : item.completion_basis==="room_cleaning" ? "Completed — room cleaning" : "Completed";
   if(item.status==="reference_only") return "Reference only";
   if(item.status==="not_required") return "Not required";
   return item.work_scope==="housekeeping" ? "Pending Cleaning" : "Pending Repair";
@@ -35,7 +35,7 @@ export function CheckoutDefectDetails({defects,repairCount,remainingCount}:{defe
       <h3 id="utmspace-checkout-defects-title">Defect register</h3>
       <span>{defects.length} {defects.length===1 ? "item" : "items"}</span>
     </div>
-    <p className="subtle">Repair completion: {repairPercent}% · {repairsDone}/{repairCount} defects</p>
+    <p className="subtle">{defects.some(item=>item.current_round===false)?"Current inspection repair completion":"Repair completion"}: {repairPercent}% · {repairsDone}/{repairCount} defects</p>
     {!defects.length ? <p className="subtle">No defect items recorded for this room.</p> : <>
       <dl className={styles.defectCounts} aria-label="Defect item counts">
         <div><dt>Completed</dt><dd>{completed}</dd></div>
@@ -47,12 +47,12 @@ export function CheckoutDefectDetails({defects,repairCount,remainingCount}:{defe
         {defects.map((item,index)=><div role="listitem" key={index}>
           <span className={`status-badge ${item.status==="completed"?"status-rectified":item.status==="pending"?"status-open":""}`}>{statusLabel(item)}</span>
           <strong>{item.description}</strong>
-          <small>{scopeLabels[item.work_scope]}</small>
+          <small>{scopeLabels[item.work_scope]}{item.current_round===false?" · Previous inspection":""}</small>
           {item.status==="completed"&&<small>Completed on (MYT): {completionDate(item)}</small>}
         </div>)}
       </div>
       {references>0 && <p className={styles.defectNote}>UTMSPACE reference items are not counted as KLG repair or cleaning work.</p>}
-      {defects.some(item=>item.completion_basis==="room_cleaning") && <p className={styles.defectNote}>Completed — room cleaning reflects the completed room cleaning status; no individual completion time was recorded.</p>}
+      {defects.some(item=>item.completion_basis==="room_cleaning"||item.completion_basis==="prior_room_cleaning") && <p className={styles.defectNote}>Room-cleaning completion reflects recorded room-level work, including a previous completed inspection where labelled; no individual completion time was recorded.</p>}
     </>}
   </section>;
 }

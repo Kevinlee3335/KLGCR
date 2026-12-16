@@ -22,6 +22,20 @@ describe("PDF intake validation", () => {
       inspectionId: "PM-2026-0405" }] }).success).toBe(false);
   });
 
+  it("requires explicit paired room ID + exact ready timestamp and one dated PM report for reinspection", () => {
+    const value = room();
+    const defect = { ...value.defects[0], sourceId:"PM-2026-0405-ITEM-2", inspectionId:"PM-2026-0405", reportedDate:"2025-12-14" };
+    const id = "00000000-0000-4000-8000-000000000123", ready = "2025-12-07T08:30:18.970678+00:00";
+    const candidate = {...value,defects:[defect],reinspectRoomId:id,reinspectReadyAt:ready};
+    expect(checkoutPdfRoomSchema.parse(candidate)).toMatchObject({reinspectRoomId:id,reinspectReadyAt:ready});
+    for(const invalid of [
+      {...candidate,reinspectReadyAt:undefined}, {...candidate,reinspectRoomId:undefined},
+      {...candidate,reinspectReadyAt:"2025-12-07"}, {...candidate,defects:[{...defect,reportedDate:undefined}]},
+      {...candidate,defects:[{...defect,reportedDate:"2025-02-30"}]}, {...candidate,defects:value.defects},
+      {...candidate,defects:[defect,{...defect,sourceId:"PM-2026-0406-ITEM-3",inspectionId:"PM-2026-0406"}]},
+      {...candidate,defects:[defect,{...defect,sourceId:"PM-2026-0405-ITEM-3",reportedDate:"2025-12-15"}]},
+    ]) expect(checkoutPdfRoomSchema.safeParse(invalid).success).toBe(false);
+  });
   it("retains the reviewed B202 note as an original UTMSPACE furniture reference instead of assigning KLG repair", () => {
     const value = room();
     const defect = { ...value.defects[0], sourceId: "PM-2026-0405-NOTE-1", inspectionId: "PM-2026-0405",

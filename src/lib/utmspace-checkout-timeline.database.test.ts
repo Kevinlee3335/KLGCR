@@ -107,6 +107,9 @@ it("projects scoped timeline and all defect register rows, preserves actual stat
     await db.exec(migration("20261215090003_utmspace_checkout_defect_register"));
     await db.exec(migration("20261216035001_utmspace_timeline_staff_name"));
     await db.exec(migration("20261216035003_utmspace_checkout_timeline_staff"));
+    await db.exec("alter table public.checkout_rooms add column reinspection_started_at timestamptz, add column prior_ready_at timestamptz");
+    await db.exec(migration("20261216045942_checkout_pm_reinspection_projections"));
+
     async function timeline(n:number) {
       const {result}=(await db.query<{result:UtmspaceCheckoutTimeline|null}>("select utmspace_checkout_timeline($1) result",[ref(n)])).rows[0];
       return result;
@@ -115,7 +118,7 @@ it("projects scoped timeline and all defect register rows, preserves actual stat
     // vocabulary on 15 Dec 2026: no live identities, raw metadata or records.
     const reviewedDescriptions=["Bed dirty","Cobwebs on ceiling","Curtain dirty","Door dirty","Fan dirty","FAN DIRTY","Floor dirty","FLOOR DIRTY","Floor trap dirty","Room bad smell","Room musty smell","sink dirty","Sink dirty","SINK DIRTY","Table dirty","toilet dirty","Toilet dirty","TOILET DIRTY","Wardrobe dirty","WC DIRTY","1 Chair missing","4 FEET LIGHT BROKEN","Bathroom · Ceiling · Moldy","Bathroom · Wall · Moldy","Bathroom · Water Tap / Sink Tap · Broken","Bathroom · Water Tap / Sink Tap · Leaking","Bookshelf broken","Bookshelf moldy","Ceiling hole","ceiling leaing from lvl 3","ceiling leaking","ceiling moldy","Ceiling moldy","CEILING MOLDY","Damp wall","door lock loose","Door moldy","FAN NOISY","FAN SLOW","light broken","Low water pressure","LOW WATER PRESSURE","mattress dirty","no water supply","NO WATER SUPPLY","Odour & Ventilation","Poor ventilation","Room · Ceiling · Moldy","Room · Lighting · Broken","Room · Wall · Moldy","Room dirty","shower leaking","Shower leaking","SHOWER LEAKING","SINK BROKEN","Sink clogged","SKIM WALL","study light missing","Touch up door paint","wall damp","Wall damp","WALL DAMP","wall moldy","Wall moldy","wall stain","Wall stain","WALL STAIN","Wardrobe moldy","Water leakage leaking","wc cover loose","WINDOW HANDLE BROKEN","MATTRESS kotor","wardrobe moldy"];
     expect(reviewedDescriptions).toHaveLength(73);
-    const standardDescriptions=[...reviewedDescriptions,"Room · Ceiling Fan · No Power","Bathroom · Water Tap / Sink Tap · Slow Pressure","Chair · UTMSPACE · Missing · Qty 2","Room Ceiling · Leaking · Qty 1","Divan · KLGCR · Broken · Qty 1; Missing · Qty 2","Chair missing (Qty 1; expected 2, present 1)","Wardrobe surface peeling","Ceiling moldy and paint peeling"];
+    const standardDescriptions=[...reviewedDescriptions,"Room · Ceiling Fan · No Power","Bathroom · Water Tap / Sink Tap · Slow Pressure","Chair · UTMSPACE · Missing · Qty 2","Room Ceiling · Leaking · Qty 1","Divan · KLGCR · Broken · Qty 1; Missing · Qty 2","Chair missing (Qty 1; expected 2, present 1)","Wardrobe surface peeling","Ceiling moldy and paint peeling","Wall still moldy","Toilet light not working","Floor wet / leaking","Ceiling wet"];
     const safe=(await db.query<{title:string}>("select public.utmspace_checkout_defect_title(x) title from unnest($1::text[]) x",[standardDescriptions])).rows.map(r=>r.title);
     expect(safe).toEqual(standardDescriptions);
     const unsafe=["Person private@example.test","Window broken - private person","Sink leaking 0123456789","<script>Window broken</script>","Chair · UTMSPACE · Broken · Qty 1: private person","Door broken\nprivate note","https://example.test","B123 A private finding","12345678","Room · Wall · Broken · Private notes"];
@@ -198,5 +201,60 @@ it("projects scoped timeline and all defect register rows, preserves actual stat
     expect((await timeline(1))?.events.filter(e=>e.label==="Repair work completed").map(e=>[e.at,e.actor_name])).toEqual([
       ["2026-12-02T03:00:00+00:00","General Worker"],["2026-12-04T04:00:00+00:00","General Worker"]
     ]);
+    // Open a new round in the same record, mirroring the atomic PM import:
+    // completed repairs, cleaning and painting remain prior history, not active work.
+    await db.exec(`reset role;set app.uid='${uid(1)}';
+      update checkout_defects set created_at='2026-12-01 10:00+08' where checkout_room_id='${room(1)}';
+      update checkout_rooms set reinspection_started_at='2026-12-16 12:00+08',prior_ready_at=ready_at,ready_at=null,
+        status='second_inspection',assigned_to=null,cleaner_id=null where id='${room(1)}';
+      insert into checkout_defects(checkout_room_id,description,status,created_at) values
+        ('${room(1)}','Ceiling moldy','open','2026-12-16 12:00+08'),
+        ('${room(1)}','Toilet dirty','open','2026-12-16 12:00+08');
+      insert into checkout_history(checkout_room_id,actor_id,action,from_status,to_status,created_at)
+      values ('${room(1)}','${uid(1)}','utmspace_pdf_reinspection','ready_for_occupancy','second_inspection','2026-12-16 12:00+08');
+      create trigger test_round_paint_guard before update on public.checkout_paint_tasks for each row execute function public.validate_checkout_paint_task();
+    `);
+    await expect(db.query("update checkout_paint_tasks set status='assigned' where checkout_room_id=$1",[room(1)])).rejects.toThrow(/Previous inspection painting tasks/);
+    const beforePaint=(await db.query("select status,completed_at from checkout_paint_tasks where checkout_room_id=$1",[room(1)])).rows;
+    expect(beforePaint).toHaveLength(1); expect(beforePaint[0]).toMatchObject({status:"completed"});
+    const roundProgress=(await db.query("select defect_count,remaining_count,painting_status,can_assign_maintenance,can_assign_cleaner,can_assign_painting from public.checkout_room_progress where id=$1",[room(1)])).rows[0];
+    expect(roundProgress).toMatchObject({defect_count:1,remaining_count:1,painting_status:null,can_assign_maintenance:true,can_assign_cleaner:false,can_assign_painting:true});
+    const nowReport=(await db.query<{result:{rooms:{reference_no:string;repair_percent:number;maintenance_status:string}[]}}>("select checkout_status_report('2026-12-16','AB') result")).rows[0].result;
+    expect(nowReport.rooms.find(r=>r.reference_no===ref(1))).toMatchObject({repair_percent:0,maintenance_status:"Awaiting inspection"});
+    await db.exec(`set app.uid='${uid(11)}';set role authenticated`);
+    const newRound=await timeline(1);
+    expect(newRound).toMatchObject({repair_count:1,remaining_count:1,painting_status:null,ready:false,ready_at:null});
+    expect(newRound?.events).toEqual(expect.arrayContaining([expect.objectContaining({label:"PM reinspection imported",actor_name:"Kevin"}),expect.objectContaining({label:"Ready for Occupancy"}),expect.objectContaining({label:"Painting completed"})]));
+    expect(newRound?.defects).toEqual(expect.arrayContaining([
+      expect.objectContaining({description:"Floor dirty",status:"completed",current_round:false,completion_basis:"prior_room_cleaning",completed_at:null}),
+      expect.objectContaining({description:"Sink leaking",status:"completed",current_round:false}),
+      expect.objectContaining({description:"Ceiling moldy",status:"pending",current_round:true}),
+      expect.objectContaining({description:"Toilet dirty",status:"pending",current_round:true})
+    ]));
+    expect(newRound?.events.filter(e=>e.label==="Ready for Occupancy")).toHaveLength(1);
+    expect(checkedUtmspaceCheckoutTimeline(newRound,ref(1))).toEqual(newRound);
+    expect(JSON.stringify(newRound)).not.toMatch(/Private|private@example|0123456789|00000000-0000|10000000-0000/);
+    // A future cleaning-only PM report in a previously repaired room remains directly assignable.
+    await db.exec(`reset role;set app.uid='${uid(1)}';
+      update checkout_defects set status='rectified' where checkout_room_id='${room(1)}' and description='Ceiling moldy';
+      update checkout_rooms set status='ready_for_occupancy',ready_at='2026-12-17 10:00+08' where id='${room(1)}';
+      update checkout_rooms set reinspection_started_at='2026-12-18 10:00+08',prior_ready_at=ready_at,ready_at=null,status='second_inspection' where id='${room(1)}';
+      insert into checkout_defects(checkout_room_id,description,status,created_at) values ('${room(1)}','Fan dirty','open','2026-12-18 10:00+08');
+      insert into checkout_history(checkout_room_id,actor_id,action,from_status,to_status,created_at)
+      values ('${room(1)}','${uid(1)}','utmspace_pdf_reinspection','ready_for_occupancy','second_inspection','2026-12-18 10:00+08');
+      set app.uid='${uid(11)}';set role authenticated
+    `);
+    const futureRound=await timeline(1);
+    expect(futureRound?.events.filter(e=>e.label==="Ready for Occupancy")).toEqual([
+      expect.objectContaining({at:"2026-12-03T02:00:00.4+00:00",actor_name:"Cleaner"}),
+      expect.objectContaining({at:"2026-12-17T02:00:00+00:00",actor_name:null})
+    ]);
+    expect(checkedUtmspaceCheckoutTimeline(futureRound,ref(1))).toEqual(futureRound);
+    await db.exec(`reset role;set app.uid='${uid(1)}'`);
+    expect((await db.query("select defect_count,remaining_count,can_assign_maintenance,can_assign_cleaner from public.checkout_room_progress where id=$1",[room(1)])).rows[0]).toEqual({defect_count:0,remaining_count:0,can_assign_maintenance:false,can_assign_cleaner:true});
+    await expect(db.query("select bulk_assign_checkout_rooms(array[$1::uuid],$2::uuid,'maintenance')",[room(1),uid(5)])).rejects.toThrow(/no longer awaiting maintenance/);
+    expect((await db.query("select bulk_assign_checkout_rooms(array[$1::uuid],$2::uuid,'cleaner') n",[room(1),uid(3)])).rows[0]).toEqual({n:1});
+    expect((await db.query("select status from checkout_rooms where id=$1",[room(1)])).rows[0]).toEqual({status:"cleaning"});
+
   } finally { await db.close(); }
 },180_000);

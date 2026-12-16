@@ -2,10 +2,10 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { beforeEach, expect, it, vi } from "vitest";
 import type { CheckoutPdfBrowserResult } from "@/lib/checkout-pdf-browser";
 
-const state = vi.hoisted(() => ({ read: vi.fn(), prepare: vi.fn(), finish: vi.fn(), upload: vi.fn(), refresh: vi.fn() }));
+const state = vi.hoisted(() => ({ read: vi.fn(), candidate: vi.fn(), prepare: vi.fn(), finish: vi.fn(), upload: vi.fn(), refresh: vi.fn() }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: state.refresh }) }));
 vi.mock("@/lib/checkout-pdf-browser", () => ({ readCheckoutPdf: state.read }));
-vi.mock("@/app/(dashboard)/admin/checkouts/pdf-actions", () => ({ prepareCheckoutPdfRoom: state.prepare, finishCheckoutPdfRoom: state.finish }));
+vi.mock("@/app/(dashboard)/admin/checkouts/pdf-actions", () => ({ prepareCheckoutPdfRoom: state.prepare, finishCheckoutPdfRoom: state.finish, getCheckoutPdfReinspectionCandidate: state.candidate }));
 vi.mock("@/lib/supabase/client", () => ({ createClient: () => ({ storage: { from: () => ({ uploadToSignedUrl: state.upload }) } }) }));
 import { CheckoutPdfImport } from "./checkout-pdf-import";
 
@@ -56,6 +56,7 @@ beforeEach(() => {
   state.prepare.mockImplementation(async input => ({ importId: "import-1", uploads: input.defects.flatMap((item: ReturnType<typeof defect>) => item.photos.map((_photo, photoIndex) => ({ path: `import/${item.sourceId}/${photoIndex}.jpg`, token: "signed-token", sourceId: item.sourceId, photoIndex }))) }));
   state.finish.mockImplementation(async input => ({ created: true, roomId: `room-${input.roomNo}` }));
   state.upload.mockResolvedValue({ error: null });
+  state.candidate.mockResolvedValue({ candidate: null });
 });
 
 it("shows a review without creating any room or uploading any evidence", async () => {
@@ -670,9 +671,34 @@ it("requires explicit confirmation before importing a room whose source filename
   expect(create).toBeDisabled();
   expect(state.prepare).not.toHaveBeenCalled();
   fireEvent.click(screen.getByLabelText("Confirm the source room is B511."));
-  expect(create).toBeEnabled();
+  await waitFor(() => expect(create).toBeEnabled());
   fireEvent.click(create);
   await waitFor(() => expect(state.finish).toHaveBeenCalledOnce());
   expect(state.prepare.mock.calls[0][0].roomNo).toBe("B511");
   expect(state.finish.mock.calls[0][0].defects[0].sourceId).toBe("PM-2026-0370-ITEM-3");
+});
+
+it("explicitly confirms a ready room's reinspection using the candidate's exact identity and prior ready timestamp", async () => {
+  const source = report();
+  source.rooms = [{ blockCode: "B", roomNo: "B108", level: "1", defects: [
+    { ...defect("PM-2026-9999-ITEM-2", "B108"), inspectionId: "PM-2026-9999", sourceStatus: "Not OK", reportedDate: "2026-12-14" },
+  ] }];
+  const candidate = { roomId: "12345678-1234-4234-9234-123456789abc", readyAt: "2026-12-07T03:00:00+00:00", referenceNo: "KLGCR-COR-TEST1234" };
+  state.candidate.mockResolvedValue(candidate);
+  state.finish.mockResolvedValue({ created: true, reopened: true, roomId: candidate.roomId });
+  state.read.mockResolvedValue(source);
+  render(<CheckoutPdfImport blocks={[{ id: 2, code: "B" }]} />); choose();
+  const confirm = await screen.findByLabelText("Reopen B108 for this new inspection.");
+  const create = screen.getByRole("button", { name: "Create Defect Forms (1 room)" });
+  expect(create).toBeDisabled();
+  expect(state.prepare).not.toHaveBeenCalled();
+  expect(state.candidate.mock.calls[0][0]).not.toHaveProperty("reinspectRoomId");
+  fireEvent.click(confirm);
+  expect(create).toBeEnabled();
+  fireEvent.click(create);
+  await waitFor(() => expect(state.finish).toHaveBeenCalledOnce());
+  for (const fn of [state.prepare, state.finish]) {
+    expect(fn.mock.calls[0][0]).toMatchObject({ roomNo: "B108", reinspectRoomId: candidate.roomId, reinspectReadyAt: candidate.readyAt });
+  }
+  expect(await screen.findByText("Room reopened for the new inspection. Previous records retained; new work is ready for assignment.", {exact:false})).toBeVisible();
 });
