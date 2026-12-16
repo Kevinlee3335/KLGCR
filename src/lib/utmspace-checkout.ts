@@ -31,6 +31,21 @@ export function checkedUTMCheckoutSnapshot(data: unknown): UTMCheckoutSnapshot |
 
 const collator = new Intl.Collator("en-MY", {numeric: true, sensitivity: "base"});
 const normalize = (value: string) => value.toUpperCase().replace(/[^A-Z0-9]/g, "");
+// Match checkout_room_progress.status_rank used by Admin pagination.
+// Keep outstanding work before Ready for Occupancy even across block/page boundaries.
+const progressRank: Record<CheckoutProgressStatus, number> = {
+  painting_only: 1,
+  awaiting_maintenance: 2,
+  rectification: 3,
+  awaiting_painting: 4,
+  no_defect_cleaner: 5,
+  cleaning_only_cleaner: 6,
+  repair_complete_cleaner: 7,
+  cleaning: 8,
+  verification: 9,
+  second_inspection: 10,
+  ready_for_occupancy: 11,
+};
 
 export function utmspaceProgressStatus(row: UTMCheckoutProgressRow, pendingReferences: Set<string>) {
   return pendingReferences.has(row.reference_no)
@@ -47,7 +62,8 @@ export function filterUTMCheckoutProgress(rows: UTMCheckoutProgressRow[], block:
     const number = normalize(row.room_no);
     const fullRoom = number.startsWith(row.block_code) ? number : row.block_code + number;
     return !search || fullRoom.includes(search);
-  }).sort((a, b) => collator.compare(a.block_code, b.block_code)
+  }).sort((a, b) => progressRank[a.progress_status] - progressRank[b.progress_status]
+    || collator.compare(a.block_code, b.block_code)
     || collator.compare(normalize(a.room_no).replace(/^[AB]/, ""), normalize(b.room_no).replace(/^[AB]/, ""))
     || collator.compare(a.reference_no, b.reference_no));
 }
