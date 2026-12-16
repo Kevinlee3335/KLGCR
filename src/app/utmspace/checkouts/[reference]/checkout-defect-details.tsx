@@ -21,16 +21,21 @@ function completionDate(item:UtmspaceCheckoutDefect) {
   return "—";
 }
 
-export function CheckoutDefectDetails({defects}:{defects:readonly UtmspaceCheckoutDefect[]}) {
+export function CheckoutDefectDetails({defects,repairCount,remainingCount}:{defects:readonly UtmspaceCheckoutDefect[];repairCount:number;remainingCount:number}) {
   const completed=defects.filter(item=>item.status==="completed").length;
   const pending=defects.filter(item=>item.status==="pending").length;
   const references=defects.filter(item=>item.status==="reference_only").length;
   const notRequired=defects.filter(item=>item.status==="not_required").length;
-  return <section className={`panel ${styles.defectsPanel}`} aria-labelledby="utmspace-checkout-defects-title">
+  // Same repair-count semantics as Admin checkoutProgress: no repairs is
+  // 100% of repair work only, never a claim that cleaning or occupancy is done.
+  const repairsDone=repairCount-remainingCount;
+  const repairPercent=repairCount ? Math.round(repairsDone/repairCount*100) : 100;
+  return <section className="panel" aria-labelledby="utmspace-checkout-defects-title">
     <div className={styles.defectsHeading}>
-      <h3 id="utmspace-checkout-defects-title">Defect Details</h3>
+      <h3 id="utmspace-checkout-defects-title">Defect register</h3>
       <span>{defects.length} {defects.length===1 ? "item" : "items"}</span>
     </div>
+    <p className="subtle">Repair completion: {repairPercent}% · {repairsDone}/{repairCount} defects</p>
     {!defects.length ? <p className="subtle">No defect items recorded for this room.</p> : <>
       <dl className={styles.defectCounts} aria-label="Defect item counts">
         <div><dt>Completed</dt><dd>{completed}</dd></div>
@@ -38,17 +43,14 @@ export function CheckoutDefectDetails({defects}:{defects:readonly UtmspaceChecko
         {references>0 && <div><dt>Reference only</dt><dd>{references}</dd></div>}
         {notRequired>0 && <div><dt>Not required</dt><dd>{notRequired}</dd></div>}
       </dl>
-      <div className={styles.defectColumns} aria-hidden="true"><span>Description</span><span>Work scope</span><span>Status</span><span>Completed on (MYT)</span></div>
-      <ul className={styles.defectItems} aria-label="Defect details">
-        {defects.map((item,index)=><li key={index}>
-          <dl className={styles.defectRow}>
-            <div className={styles.defectDescription}><dt>Description</dt><dd>{item.description}</dd></div>
-            <div><dt>Work scope</dt><dd>{scopeLabels[item.work_scope]}</dd></div>
-            <div><dt>Status</dt><dd><span className={`${styles.defectStatus} ${item.status==="completed" ? styles.defectCompleted : item.status==="pending" ? styles.defectPending : styles.defectReference}`}>{statusLabel(item)}</span></dd></div>
-            <div><dt>Completed on (MYT)</dt><dd>{completionDate(item)}</dd></div>
-          </dl>
-        </li>)}
-      </ul>
+      <div className={`defect-list ${styles.defectItems}`} role="list" aria-label="Defect details">
+        {defects.map((item,index)=><div role="listitem" key={index}>
+          <span className={`status-badge ${item.status==="completed"?"status-rectified":item.status==="pending"?"status-open":""}`}>{statusLabel(item)}</span>
+          <strong>{item.description}</strong>
+          <small>{scopeLabels[item.work_scope]}</small>
+          {item.status==="completed"&&<small>Completed on (MYT): {completionDate(item)}</small>}
+        </div>)}
+      </div>
       {references>0 && <p className={styles.defectNote}>UTMSPACE reference items are not counted as KLG repair or cleaning work.</p>}
       {defects.some(item=>item.completion_basis==="room_cleaning") && <p className={styles.defectNote}>Completed — room cleaning reflects the completed room cleaning status; no individual completion time was recorded.</p>}
     </>}

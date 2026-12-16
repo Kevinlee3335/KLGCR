@@ -22,19 +22,21 @@ describe("UTMSPACE read-only Defect Form",()=>{
     expect(mocks.requireRole).toHaveBeenCalledWith(["utmspace_viewer"]);
     expect(mocks.rpc).toHaveBeenCalledWith("utmspace_defect_detail",{p_kind:"job",p_reference:jobNo,p_context:"maintenance_jobs"});
     expect(mocks.requireRole.mock.invocationCallOrder[0]).toBeLessThan(mocks.rpc.mock.invocationCallOrder[0]);
-    expect(screen.getByRole("heading",{name:"Defect Form"})).toBeVisible();
+    expect(screen.getByRole("heading",{name:"Block A · A326"})).toBeVisible();
     expect(screen.getByText(jobNo)).toBeVisible();
     expect(screen.queryByText(complaintNo)).toBeNull();
     expect(screen.getAllByText("Room — Door Closer — Loose")).toHaveLength(1);
     expect(screen.getByText("Abdullah")).toBeVisible();
-    expect(screen.getAllByText("Block A · A326")).toHaveLength(2);
+    expect(screen.getAllByText("Block A · A326")).toHaveLength(1);
     expect(screen.queryByRole("heading",{name:"Progress"})).toBeNull();
     expect(screen.queryByRole("heading",{name:"Related complaint"})).toBeNull();
-    expect(screen.getByRole("region",{name:"Timeline Status"})).toBeVisible();
+    expect(screen.getByRole("region",{name:"Job Activity Timeline"})).toHaveClass("activity-panel");
+    expect(within(screen.getByRole("group",{name:"Current status"})).getByText("Completed")).toBeVisible();
     const details=screen.getByRole("region",{name:"Maintenance job details"});
     expect(within(details).getByText("Scheduled date")).toBeVisible();
     expect(within(details).getByText("15 Dec 2026")).toBeVisible();
-    expect(screen.queryByText(/15 Dec 2026.*1:30 pm/i)).toBeNull();
+    expect(screen.getByText(/Assigned 15 Dec 2026.*1:30 pm/i)).toBeVisible();
+    expect(details).toHaveClass("detail-grid");
     expect(screen.getAllByRole("link")).toHaveLength(1);
     const back=screen.getByRole("link",{name:"Back to dashboard jobs"});
     expect(back.getAttribute("href")).toMatch(/^\/utmspace\?.*block=A.*search=A326.*page=2#maintenance-jobs$/);
@@ -45,31 +47,60 @@ describe("UTMSPACE read-only Defect Form",()=>{
     const reference="KLGCR-JOB-2026-0410";
     const detail={...data,reference,location:"A509",status:"completed"};
     const history={kind:"job",reference,block:"A",current_status:"completed",events:[
+      {event:"complaint_reviewed",status:null,timestamp:"2026-12-15T00:55:00Z",actor_name:"Fikri"},
       {event:"job_assigned",status:"assigned",timestamp:"2026-12-15T00:55:00Z",actor_name:"Fikri",assigned_to_name:"Abdullah"},
-      {event:"job_status_changed",status:"in_progress",timestamp:"2026-12-15T01:01:00Z",actor_name:"Abdullah"},
-      {event:"job_status_changed",status:"pending_material",timestamp:"2026-12-15T01:02:00Z",note:"Private timeline note",photo_url:"private/photo"},
-      {event:"job_status_changed",status:"in_progress",timestamp:"2026-12-15T02:10:00Z",actor_name:"Abdullah"},
-      {event:"job_status_changed",status:"completed",timestamp:"2026-12-15T03:49:00Z",actor_name:"Abdullah"},
+      {event:"job_status_changed",status:"in_progress",timestamp:"2026-12-15T01:01:02Z",actor_name:"Abdullah"},
+      {event:"job_status_changed",status:"pending_material",timestamp:"2026-12-15T01:02:03Z",note:"Private timeline note",photo_url:"private/photo",remarks:"Private remark",photos:[{id:"1",url:"https://example.test/private-photo.jpg"}],material:"Private material"},
+      {event:"job_status_changed",status:"in_progress",timestamp:"2026-12-15T02:10:04Z",actor_name:"Abdullah"},
+      {event:"job_transferred",status:null,timestamp:"2026-12-15T02:30:05Z",actor_name:"Mary",previous_assignee_name:"Abdullah",assigned_to_name:"Faiz"},
+      {event:"job_status_changed",status:"completed",timestamp:"2026-12-15T03:49:06Z",actor_name:"Faiz"},
     ]};
     mocks.rpc.mockImplementation(async(name:string)=>({data:name==="utmspace_defect_detail"?detail:history,error:null}));
     render(await page({...params,reference}));
     expect(mocks.rpc).toHaveBeenCalledWith("utmspace_defect_timeline",{p_kind:"job",p_reference:reference,p_context:"maintenance_jobs"});
     expect(screen.getByText(reference)).toBeVisible();
-    const timeline=screen.getByRole("region",{name:"Timeline Status"});
-    expect(within(timeline).getByText("Current status")).toBeVisible();
-    expect(within(timeline).getAllByText("Completed")).toHaveLength(2);
+    const timeline=screen.getByRole("region",{name:"Job Activity Timeline"});
+    expect(within(timeline).getByText("Recorded history")).toBeVisible();
+    expect(within(timeline).queryByText("Complete history")).toBeNull();
+    expect(within(screen.getByRole("group",{name:"Current status"})).getByText("Completed")).toBeVisible();
+    expect(within(timeline).getByText("Completed")).toBeVisible();
     const rows=within(timeline).getAllByRole("listitem");
-    expect(rows.map(row=>row.querySelector("strong")?.textContent)).toEqual(["Job Assigned","In Progress","Pending Material","In Progress","Completed"]);
-    expect(rows[0]).toHaveTextContent("ByFikriAssigned toAbdullah");
-    expect(rows[1]).toHaveTextContent("ByAbdullah");
-    expect(rows[2].querySelector("dl")).toBeNull();
-    expect(rows[4]).toHaveTextContent("ByAbdullah");
-    for(const [index,timeLabel] of ["8:55 am","9:01 am","9:02 am","10:10 am","11:49 am"].entries()) expect(rows[index]).toHaveTextContent(timeLabel);
-    expect(screen.queryByText(/Private timeline note|private\/photo/)).toBeNull();
+    expect(rows.map(row=>row.querySelector(".activity-content > strong")?.textContent)).toEqual(["Admin Reviewed / Approved","Job Assigned","Start Job / In Progress","Pending Material","Resume Work / In Progress","Job Transferred","Completed"]);
+    expect(within(rows[0]).getByText("Fikri")).toHaveClass("activity-actor");
+    expect(within(rows[1]).getByText("By: Fikri")).toHaveClass("activity-actor");
+    expect(within(rows[1]).getByText("Assigned to: Abdullah")).toHaveClass("activity-actor");
+    expect(within(rows[2]).getByText("Abdullah")).toHaveClass("activity-actor");
+    expect(rows[3].querySelector(".activity-actor")).toBeNull();
+    expect(within(rows[5]).getByText("By: Mary")).toHaveClass("activity-actor");
+    expect(within(rows[5]).getByText("Previously assigned to: Abdullah")).toHaveClass("activity-actor");
+    expect(within(rows[5]).getByText("Assigned to: Faiz")).toHaveClass("activity-actor");
+    expect(within(rows[6]).getByText("Faiz")).toHaveClass("activity-actor");
+    for(const [index,timeLabel] of ["08:55:00 am","08:55:00 am","09:01:02 am","09:02:03 am","10:10:04 am","10:30:05 am","11:49:06 am"].entries()) {
+      expect(rows[index].querySelector("time > strong")).toHaveTextContent("15 Dec 2026");
+      expect(rows[index].querySelector("time > span")).toHaveTextContent(timeLabel);
+    }
+    expect(screen.queryByText(/Private timeline note|private\/photo|Private remark|Private material/)).toBeNull();
+    expect(within(timeline).queryByRole("img")).toBeNull();
+    expect(within(timeline).queryByRole("link")).toBeNull();
     expect(screen.queryByRole("heading",{name:"Progress"})).toBeNull();
     expect(screen.queryByRole("heading",{name:"Related complaint"})).toBeNull();
     // A status timestamp on the same date is not a duplicate schedule.
     expect(within(screen.getByRole("region",{name:"Maintenance job details"})).getByText("Scheduled date")).toBeVisible();
+  });
+  it("uses the Admin timeline layout without assuming missing historical transitions or operators",async()=>{
+    const history={kind:"job",reference:jobNo,block:"A",current_status:"completed",events:[
+      {event:"job_completed",status:"completed",timestamp:"2026-12-15T03:49:06Z",actor_name:"private@example.test"},
+      {event:"job_started",status:"in_progress",timestamp:"2026-12-15T01:01:02Z"},
+    ]};
+    mocks.rpc.mockImplementation(async(name:string)=>({data:name==="utmspace_defect_detail"?data:history,error:null}));
+    render(await page());
+    const timeline=screen.getByRole("region",{name:"Job Activity Timeline"});
+    const rows=within(timeline).getAllByRole("listitem");
+    expect(rows.map(row=>row.querySelector(".activity-content > strong")?.textContent)).toEqual(["In Progress","Completed"]);
+    expect(rows[0].querySelector("time")).toHaveAttribute("datetime","2026-12-15T01:01:02Z");
+    expect(timeline.querySelector(".activity-actor")).toBeNull();
+    expect(within(timeline).queryByText("Abdullah")).toBeNull();
+    expect(within(timeline).queryByText("private@example.test")).toBeNull();
   });
   it("keeps original verified defect data when history is unavailable or the status has changed between projections",async()=>{
     mocks.rpc.mockResolvedValueOnce({data,error:null}).mockResolvedValueOnce({data:{kind:"job",reference:jobNo,block:"A",current_status:"in_progress",events:[]},error:null});
@@ -78,8 +109,8 @@ describe("UTMSPACE read-only Defect Form",()=>{
     expect(screen.queryByRole("heading",{name:"Progress"})).toBeNull();
     expect(screen.queryByRole("heading",{name:"Related complaint"})).toBeNull();
     expect(within(screen.getByRole("region",{name:"Maintenance job details"})).getByText("Scheduled date")).toBeVisible();
-    const timeline=screen.getByRole("region",{name:"Timeline Status"});
-    expect(within(timeline).getByText("Completed")).toBeVisible();
+    const timeline=screen.getByRole("region",{name:"Job Activity Timeline"});
+    expect(within(screen.getByRole("group",{name:"Current status"})).getByText("Completed")).toBeVisible();
     expect(within(timeline).getByRole("status")).toHaveTextContent("Timeline history is currently unavailable");
     expect(within(timeline).queryByText("No recorded timeline events.")).toBeNull();
   });
@@ -91,9 +122,9 @@ describe("UTMSPACE read-only Defect Form",()=>{
     mocks.rpc.mockImplementation(async(name:string)=>({data:name==="utmspace_defect_detail"?data:history,error:null}));
     render(await page());
     expect(screen.queryByText("Scheduled date")).toBeNull();
-    const timeline=screen.getByRole("region",{name:"Timeline Status"});
+    const timeline=screen.getByRole("region",{name:"Job Activity Timeline"});
     expect(within(timeline).getByText("Appointment Scheduled For")).toBeVisible();
-    expect(within(timeline).getByRole("listitem")).toHaveTextContent(/15 Dec 2026.*12:30 am/i);
+    expect(within(timeline).getByRole("listitem")).toHaveTextContent(/15 Dec 2026.*12:30:00 am/i);
   });
   it.each([
     {event:"appointment_scheduled",timestamp:"2026-12-14T15:30:00Z"},
@@ -113,7 +144,7 @@ describe("UTMSPACE read-only Defect Form",()=>{
     mocks.rpc.mockImplementation(async(name:string)=>({data:name==="utmspace_defect_detail"?detail:history,error:null}));
     render(await page());
     expect(screen.queryByText("Scheduled date")).toBeNull();
-    expect(screen.getByRole("region",{name:"Timeline Status"})).toBeVisible();
+    expect(screen.getByRole("region",{name:"Job Activity Timeline"})).toBeVisible();
   });
   it("shows the exact complaint with related safe maintenance records and preserves original list",async()=>{
     mocks.rpc.mockResolvedValue({data:{...complaint,status:"new",kind:"complaint",scheduled_for:null,started_at:null,completed_at:null,linked_complaint:null,linked_jobs:[job],appointments:[]},error:null});
@@ -123,7 +154,7 @@ describe("UTMSPACE read-only Defect Form",()=>{
     expect(screen.getByRole("heading",{name:"Related maintenance jobs"})).toBeVisible();
     expect(screen.queryByRole("heading",{name:"Progress"})).toBeNull();
     expect(screen.queryByRole("heading",{name:"Related complaint"})).toBeNull();
-    expect(screen.getByRole("region",{name:"Timeline Status"})).toBeVisible();
+    expect(screen.getByRole("region",{name:"Complaint Activity Timeline"})).toBeVisible();
     expect(screen.getByRole("link",{name:"Back to list"})).toHaveAttribute("href","/utmspace/activity?metric=new_complaints&page=2");
     expect(screen.getAllByRole("link")).toHaveLength(1);
   });
@@ -132,11 +163,22 @@ describe("UTMSPACE read-only Defect Form",()=>{
     const history={kind:"complaint",reference:complaintNo,block:"A",current_status:"closed",events:[{event:"all_linked_jobs_completed",status:null,timestamp:time}]};
     mocks.rpc.mockImplementation(async(name:string)=>({data:name==="utmspace_defect_detail"?closedComplaint:history,error:null}));
     render(await page({kind:"complaint",reference:complaintNo,context:"intake_today"}));
-    const timeline=screen.getByRole("region",{name:"Timeline Status"});
-    expect(within(timeline).getByText("Closed")).toBeVisible();
+    const timeline=screen.getByRole("region",{name:"Complaint Activity Timeline"});
+    expect(within(screen.getByRole("group",{name:"Current status"})).getByText("Closed")).toBeVisible();
     expect(within(timeline).getByText("All linked jobs completed")).toBeVisible();
-    expect(within(timeline).getByRole("listitem")).toHaveTextContent(/15 Dec 2026.*1:30 pm/i);
+    expect(within(timeline).getByRole("listitem")).toHaveTextContent(/15 Dec 2026.*01:30:00 pm/i);
     expect(within(timeline).queryByText(/Complaint Closed/)).toBeNull();
+  });
+  it("does not infer approval from review of a standalone complaint",async()=>{
+    const rejected={...complaint,status:"rejected",kind:"complaint",scheduled_for:null,started_at:null,completed_at:null,linked_complaint:null,linked_jobs:[],appointments:[]};
+    const history={kind:"complaint",reference:complaintNo,block:"A",current_status:"rejected",events:[{event:"complaint_reviewed",status:null,timestamp:time,actor_name:"Mary"}]};
+    mocks.rpc.mockImplementation(async(name:string)=>({data:name==="utmspace_defect_detail"?rejected:history,error:null}));
+    render(await page({kind:"complaint",reference:complaintNo,context:"intake_today"}));
+    const timeline=screen.getByRole("region",{name:"Complaint Activity Timeline"});
+    expect(within(timeline).getByText("Complaint Reviewed")).toBeVisible();
+    expect(within(timeline).getByText("Mary")).toHaveClass("activity-actor");
+    expect(within(timeline).queryByText(/Approved/)).toBeNull();
+    expect(within(screen.getByRole("group",{name:"Current status"})).getByText("Rejected")).toBeVisible();
   });
   it("shows safe appointment information only for appointment context",async()=>{
     mocks.rpc.mockResolvedValue({data:{...data,status:"assigned",appointments:[{appointment_at:time,status:"no_show",staff:"Abdullah",remarks:"Private note"}]},error:null});
