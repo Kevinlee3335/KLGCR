@@ -103,7 +103,7 @@ async function counts() {
   return result;
 }
 beforeAll(async () => {
-  db = new PGlite(); await db.exec(fixture); await db.exec(migration); await db.exec(wordingBoundaryMigration); await db.exec(readFileSync("supabase/migrations/20261203044313_checkout_cobwebs_and_confirmed_translations.sql", "utf8")); await login(ADMIN);
+  db = new PGlite(); await db.exec(fixture); await db.exec(migration); await db.exec(wordingBoundaryMigration); await db.exec(readFileSync("supabase/migrations/20261203044313_checkout_cobwebs_and_confirmed_translations.sql", "utf8")); await db.exec(readFileSync("supabase/migrations/20261216045002_checkout_pm_pdf_reference.sql", "utf8")); await login(ADMIN);
 }, 30_000);
 afterAll(async () => { await db?.close(); });
 
@@ -358,6 +358,43 @@ describe("direct PDF RPC preserves confirmed English wording", () => {
     expect(await counts()).toEqual(before);
   });
 
+  it("imports PM items and reviewed note references atomically with original photo and PM provenance", async () => {
+    const sourceId = "PM-2026-0405-ITEM-2";
+    const room = input(sourceId, "B998");
+    Object.assign(room.defects[0], { inspectionId: "PM-2026-0405", description: "Wall moldy", title: "Wall moldy B998",
+      sourceStatus: "Not OK", originalFinding: "kulat" });
+    room.defects.push({ ...room.defects[0], sourceId: "PM-2026-0405-NOTE-1", originalItem: "Almari",
+      originalFinding: "almari berkulat", sourceStatus: "Catatan [Semakan pembetulan]",
+      description: "Wardrobe moldy", title: "Wardrobe moldy B998", photos: [] });
+    const path = PATH.replace(PHOTO,"00000000-0000-4000-8000-000000000998");
+    await db.query("insert into storage.objects values('checkout-evidence',$1,$2)", [path,{size:100,mimetype:"image/jpeg"}]);
+    const photos = [{path,sourceId,photoIndex:0}];
+    const imported = await call(room, photos);
+    expect(imported.created).toBe(true);
+    const saved = await db.query<{source_id:string;source_key:string;status:string;source:Record<string,unknown>}>(`
+      select utmspace_source_id source_id,utmspace_source_key source_key,status,utmspace_pdf_source source
+      from checkout_defects where checkout_room_id=$1 order by utmspace_source_id`,[imported.roomId]);
+    expect(saved.rows).toMatchObject([
+      {source_id:sourceId,source_key:"B:B998:"+sourceId,status:"open",source:{inspectionId:"PM-2026-0405",originalFinding:"kulat"}},
+      {source_id:"PM-2026-0405-NOTE-1",source_key:"B:B998:PM-2026-0405-NOTE-1",status:"open",source:{inspectionId:"PM-2026-0405",originalFinding:"almari berkulat"}},
+    ]);
+    expect((await db.query("select p.storage_path,p.utmspace_pdf_source from checkout_photos p where p.checkout_room_id=$1",[imported.roomId])).rows).toMatchObject([
+      {storage_path:path,utmspace_pdf_source:{sourceId}},
+    ]);
+    expect(await call(room,photos)).toMatchObject({created:false,roomId:imported.roomId});
+    const replacement = input("PM-2026-0505-ITEM-2", "B998", false);
+    replacement.defects[0].inspectionId = "PM-2026-0505";
+    expect(await call(replacement,[])).toMatchObject({created:false,roomId:imported.roomId});
+  });
+  it("rejects mismatched or malformed PM identity at the RPC boundary before creating any record", async () => {
+    const before = await counts();
+    for (const sourceId of ["PM-2026-0405-ITEM-2", "PM-2026-0405-NOTE-1", "PM-2026-0405-ITEM-0", "PM-2026-0405-NOTE-01"]) {
+      const room = input(sourceId,"B999",false);
+      room.defects[0].inspectionId = "PM-2026-0406";
+      await expect(call(room,[])).rejects.toThrow(/PM finding reference must match|Invalid PDF defect entry/);
+    }
+    expect(await counts()).toEqual(before);
+  });
   it("retains invoker security, a fixed search path and authenticated-only RPC access", async () => {
     expect((await db.query("select prosecdef,proconfig from pg_proc where oid='public.import_checkout_pdf_room(jsonb,uuid,jsonb)'::regprocedure")).rows[0]).toEqual({prosecdef:false,proconfig:['search_path=""']});
     expect((await db.query("select has_function_privilege('anon','public.import_checkout_pdf_room(jsonb,uuid,jsonb)','execute') anon,has_function_privilege('authenticated','public.import_checkout_pdf_room(jsonb,uuid,jsonb)','execute') authenticated")).rows[0]).toEqual({anon:false,authenticated:true});

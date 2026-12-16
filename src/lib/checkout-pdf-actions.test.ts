@@ -63,6 +63,22 @@ describe("PDF import server boundaries", () => {
     expect(await prepareCheckoutPdfRoom(input())).toMatchObject({ skipped: true, roomId: "historic" });
     expect(state.sign).not.toHaveBeenCalled();
   });
+  it("preserves real PM references in source-key checks and staged photo associations", async () => {
+    const value = input();
+    const sourceId = "PM-2026-0370-ITEM-3";
+    Object.assign(value.defects[0], { sourceId, inspectionId: "PM-2026-0370", sourceStatus: "Not OK" });
+    expect(await prepareCheckoutPdfRoom(value)).toMatchObject({uploads: [
+      expect.objectContaining({sourceId,photoIndex:0}), expect.objectContaining({sourceId,photoIndex:1}),
+    ]});
+    const paths = [0,1].map(photoIndex => ({path:path(photoIndex),sourceId,photoIndex}));
+    expect(await finishCheckoutPdfRoom(value,importId,paths)).toMatchObject({created:true});
+    expect(state.rpc.mock.calls[0][1].p_room.defects[0]).toMatchObject({sourceId,inspectionId:"PM-2026-0370"});
+    state.tables.checkout_defects.push({utmspace_source_key:"A:A207:"+sourceId,checkout_room_id:"saved-pm-room"});
+    expect(await prepareCheckoutPdfRoom(value)).toMatchObject({skipped:true,roomId:"saved-pm-room"});
+    state.tables.checkout_defects = [];
+    state.tables.checkout_rooms.push({id:"active",block_id:1,room_no:"A207"});
+    expect(await prepareCheckoutPdfRoom(value)).toMatchObject({skipped:true,roomId:"active"});
+  });
   it("reports signing failure without creating a partial room", async () => {
     state.sign.mockResolvedValue({ data: null, error: { message: "Storage unavailable" } });
     expect(await prepareCheckoutPdfRoom(input())).toEqual({ error: "Storage unavailable" });

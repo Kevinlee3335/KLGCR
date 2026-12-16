@@ -654,3 +654,25 @@ it("shows completed upload counts and waits for the last upload before the save 
   await act(async () => finishSave({ created: true, roomId: "room-A103" }));
   await screen.findByText(/Defect Form created. Ready to assign/);
 });
+
+
+it("requires explicit confirmation before importing a room whose source filename differs from the PDF header", async () => {
+  const source = report();
+  source.sourceFileName = "Sistem Pemeriksaan Bilik B512.pdf";
+  source.sourceRoomMismatch = { filenameRoom: "B512", pdfRoom: "B511" };
+  source.rooms = [{ blockCode: "B", roomNo: "B511", level: "5", defects: [
+    { ...defect("PM-2026-0370-ITEM-3", "B511"), inspectionId: "PM-2026-0370", originalItem: "Kebersihan Siling", originalFinding: "siling berair", sourceStatus: "Not OK", description: "Ceiling water seepage", title: "Ceiling water seepage B511" },
+  ] }];
+  state.read.mockResolvedValue(source);
+  render(<CheckoutPdfImport blocks={[{ id: 2, code: "B" }]} />);
+  choose();
+  const create = await screen.findByRole("button", { name: "Create Defect Forms (1 room)" });
+  expect(create).toBeDisabled();
+  expect(state.prepare).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByLabelText("Confirm the source room is B511."));
+  expect(create).toBeEnabled();
+  fireEvent.click(create);
+  await waitFor(() => expect(state.finish).toHaveBeenCalledOnce());
+  expect(state.prepare.mock.calls[0][0].roomNo).toBe("B511");
+  expect(state.finish.mock.calls[0][0].defects[0].sourceId).toBe("PM-2026-0370-ITEM-3");
+});

@@ -69,6 +69,7 @@ export function CheckoutPdfImport({ blocks }: { blocks: { id: number; code: stri
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [expandedRooms, setExpandedRooms] = useState<Set<string>>(new Set());
   const [checkedEnglish, setCheckedEnglish] = useState<Set<string>>(new Set());
+  const [confirmedSourceRoom, setConfirmedSourceRoom] = useState(false);
   const [excludedDefects, setExcludedDefects] = useState<Set<string>>(new Set());
   const [outcomes, setOutcomes] = useState<Record<string, Outcome>>({});
   const [reading, setReading] = useState(false);
@@ -91,6 +92,7 @@ export function CheckoutPdfImport({ blocks }: { blocks: { id: number; code: stri
   const created = Object.values(outcomes).filter(outcome => outcome.created).length;
   const skipped = Object.values(outcomes).filter(outcome => !outcome.created).length;
   const busy = reading || saving;
+  const sourceRoomNeedsConfirmation = Boolean(parsed?.sourceRoomMismatch && !confirmedSourceRoom);
   const blockingErrors = parsed
     ? Array.isArray(parsed.blockingErrors) ? parsed.blockingErrors : ["The PDF check could not be confirmed. Read the report again."]
     : [];
@@ -109,7 +111,7 @@ export function CheckoutPdfImport({ blocks }: { blocks: { id: number; code: stri
     const controller = new AbortController();
     readController.current = controller;
     customTitles.current.clear();
-    setParsed(null); setSelected(new Set()); setExpandedRooms(new Set()); setCheckedEnglish(new Set()); setExcludedDefects(new Set()); setOutcomes({}); setError(""); setZoom(null);
+    setParsed(null); setConfirmedSourceRoom(false); setSelected(new Set()); setExpandedRooms(new Set()); setCheckedEnglish(new Set()); setExcludedDefects(new Set()); setOutcomes({}); setError(""); setZoom(null);
     if (!/\.pdf$/i.test(file.name) || file.size === 0 || file.size > MAX_CHECKOUT_PDF_BYTES) {
       setError(`Choose a PDF report up to ${MAX_CHECKOUT_PDF_MB} MB.`);
       return;
@@ -198,7 +200,7 @@ export function CheckoutPdfImport({ blocks }: { blocks: { id: number; code: stri
   }
 
   async function saveRooms() {
-    if (!parsed || busy || !pending.length || reviewNeeded || invalidEnglish || oversizedRooms.length || blockingErrors.length) return;
+    if (!parsed || busy || !pending.length || reviewNeeded || invalidEnglish || oversizedRooms.length || blockingErrors.length || sourceRoomNeedsConfirmation) return;
     setSaving(true); setError("");
     let changed = false;
     let totalCreated = created;
@@ -262,10 +264,11 @@ export function CheckoutPdfImport({ blocks }: { blocks: { id: number; code: stri
       <button type="button" className="button" disabled={busy} onClick={() => { if (fileInput.current) fileInput.current.value = ""; fileInput.current?.click(); }}><Upload size={18}/>Upload PDF</button>
     </div>
     <input ref={fileInput} className={styles.fileInput} type="file" accept=".pdf,application/pdf" aria-label="UTMSPACE PDF report" disabled={busy} onChange={event => void selectFile(event.target.files?.[0])}/>
-    {!parsed && !reading && <p className={styles.hint}><FileText size={18}/>Original UTMSPACE reports · Block A &amp; B · PDF up to {MAX_CHECKOUT_PDF_MB} MB</p>}
+    {!parsed && !reading && <p className={styles.hint}><FileText size={18}/>Original UTMSPACE defect reports or PM checklists · Block A &amp; B · PDF up to {MAX_CHECKOUT_PDF_MB} MB</p>}
     {reading && <div className={styles.progress} role="status"><LoaderCircle size={20} className={styles.spin}/><span>{progress}</span><button className="button secondary" type="button" onClick={cancelRead}>Cancel reading</button></div>}
     {parsed && <>
       <div className={styles.reportName}><FileText size={18}/><strong>{parsed.sourceFileName}</strong><span>{blockingErrors.length ? "Check required" : "Preview"}</span></div>
+      {parsed.sourceRoomMismatch && <div className={styles.notice} role="alert"><strong>Room number mismatch</strong><p>The filename refers to {parsed.sourceRoomMismatch.filenameRoom}, but the PDF identifies {parsed.sourceRoomMismatch.pdfRoom}. Import uses the room number inside the original PDF.</p><label className={styles.reviewCheck}><input type="checkbox" checked={confirmedSourceRoom} disabled={busy || Object.keys(outcomes).length > 0} onChange={event => setConfirmedSourceRoom(event.target.checked)}/><span>Confirm the source room is {parsed.sourceRoomMismatch.pdfRoom}.</span></label></div>}
       {blockingErrors.length > 0 && <div className={styles.error} role="alert"><strong>This PDF cannot be imported.</strong><ul>{blockingErrors.map((message, index) => <li key={index}>{message}</li>)}</ul><p>Upload the complete original report after these source details have been checked.</p></div>}
       <div className={styles.metrics} aria-label="Selected report totals"><div><strong>{chosen.length}</strong><span>rooms selected</span></div><div><strong>{defectCount}</strong><span>defect items</span></div><div><strong>{photoCount}</strong><span>source photos</span></div></div>
       <p className={styles.hint}>Known UTM SPACE furniture repairs are kept as source references and excluded from KLG work. Mixed or unrecorded ownership stays for review; the eleven cleaning categories still go to housekeeping. Delete report excludes an item and its photos; Undo restores them. An After photo does not mark a defect completed.</p>
@@ -307,7 +310,7 @@ export function CheckoutPdfImport({ blocks }: { blocks: { id: number; code: stri
         {reviewNeeded && <p className={styles.hint}>Confirm the flagged English descriptions before creating forms.</p>}
         {invalidEnglish && <p className={styles.hint}>Every selected defect needs an English title and description.</p>}
         {oversizedRooms.length > 0 && <p className={styles.hint}>Select a smaller report for {oversizedRooms.map(room => room.roomNo).join(", ")}. Each room supports up to 50 defects and 20 photos.</p>}
-        <button type="button" className="button" disabled={busy || !pending.length || reviewNeeded || invalidEnglish || oversizedRooms.length > 0 || blockingErrors.length > 0} onClick={() => void saveRooms()}>{saving ? <><LoaderCircle size={18} className={styles.spin}/>Creating Defect Forms…</> : `Create Defect Forms (${pending.length} room${pending.length === 1 ? "" : "s"})`}</button>
+        <button type="button" className="button" disabled={busy || !pending.length || reviewNeeded || invalidEnglish || oversizedRooms.length > 0 || blockingErrors.length > 0 || sourceRoomNeedsConfirmation} onClick={() => void saveRooms()}>{saving ? <><LoaderCircle size={18} className={styles.spin}/>Creating Defect Forms…</> : `Create Defect Forms (${pending.length} room${pending.length === 1 ? "" : "s"})`}</button>
       </div>
     </>}
     {saving && <p className={styles.progress} role="status"><LoaderCircle size={20} className={styles.spin}/>{progress}</p>}
@@ -316,3 +319,4 @@ export function CheckoutPdfImport({ blocks }: { blocks: { id: number; code: stri
     {zoom && <PhotoDialog photo={zoom.photo} title={zoom.title} onClose={() => setZoom(null)}/>}
   </section>;
 }
+

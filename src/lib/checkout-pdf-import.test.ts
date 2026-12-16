@@ -7,6 +7,30 @@ const room = () => ({ blockId: 1, blockCode: "A", roomNo: "A103", filename: "rep
     reportedDate: "2026-11-04", pageNumber: 2, photos: [] }] });
 
 describe("PDF intake validation", () => {
+  it.each(["PM-2026-0405-ITEM-2", "PM-2026-0405-NOTE-1"])("preserves PM finding identity %s and its original inspection reference", sourceId => {
+    const value = room();
+    const defect = { ...value.defects[0], sourceId, inspectionId: "PM-2026-0405",
+      originalFinding: sourceId.includes("-NOTE-") ? "almari berkulat" : "kulat" };
+    const result = checkoutPdfRoomSchema.parse({ ...value, defects: [defect] });
+    expect(result.defects[0]).toMatchObject(defect);
+    expect(checkoutPdfRoomSchema.safeParse({ ...value, defects: [{ ...defect, inspectionId: "PM-2026-0406" }] }).success).toBe(false);
+    expect(checkoutPdfRoomSchema.safeParse({ ...value, defects: [{ ...defect, inspectionId: undefined }] }).success).toBe(false);
+  });
+  it.each(["PM-2026-0405", "PM-2026-0405-ITEM-0", "PM-2026-0405-NOTE-01", "PM-2026-0405-OTHER-1"])("rejects an invalid PM finding identity %s", sourceId => {
+    const value = room();
+    expect(checkoutPdfRoomSchema.safeParse({ ...value, defects: [{ ...value.defects[0], sourceId,
+      inspectionId: "PM-2026-0405" }] }).success).toBe(false);
+  });
+
+  it("retains the reviewed B202 note as an original UTMSPACE furniture reference instead of assigning KLG repair", () => {
+    const value = room();
+    const defect = { ...value.defects[0], sourceId: "PM-2026-0405-NOTE-1", inspectionId: "PM-2026-0405",
+      originalItem: "Almari", originalFinding: "almari berkulat", sourceStatus: "Catatan [Semakan pembetulan]",
+      description: "Wardrobe moldy", title: "Wardrobe moldy B202" };
+    expect(checkoutPdfRoomSchema.parse({ ...value, blockId: 2, blockCode: "B", roomNo:"B202",
+      defects: [defect] }).defects[0]).toMatchObject({ ...defect, work_scope: "utmspace_reference",
+      ownership_snapshot: { item:"Wardrobe", klgQuantity:0, utmspaceQuantity:2 } });
+  });
   it("derives UTM SPACE reference scope from the original item and preserves every source row and photo", () => {
     const original = room(); original.defects[0].originalItem = "Inventori: Almari pakaian";
     original.defects[0].description = "Wardrobe moldy"; original.defects[0].title = "Wardrobe moldy A103";

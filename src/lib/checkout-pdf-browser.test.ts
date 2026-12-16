@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { checkoutPdfImageBoxes, checkoutPdfMissingPhotoCaptions, checkoutPdfPhotoTarget, encodeCheckoutPdfPhoto, groupCheckoutPdfLines, readCheckoutPdf, yieldCheckoutPdfToBrowser } from "./checkout-pdf-browser";
+import { checkoutPmPhotoMatches, checkoutPmFilenameMismatch, checkoutPdfImageBoxes, checkoutPdfMissingPhotoCaptions, checkoutPdfPhotoTarget, encodeCheckoutPdfPhoto, groupCheckoutPdfLines, readCheckoutPdf, yieldCheckoutPdfToBrowser } from "./checkout-pdf-browser";
+
+import { parseCheckoutPmPhotoCards } from "./checkout-pm-pdf-parser";
 
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers(); });
 
@@ -230,5 +232,33 @@ describe("cooperative PDF photo processing", () => {
     vi.stubGlobal("scheduler", { yield: async () => {} });
     await expect(encodeCheckoutPdfPhoto({ width: 10, height: 10, data: new Uint8Array([1, 2, 3]), kind: 2 }, "photo.jpg")).rejects.toThrow("incomplete");
     expect(canvas.width).toBe(0); expect(canvas.height).toBe(0);
+  });
+});
+
+describe("PM photo appendix with the same caption in two columns", () => {
+  const positions=[
+    {text:"Gambar 1",x:38,y:770,width:36},{text:"— Bil. 2: Kebersihan Dinding",x:77,y:770,width:101},
+    {text:"Gambar 2",x:305,y:770,width:36},{text:"— Bil. 3: Kebersihan Siling",x:344,y:770,width:95},
+    {text:"Penemuan: kulat",x:38,y:758,width:63},{text:"Penemuan: kulat",x:305,y:758,width:63},
+    {text:"Sebelum",x:149,y:529,width:31},{text:"Sebelum",x:416,y:529,width:31},
+  ];
+  const left={image:"left",xMin:80,xMax:250,yMin:540,yMax:748};
+  const right={image:"right",xMin:347,xMax:517,yMin:540,yMax:748};
+  it("uses horizontal card boundaries as well as vertical position, independent of image order",()=>{
+    const cards=parseCheckoutPmPhotoCards(positions,595);
+    expect(cards.map(card=>[card.number,card.itemNo,card.xMin,card.xMax])).toEqual([[1,2,38,305],[2,3,305,595]]);
+    const result=checkoutPmPhotoMatches([right,left],cards,positions);
+    expect(result.errors).toEqual([]);
+    expect(result.matches.map(match=>[match.image.image,match.card.itemNo,match.label])).toEqual([["right",3,"before"],["left",2,"before"]]);
+  });
+  it("rejects a missing or duplicate photo instead of borrowing the other column's identical caption",()=>{
+    const cards=parseCheckoutPmPhotoCards(positions,595);
+    expect(checkoutPmPhotoMatches([left],cards,positions).errors.join(" ")).toContain("Gambar 2");
+    expect(checkoutPmPhotoMatches([left,left,right],cards,positions).errors.join(" ")).toContain("cannot be matched safely");
+  });
+  it("flags an inconsistent filename without changing the source room identity",()=>{
+    expect(checkoutPmFilenameMismatch("Sistem Pemeriksaan Bilik B512.pdf","B511")).toEqual({filenameRoom:"B512",pdfRoom:"B511"});
+    expect(checkoutPmFilenameMismatch("Sistem Pemeriksaan Bilik B511.pdf","B511")).toBeUndefined();
+    expect(checkoutPmFilenameMismatch("report.pdf","B511")).toBeUndefined();
   });
 });
