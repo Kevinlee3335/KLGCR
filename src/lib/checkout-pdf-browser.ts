@@ -2,10 +2,11 @@ import {
   parseCheckoutPdfPages,
   parseCheckoutPdfDetailHeading,
   type CheckoutPdfPage,
+  type CheckoutPdfLine,
   type CheckoutPdfParseResult,
 } from "@/lib/checkout-pdf-parser";
 import {
-  isCheckoutPmReportPage, parseCheckoutPmHeader, parseCheckoutPmPhotoCards, checkoutPmItemSourceId,
+  isCheckoutPmReportPage, parseCheckoutPmHeader, parseCheckoutPmPhotoCards, checkoutPmItemSourceId, containsCheckoutDfReportContent,
   type CheckoutPmHeader, type CheckoutPmPhotoCard,
 } from "./checkout-pm-pdf-parser";
 import type { PDFPageProxy } from "pdfjs-dist/types/src/display/api";
@@ -210,6 +211,29 @@ export function checkoutPmPhotoMatches(
   return {matches,errors:[...errors]};
 }
 
+/** PM headers delimit original room checklists. A continuation belongs only to
+ * the immediately preceding header. Keep the full header set so duplicate
+ * rooms/references cannot overwrite evidence from another section. */
+export function checkoutPmPageHeader(lines: readonly CheckoutPdfLine[], pageNumber: number, headers: CheckoutPmHeader[]): CheckoutPmHeader | undefined {
+  const previous = headers[headers.length - 1];
+  const isPm = isCheckoutPmReportPage(lines);
+  const isDf = containsCheckoutDfReportContent(lines) || lines.some(line => Boolean(parseCheckoutPdfDetailHeading(line.text)));
+  if ((isPm && pageNumber !== 1 && !previous) || (isDf && (previous || isPm))) {
+    throw new Error("Do not mix PM and DF reports or place unrelated pages before the first PM room checklist.");
+  }
+  if (!isPm) return previous;
+  const next = parseCheckoutPmHeader(lines);
+  if (!next) throw new Error(`Page ${pageNumber}: the PM room header, inspection date or reference is missing or inconsistent.`);
+  if (headers.some(header => header.blockCode === next.blockCode && header.roomNo === next.roomNo)) {
+    throw new Error(`Page ${pageNumber}: duplicate PM room ${next.roomNo}. Upload one inspection per room in each PDF.`);
+  }
+  if (headers.some(header => header.inspectionId === next.inspectionId)) {
+    throw new Error(`Page ${pageNumber}: duplicate PM inspection reference ${next.inspectionId}.`);
+  }
+  headers.push(next);
+  return next;
+}
+
 /** PM room header is authoritative; a conflicting filename must be acknowledged in review. */
 export function checkoutPmFilenameMismatch(filename: string, headerRoom: string) {
   const rooms = [...new Set([...filename.toUpperCase().matchAll(/(?:^|[^A-Z0-9])([AB][ -]?\d{3,4})(?=$|[^A-Z0-9])/g)].map(match=>match[1].replace(/[ -]/g,"")))];
@@ -358,6 +382,7 @@ export async function readCheckoutPdf(
   const pages: CheckoutPdfPage[] = [];
   const photos = new Map<string, CheckoutPdfPhoto[]>();
   const warnings: string[] = [];
+  const pmHeaders: CheckoutPmHeader[] = [];
   let pmHeader: CheckoutPmHeader | undefined;
   let previousSource: { sourceId: string; evidenceKey?: string; supported: boolean } | undefined;
   let totalPhotoBytes = 0;
@@ -383,11 +408,7 @@ export async function readCheckoutPdf(
         const positions: PdfTextPosition[] = text.items.flatMap(item => "str" in item && item.str.trim()
           ? [{ text: item.str, x: item.transform[4], y: item.transform[5], width: item.width }] : []);
         const lines = groupCheckoutPdfLines(positions);
-        if (isCheckoutPmReportPage(lines)) {
-          if (pmHeader || pageNumber !== 1) throw new Error("Upload one original PM room checklist at a time; do not mix PM and DF reports.");
-          pmHeader = parseCheckoutPmHeader(lines) || undefined;
-          if (!pmHeader) throw new Error("The PM room header, inspection date or reference is missing or inconsistent.");
-        }
+        pmHeader = checkoutPmPageHeader(lines,pageNumber,pmHeaders);
         // A new room's table must not inherit the last detail from the preceding room.
         if (lines.some(line => /REKOD\s+KEROSAKAN\s+BILIK|RINGKASAN\s+MENGIKUT\s+BILIK/i.test(line.text))) previousSource = undefined;
         const viewport = page.getViewport({ scale: 1 });
@@ -460,7 +481,7 @@ export async function readCheckoutPdf(
       throw new Error(`The PDF is incomplete or inconsistent. No forms have been created from this upload. ${details}${parsed.blockingErrors.length > 4 ? " Check the full source report for the remaining mismatches." : ""}`);
     }
     if (!parsed.rooms.length) throw new Error(pmHeader ? "No detailed Not OK findings were found in this PM checklist." : "No Block A/B defect details were found. Upload the UTMSPACE room defect report or original PM checklist including its detailed findings, rather than a summary or scanned image.");
-    const sourceRoomMismatch=pmHeader ? checkoutPmFilenameMismatch(file.name,pmHeader.roomNo) : undefined;
+    const sourceRoomMismatch=pmHeaders.length===1 ? checkoutPmFilenameMismatch(file.name,pmHeaders[0].roomNo) : undefined;
     progress(pdf.numPages, pdf.numPages, "complete", `${parsed.rooms.length} rooms · ${parsed.rooms.reduce((count, room) => count + room.defects.length, 0)} defects · ${totalPhotos} photos ready for review.`, true);
     return {
       ...parsed,

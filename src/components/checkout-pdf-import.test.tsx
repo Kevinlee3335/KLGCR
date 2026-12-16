@@ -702,3 +702,66 @@ it("explicitly confirms a ready room's reinspection using the candidate's exact 
   }
   expect(await screen.findByText("Room reopened for the new inspection. Previous records retained; new work is ready for assignment.", {exact:false})).toBeVisible();
 });
+
+it("keeps review-only source diagnostics visible and does not let English confirmation import them", async () => {
+  const source = report();
+  source.rooms[0].defects = [
+    { ...defect("PM-2026-0405-ITEM-2"), inspectionId:"PM-2026-0405", sourceStatus:"Not OK" },
+    { ...defect("PM-2026-0405-NOTE-1", "A103", false, true), inspectionId:"PM-2026-0405", sourceStatus:"Catatan",
+      originalItem:"Tingkap",originalFinding:"Holder tingkap tiada",description:"Window holder missing",title:"Window holder missing A103",
+      importBlockReason:"Source responsibility requires review." },
+  ];
+  state.read.mockResolvedValue(source);
+  render(<CheckoutPdfImport blocks={[{ id:1, code:"A" }]} />); choose();
+  const create=await screen.findByRole("button",{name:"Create Defect Forms (1 room)"});
+  const blocked=screen.getByLabelText("Defect title PM-2026-0405-NOTE-1").closest("article")!;
+  expect(within(blocked).getByText("Review only — not importable.")).toBeVisible();
+  expect(create).toBeDisabled();
+  fireEvent.change(within(blocked).getByLabelText("English defect description PM-2026-0405-NOTE-1"),{target:{value:"Window holder damaged"}});
+  fireEvent.click(within(blocked).getByLabelText("Check and confirm the English wording for this item."));
+  expect(create).toBeDisabled();
+  expect(state.prepare).not.toHaveBeenCalled();
+  fireEvent.click(within(blocked).getByRole("button",{name:"Delete report PM-2026-0405-NOTE-1 in A103"}));
+  await waitFor(()=>expect(create).toBeEnabled());
+  fireEvent.click(create);
+  await waitFor(()=>expect(state.finish).toHaveBeenCalledOnce());
+  expect(state.finish.mock.calls[0][0].defects.map((item:{sourceId:string})=>item.sourceId)).toEqual(["PM-2026-0405-ITEM-2"]);
+});
+
+it("does not reopen a Ready room using a partially selected PM inspection", async () => {
+  const source=report();
+  source.rooms[0].defects = [2,3].map(ordinal=>({...defect(`PM-2026-0405-ITEM-${ordinal}`, "A103",false),
+    inspectionId:"PM-2026-0405",sourceStatus:"Not OK"}));
+  state.read.mockResolvedValue(source);
+  state.candidate.mockResolvedValue({roomId:"12345678-1234-4234-9234-123456789abc",readyAt:"2026-12-07T03:00:00+00:00",referenceNo:"REF-1234"});
+  render(<CheckoutPdfImport blocks={[{id:1,code:"A"}]}/>); choose();
+  const confirm=await screen.findByLabelText("Reopen A103 for this new inspection.");
+  fireEvent.click(confirm);
+  const create=screen.getByRole("button",{name:"Create Defect Forms (1 room)"});
+  await waitFor(()=>expect(create).toBeEnabled());
+  fireEvent.click(screen.getByRole("button",{name:"Delete report PM-2026-0405-ITEM-3 in A103"}));
+  expect(create).toBeDisabled();
+  expect(state.prepare).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button",{name:"Undo delete report PM-2026-0405-ITEM-3 in A103"}));
+  expect(create).toBeEnabled();
+});
+
+it("checks combined PM existing-room records in bounded batches before enabling a save", async () => {
+  const source=largeReport(9);
+  source.rooms=source.rooms.map((room,index)=>({...room,defects:[{...room.defects[0],sourceId:`PM-2026-${4000+index}-ITEM-1`,inspectionId:`PM-2026-${4000+index}`,sourceStatus:"Not OK"}]}));
+  state.read.mockResolvedValue(source);
+  let inFlight=0, peak=0;
+  state.candidate.mockImplementation(async()=>{
+    peak=Math.max(peak,++inFlight);
+    await new Promise(resolve=>setTimeout(resolve,10));
+    inFlight--;
+    return {candidate:null};
+  });
+  render(<CheckoutPdfImport blocks={[{id:1,code:"A"}]}/>); choose();
+  const create=await screen.findByRole("button",{name:"Create Defect Forms (9 rooms)"});
+  await waitFor(()=>expect(create).toBeEnabled());
+  expect(state.candidate).toHaveBeenCalledTimes(9);
+  expect(peak).toBeGreaterThan(1);
+  expect(peak).toBeLessThanOrEqual(4);
+  expect(state.prepare).not.toHaveBeenCalled();
+});

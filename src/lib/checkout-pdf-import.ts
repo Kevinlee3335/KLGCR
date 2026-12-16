@@ -1,5 +1,7 @@
 import { z } from "zod";
 import { getCheckoutDefectResponsibility } from "./checkout-defect-responsibility";
+import { translateCheckoutPdfFinding } from "./checkout-pdf-parser";
+import { isHousekeepingDefect } from "./checkouts";
 
 export const checkoutPdfPhotoSchema = z.object({
   label: z.enum(["before", "after", "recheck"]),
@@ -22,7 +24,38 @@ export function checkoutPdfReinspectionReport(defects: {
   return { inspectionId: first.inspectionId, reportedDate: first.reportedDate };
 }
 
-export const checkoutPdfRoomSchema = z.object({
+/** Used by the preview and both write actions. An English edit cannot prove
+ * an item's previously unknown ownership or turn an unsupported note into work. */
+export function checkoutPdfSourceBlockReason(blockCode: string, roomNo: string, defect: {
+  sourceId: string; originalItem: string; originalFinding: string; originalAction?: string;
+  description: string; pmSourceResponsibility?: "K-Hotel" | "UTMSPACE"; importBlockReason?: string;
+  conflictingDetails?: { originalItem: string }[];
+}): string | undefined {
+  if (defect.importBlockReason) return defect.importBlockReason;
+  if (!defect.sourceId.startsWith("PM-")) return;
+  if (/-NOTE-/.test(defect.sourceId) && !/^almari berkulat$/i.test(defect.originalFinding.trim().replace(/\s+/g, " "))) {
+    return "This separate PM inspection note has no confirmed item responsibility. Clarify ownership before importing it.";
+  }
+  const printedOwner = defect.originalAction?.match(/(?:^| · )Tanggungjawab \(PM\): (K-Hotel|UTMSPACE)(?:$| · )/)?.[1];
+  if (printedOwner && defect.pmSourceResponsibility && printedOwner !== defect.pmSourceResponsibility) {
+    return "The PM source responsibility is inconsistent. Check the original report before importing it.";
+  }
+  if ((defect.pmSourceResponsibility ?? printedOwner) !== "UTMSPACE") return;
+  const description = canonicalCheckoutPdfDescription(defect.description);
+  const responsibility = getCheckoutDefectResponsibility(blockCode, roomNo, { ...defect, description });
+  if (responsibility.scope === "utmspace_reference") return;
+  // The eleven ordinary cleaning items (and approved cobweb wording) still
+  // take priority, but do not turn a source repair into cleaning by editing it.
+  if (responsibility.scope === "housekeeping") {
+    const translated = translateCheckoutPdfFinding(defect.originalItem, defect.originalFinding, roomNo);
+    if (!translated.needsReview && isHousekeepingDefect({ description: translated.description })) return;
+  }
+  return "PM lists UTMSPACE responsibility, but the approved room/item reference does not establish this as a UTM SPACE reference or ordinary cleaning. Review the original responsibility or exclude this item before import.";
+}
+
+/** Read-only preview can contain blocked source findings and English still
+ * under review. The write schema below separately rejects all such items. */
+export const checkoutPdfRoomPreviewSchema = z.object({
   blockId: z.number().int().positive(),
   blockCode: z.enum(["A", "B"]),
   roomNo: z.string().trim().regex(/^[AB][0-9]{3,4}$/, "A room number such as A103 is required."),
@@ -38,9 +71,19 @@ export const checkoutPdfRoomSchema = z.object({
     originalItem: sourceText.min(1),
     originalFinding: sourceText.min(1),
     originalAction: sourceText.optional(),
+    pmSourceResponsibility: z.enum(["K-Hotel", "UTMSPACE"]).optional(),
+    importBlockReason: sourceText.min(1).optional(),
+    pmCorrectionReference: z.object({
+      sourceId: z.string().regex(/^DF-\d{4}-\d{4,8}$/),
+      reportedDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+      sourceStatus: z.literal("Baru"),
+      pageNumber: z.number().int().min(1).max(250),
+      y: z.number().finite(),
+      pic: z.enum(["K-Hotel", "UTMSPACE"]).optional(),
+    }).optional(),
     sourceStatus: sourceText.min(1),
-    description: sourceText.min(1),
-    title: z.string().trim().min(1).max(240),
+    description: sourceText,
+    title: z.string().trim().max(240),
     reportedDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
     pageNumber: z.number().int().min(1).max(250),
     conflictingDetails: z.array(z.object({
@@ -61,6 +104,21 @@ export const checkoutPdfRoomSchema = z.object({
       context.addIssue({ code: "custom", path: ["defects", index, "inspectionId"],
         message: "The PM finding reference must match its inspection reference." });
     }
+    const correction = defect.pmCorrectionReference;
+    const printedCorrection = defect.conflictingDetails?.find(detail => /^Source DF: DF-\d{4}-\d{4,8} ·/.test(detail.originalAction || ""));
+    if (pm && printedCorrection && !correction) {
+      context.addIssue({ code: "custom", path: ["defects", index, "pmCorrectionReference"],
+        message: "Keep the original PM action register reference with its existing source evidence." });
+    }
+    const sameSource = (left: string, right: string) => left.toLowerCase().replace(/\s+/g, " ").trim() === right.toLowerCase().replace(/\s+/g, " ").trim();
+    if (correction && (!pm || !/-ITEM-/.test(defect.sourceId)
+      || correction.reportedDate !== defect.reportedDate
+      || !defect.conflictingDetails?.some(detail => sameSource(detail.originalItem, defect.originalItem)
+        && sameSource(detail.originalFinding, defect.originalFinding) && detail.sourceStatus === correction.sourceStatus
+        && detail.pageNumber === correction.pageNumber && detail.originalAction?.startsWith(`Source DF: ${correction.sourceId} ·`)))) {
+      context.addIssue({ code: "custom", path: ["defects", index, "pmCorrectionReference"],
+        message: "The PM action register reference must match the original finding, date and source record." });
+    }
   });
   if (room.reinspectRoomId !== undefined || room.reinspectReadyAt !== undefined) {
     if (!room.reinspectRoomId || !room.reinspectReadyAt || !checkoutPdfReinspectionReport(room.defects)) {
@@ -72,9 +130,23 @@ export const checkoutPdfRoomSchema = z.object({
   if (new Set(ids).size !== ids.length) {
     context.addIssue({ code: "custom", path: ["defects"], message: "Duplicate UTMSPACE defect reference in this room." });
   }
+  const correctionIds = room.defects.flatMap(defect => defect.pmCorrectionReference ? [defect.pmCorrectionReference.sourceId] : []);
+  if (new Set(correctionIds).size !== correctionIds.length) {
+    context.addIssue({ code: "custom", path: ["defects"], message: "Duplicate source DF action register reference in this room." });
+  }
   if (room.defects.reduce((count, defect) => count + defect.photos.length, 0) > 20) {
     context.addIssue({ code: "custom", path: ["defects"], message: "Import a maximum of 20 photos for one room." });
   }
+});
+
+export const checkoutPdfRoomSchema = checkoutPdfRoomPreviewSchema.superRefine((room, context) => {
+  room.defects.forEach((defect, index) => {
+    const reason = checkoutPdfSourceBlockReason(room.blockCode, room.roomNo, defect);
+    if (reason) context.addIssue({ code: "custom", path: ["defects", index, "originalItem"], message: reason });
+    if (!defect.description.trim() || !defect.title.trim()) {
+      context.addIssue({ code: "custom", path: ["defects", index, "description"], message: "Every selected defect needs an English title and description." });
+    }
+  });
 }).transform(room => ({
   ...room,
   // Also cover old browser tabs and direct JSON submissions at the server boundary.

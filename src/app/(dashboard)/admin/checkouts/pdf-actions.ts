@@ -7,20 +7,44 @@ import { createClient } from "@/lib/supabase/server";
 import { mapCheckoutPhotos } from "@/lib/checkout-photo-uploads";
 import { isRepairDefect } from "@/lib/checkouts";
 import {
-  canonicalCheckoutPdfRoom, checkoutPdfReinspectionReport, checkoutPdfRoomSchema,
+  canonicalCheckoutPdfRoom, checkoutPdfReinspectionReport, checkoutPdfRoomPreviewSchema, checkoutPdfRoomSchema,
   type CheckoutPdfRoomInput, type CheckoutPdfUploadedPhoto,
 } from "@/lib/checkout-pdf-import";
 import { bulkAssignCheckouts } from "./actions";
 
-type ValidatedPdfRoom = ReturnType<typeof checkoutPdfRoomSchema.parse>;
+type ValidatedPdfRoom = ReturnType<typeof checkoutPdfRoomPreviewSchema.parse>;
 type ReinspectionCandidate = { roomId: string; readyAt: string; referenceNo: string };
-type ReinspectionResult = ReinspectionCandidate | { candidate: null } | { error: string };
+type ReinspectionResult = ReinspectionCandidate | { candidate: null } | { blockedReason: string } | { error: string };
 const mytDate = (date: Date) => new Date(date.getTime() + 8 * 60 * 60 * 1000).toISOString().slice(0, 10);
+
+/** Real DF action register aliases are source evidence, not a second defect.
+ * Block overlapping existing work without changing its saved PM/DF identity. */
+async function checkCorrectionSourceConflicts(db: Awaited<ReturnType<typeof createClient>>, room: ValidatedPdfRoom) {
+  const roomPrefix = `${room.blockCode}:${room.roomNo}:`;
+  const aliases = room.defects.flatMap(defect => defect.pmCorrectionReference ? [defect.pmCorrectionReference.sourceId] : []);
+  const directDfIds = room.defects.filter(defect => defect.sourceId.startsWith("DF-")).map(defect => defect.sourceId);
+  const referenceIds = [...new Set([...aliases, ...directDfIds])];
+  if (!referenceIds.length) return null;
+  const [dfRows, pmRows] = await Promise.all([
+    aliases.length ? db.from("checkout_defects").select("utmspace_source_key").in("utmspace_source_key", aliases.map(id => roomPrefix + id))
+      : Promise.resolve({ data: [], error: null }),
+    db.from("checkout_defects").select("utmspace_source_key").in("utmspace_pdf_source->pmCorrectionReference->>sourceId", referenceIds),
+  ]);
+  const failure = dfRows.error || pmRows.error;
+  if (failure) return { error: failure.message };
+  const existing = new Set(room.defects.map(defect => roomPrefix + defect.sourceId));
+  if (dfRows.data?.length || pmRows.data?.some(defect => !defect.utmspace_source_key || !existing.has(defect.utmspace_source_key))) {
+    return { blockedReason: "An original DF action register reference already has a saved defect record. Existing work must not be created again." };
+  }
+  return null;
+}
 
 /** Read-only preview eligibility. The RPC rechecks the same state under its transaction lock. */
 async function findReinspectionCandidate(db: Awaited<ReturnType<typeof createClient>>, room: ValidatedPdfRoom): Promise<ReinspectionResult> {
   const report = checkoutPdfReinspectionReport(room.defects);
   if (!report) return { candidate: null };
+  const aliasConflict = await checkCorrectionSourceConflicts(db, room);
+  if (aliasConflict) return aliasConflict;
   const { data: imported, error: sourceError } = await db.from("checkout_defects")
     .select("utmspace_source_key").in("utmspace_source_key", room.defects.map(defect => `${room.blockCode}:${room.roomNo}:${defect.sourceId}`));
   if (sourceError) return { error: sourceError.message };
@@ -52,7 +76,9 @@ async function findReinspectionCandidate(db: Awaited<ReturnType<typeof createCli
 
 export async function getCheckoutPdfReinspectionCandidate(input: CheckoutPdfRoomInput): Promise<ReinspectionResult> {
   await requireRole(["admin"]);
-  const validation = checkoutPdfRoomSchema.safeParse(input);
+  // This is only a database lookup. Keep untranslated or review-only source
+  // items visible and defer their import restrictions to both write actions.
+  const validation = checkoutPdfRoomPreviewSchema.safeParse(input);
   if (!validation.success) return { error: validation.error.issues[0]?.message || "Check the PDF room details." };
   const room = validation.data;
   const db = await createClient();
@@ -72,6 +98,8 @@ export async function prepareCheckoutPdfRoom(input: CheckoutPdfRoomInput) {
     .eq("id", room.blockId).eq("code", room.blockCode).maybeSingle();
   if (blockError || !block) return { error: blockError?.message || "Select the matching Block A or B." };
 
+  const aliasConflict = await checkCorrectionSourceConflicts(db, room);
+  if (aliasConflict) return { error: aliasConflict.error || aliasConflict.blockedReason };
   const { data: imported, error: sourceError } = await db.from("checkout_defects")
     .select("utmspace_source_key,checkout_room_id").in("utmspace_source_key", room.defects.map(defect => `${room.blockCode}:${room.roomNo}:${defect.sourceId}`));
   if (sourceError) return { error: sourceError.message };
@@ -91,6 +119,7 @@ export async function prepareCheckoutPdfRoom(input: CheckoutPdfRoomInput) {
   if (room.reinspectRoomId) {
     const candidate = await findReinspectionCandidate(db, room);
     if ("error" in candidate) return candidate;
+    if ("blockedReason" in candidate) return { error: candidate.blockedReason };
     if (!("roomId" in candidate) || candidate.roomId !== room.reinspectRoomId || candidate.readyAt !== room.reinspectReadyAt) {
       return { error: "The reviewed Ready room changed or is no longer eligible. Refresh and confirm reinspection again." };
     }
@@ -134,6 +163,8 @@ export async function finishCheckoutPdfRoom(input: CheckoutPdfRoomInput, importI
     return { error: "All PDF photos must finish uploading to their matching defect before this room is saved." };
   }
   const db = await createClient();
+  const aliasConflict = await checkCorrectionSourceConflicts(db, validation.data);
+  if (aliasConflict) return { error: aliasConflict.error || aliasConflict.blockedReason };
   const { data, error } = await db.rpc("import_checkout_pdf_room", {
     p_room: validation.data, p_import_id: importId, p_photos: paths,
   });

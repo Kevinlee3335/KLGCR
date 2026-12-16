@@ -198,3 +198,33 @@ describe("saved PDF defect titles", () => {
     expect(checkoutPdfPhotoCaption({ kind: "inspection", utmspace_pdf_source: { title: " ", label: "after" } })).toBe("After (UTMSPACE report)");
   });
 });
+
+describe("bulk PM review boundaries", () => {
+  const pm = () => {
+    const original = room();
+    return { ...original, defects: [{ ...original.defects[0], sourceId: "PM-2026-0405-ITEM-5", inspectionId: "PM-2026-0405",
+      originalItem: "Meja", originalFinding: "Rosak", originalAction: "Tanggungjawab (PM): UTMSPACE",
+      pmSourceResponsibility: "UTMSPACE" as const, title: "Table damaged A103", description: "Table damaged" }] };
+  };
+  it("blocks unproved UTM SPACE repairs even after an English edit or dropped responsibility field", () => {
+    const value = pm(), defect = value.defects[0];
+    expect(checkoutPdfRoomSchema.safeParse(value).success).toBe(false);
+    expect(checkoutPdfRoomSchema.safeParse({ ...value, defects: [{ ...defect, description: "Table dirty" }] }).success).toBe(false);
+    expect(checkoutPdfRoomSchema.safeParse({ ...value, defects: [{ ...defect, pmSourceResponsibility: undefined }] }).success).toBe(false);
+    expect(checkoutPdfRoomSchema.safeParse({ ...value, defects: [{ ...defect, pmSourceResponsibility: "K-Hotel" }] }).success).toBe(false);
+  });
+  it("preserves proven UTM references, exact ordinary cleaning and independent source ownership", () => {
+    const value = pm(), defect = value.defects[0];
+    const catalogue = checkoutPdfRoomSchema.parse({ ...value, defects: [{ ...defect, originalItem: "Almari", originalFinding: "Kulat", description: "Wardrobe moldy" }] });
+    expect(catalogue.defects[0]).toMatchObject({ work_scope: "utmspace_reference", pmSourceResponsibility:"UTMSPACE" });
+    const clean = checkoutPdfRoomSchema.parse({ ...value, defects: [{ ...defect, originalFinding: "Kotor", description: "Table dirty" }] });
+    expect(clean.defects[0]).toMatchObject({ work_scope: "housekeeping", pmSourceResponsibility: "UTMSPACE" });
+  });
+  it("rejects unconfirmed source notes even without their diagnostic flag", () => {
+    const value = pm();
+    const item = { ...value.defects[0], sourceId: "PM-2026-0405-NOTE-1", originalFinding: "Holder tingkap tiada",
+      originalItem: "Tingkap", description: "Window holder missing", title: "Window holder missing A103", importBlockReason: "Review only" };
+    expect(checkoutPdfRoomSchema.safeParse({ ...value, defects: [item] }).success).toBe(false);
+    expect(checkoutPdfRoomSchema.safeParse({ ...value, defects: [{ ...item, importBlockReason: undefined }] }).success).toBe(false);
+  });
+});

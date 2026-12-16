@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { checkoutPmPhotoMatches, checkoutPmFilenameMismatch, checkoutPdfImageBoxes, checkoutPdfMissingPhotoCaptions, checkoutPdfPhotoTarget, encodeCheckoutPdfPhoto, groupCheckoutPdfLines, readCheckoutPdf, yieldCheckoutPdfToBrowser } from "./checkout-pdf-browser";
+import { checkoutPmPhotoMatches, checkoutPmPageHeader, checkoutPmFilenameMismatch, checkoutPdfImageBoxes, checkoutPdfMissingPhotoCaptions, checkoutPdfPhotoTarget, encodeCheckoutPdfPhoto, groupCheckoutPdfLines, readCheckoutPdf, yieldCheckoutPdfToBrowser } from "./checkout-pdf-browser";
 
 import { parseCheckoutPmPhotoCards } from "./checkout-pm-pdf-parser";
 
@@ -260,5 +260,36 @@ describe("PM photo appendix with the same caption in two columns", () => {
     expect(checkoutPmFilenameMismatch("Sistem Pemeriksaan Bilik B512.pdf","B511")).toEqual({filenameRoom:"B512",pdfRoom:"B511"});
     expect(checkoutPmFilenameMismatch("Sistem Pemeriksaan Bilik B511.pdf","B511")).toBeUndefined();
     expect(checkoutPmFilenameMismatch("report.pdf","B511")).toBeUndefined();
+  });
+});
+
+describe("batch PM room header boundaries", () => {
+  const header = (room:string, reference:string) => [
+    "CHECKLIST PREVENTIVE MAINTENANCE BILIK ASRAMA",
+    `Blok / Bangunan Blok ${room[0]} Aras ${room[1]}`,
+    `No. Bilik ${room} Kapasiti 2`,
+    `No. Rujukan ${reference}`,
+    "Tarikh Pemeriksaan 15/12/2026",
+  ].map((text,index)=>({text,x:30,y:800-index*15}));
+  it("resets to the next original room on its header and keeps continuation pages room-scoped",()=>{
+    const list: import("./checkout-pm-pdf-parser").CheckoutPmHeader[]=[];
+    expect(checkoutPmPageHeader(header("A108","PM-2026-0492"),1,list)?.roomNo).toBe("A108");
+    expect(checkoutPmPageHeader(header("A220","PM-2026-0491"),2,list)?.roomNo).toBe("A220");
+    expect(checkoutPmPageHeader([],3,list)?.roomNo).toBe("A220");
+    expect(checkoutPmPageHeader(header("A430","PM-2026-0471"),6,list)?.roomNo).toBe("A430");
+    expect(list.map(item=>item.inspectionId)).toEqual(["PM-2026-0492","PM-2026-0491","PM-2026-0471"]);
+  });
+  it("fails closed on duplicate rooms or inspection references",()=>{
+    const list: import("./checkout-pm-pdf-parser").CheckoutPmHeader[]=[];
+    checkoutPmPageHeader(header("A108","PM-2026-0492"),1,list);
+    expect(()=>checkoutPmPageHeader(header("A108","PM-2026-0493"),2,list)).toThrow(/duplicate PM room/);
+    expect(()=>checkoutPmPageHeader(header("A220","PM-2026-0492"),2,list)).toThrow(/duplicate PM inspection/);
+  });
+  it("rejects mixed full DF and PM layouts, including leading unrelated pages",()=>{
+    const df=[{text:"REKOD KEROSAKAN BILIK",x:30,y:800}];
+    expect(()=>checkoutPmPageHeader(header("A108","PM-2026-0492"),2,[])).toThrow(/Do not mix/);
+    const list: import("./checkout-pm-pdf-parser").CheckoutPmHeader[]=[];
+    checkoutPmPageHeader(header("A108","PM-2026-0492"),1,list);
+    expect(()=>checkoutPmPageHeader(df,2,list)).toThrow(/Do not mix/);
   });
 });

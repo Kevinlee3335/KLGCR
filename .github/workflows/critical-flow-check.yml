@@ -162,6 +162,9 @@ jobs:
             src/lib/checkout-statistics.database.test.ts \
             src/lib/checkout-cobweb-correction.database.test.ts \
             src/lib/checkout-pdf-parser.test.ts \
+            src/lib/checkout-pdf-browser.test.ts \
+            src/components/checkout-pdf-import.test.tsx \
+            src/lib/checkout-pdf-actions.test.ts \
             src/lib/checkout-pdf-import.test.ts \
             src/lib/checkout-pdf-import.database.test.ts \
             src/lib/checkout-workflow.test.ts \
