@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { FileText, LoaderCircle, Trash2, Undo2, Upload, X } from "lucide-react";
+import { Download, FileText, LoaderCircle, Trash2, Undo2, Upload, X } from "lucide-react";
 import { prepareCheckoutPdfRoom, finishCheckoutPdfRoom, getCheckoutPdfReinspectionCandidate } from "@/app/(dashboard)/admin/checkouts/pdf-actions";
 import { canonicalCheckoutPdfDescription, checkoutPdfGeneratedTitle, checkoutPdfSourceBlockReason, isCheckoutPdfPlaceholderTitle, type CheckoutPdfRoomInput } from "@/lib/checkout-pdf-import";
 import type { CheckoutPdfBrowserResult, CheckoutPdfPhoto } from "@/lib/checkout-pdf-browser";
@@ -11,6 +11,7 @@ import { CHECKOUT_PHOTO_UPLOAD_CONCURRENCY, mapCheckoutPhotos } from "@/lib/chec
 import { createClient } from "@/lib/supabase/client";
 import { isHousekeepingDefect, isRepairDefect } from "@/lib/checkouts";
 import { getCheckoutDefectResponsibility } from "@/lib/checkout-defect-responsibility";
+import { getCheckoutPdfPendingSummary, isCheckoutPdfConfirmedSavedOutcome } from "@/lib/checkout-pdf-pending-summary";
 import { CheckoutFurnitureOwner } from "./checkout-furniture-owner";
 import styles from "./checkout-pdf-import.module.css";
 
@@ -62,6 +63,9 @@ function PhotoDialog({ photo, title, onClose }: { photo: CheckoutPdfPhoto; title
 export function CheckoutPdfImport({ blocks }: { blocks: { id: number; code: string }[] }) {
   const router = useRouter();
   const fileInput = useRef<HTMLInputElement>(null);
+  const sourceFile = useRef<File | null>(null);
+  const downloadUrls = useRef(new Set<string>());
+  const mounted = useRef(false);
   const readController = useRef<AbortController | null>(null);
   const readSequence = useRef(0);
   // Parser titles are generated. Only an explicit meaningful title edit opts out
@@ -79,6 +83,11 @@ export function CheckoutPdfImport({ blocks }: { blocks: { id: number; code: stri
   const [existingSourceConflicts, setExistingSourceConflicts] = useState<Record<string, string>>({});
   const [excludedDefects, setExcludedDefects] = useState<Set<string>>(new Set());
   const [outcomes, setOutcomes] = useState<Record<string, Outcome>>({});
+  const [failedByRoom, setFailedByRoom] = useState<Record<string, string>>({});
+  const [uncertainSaveRooms, setUncertainSaveRooms] = useState(new Set<string>());
+  const [submissionAttempted, setSubmissionAttempted] = useState(false);
+  const [exporting, setExporting] = useState(false);
+  const [exportError, setExportError] = useState("");
   const [reading, setReading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [progress, setProgress] = useState("");
@@ -86,7 +95,16 @@ export function CheckoutPdfImport({ blocks }: { blocks: { id: number; code: stri
   const [zoom, setZoom] = useState<{ photo: CheckoutPdfPhoto; title: string } | null>(null);
   const blockIds = useMemo(() => new Map(blocks.map(block => [block.code.replace(/^block\s*/i, "").trim().toUpperCase(), block.id])), [blocks]);
 
-  useEffect(() => () => readController.current?.abort(), []);
+  useEffect(() => {
+    mounted.current = true;
+    const urls = downloadUrls.current;
+    return () => {
+      mounted.current = false;
+      readController.current?.abort();
+      for (const url of urls) URL.revokeObjectURL(url);
+      urls.clear();
+    };
+  }, []);
   const importableRooms = parsed?.rooms.map(room => ({ ...room, defects: scopeDefects(room).filter(defect => !excludedDefects.has(defectKey(room, defect.sourceId))) })).filter(room => room.defects.length > 0) || [];
   const chosen = importableRooms.filter(room => selected.has(roomKey(room)));
   const pending = chosen.filter(room => !outcomes[roomKey(room)]);
@@ -101,13 +119,71 @@ export function CheckoutPdfImport({ blocks }: { blocks: { id: number; code: stri
   const created = Object.values(outcomes).filter(outcome => outcome.created).length;
   const reopened = Object.values(outcomes).filter(outcome => outcome.reopened).length;
   const skipped = Object.values(outcomes).filter(outcome => !outcome.created).length;
-  const busy = reading || saving || checkingReinspection;
+  const busy = reading || saving || checkingReinspection || exporting;
   const reinspectionNeedsConfirmation = pending.some(room => reinspectionCandidates[roomKey(room)] && !reinspectionConfirmed.has(roomKey(room)));
   const partialReinspection = pending.some(room => reinspectionCandidates[roomKey(room)] && parsed?.rooms.find(original => roomKey(original) === roomKey(room))?.defects.length !== room.defects.length);
   const sourceRoomNeedsConfirmation = Boolean(parsed?.sourceRoomMismatch && !confirmedSourceRoom);
   const blockingErrors = parsed
     ? Array.isArray(parsed.blockingErrors) ? parsed.blockingErrors : ["The PDF check could not be confirmed. Read the report again."]
     : [];
+  const summary = parsed && submissionAttempted ? getCheckoutPdfPendingSummary({
+    rooms: parsed.rooms, outcomes, selected, excludedDefects, checkedEnglish, existingSourceConflicts,
+    reinspectionCandidates, reinspectionConfirmed, blockingErrors, reinspectionError,
+    sourceRoomNeedsConfirmation, failedByRoom, uncertainSaveRooms,
+  }) : null;
+  const roomsNeedingReview = summary ? summary.pendingRooms.length + summary.partialRooms.length : 0;
+  const safeDownloadRooms = summary?.downloadableRooms.filter(room => parsed?.roomPages?.[room.key]?.length) || [];
+  const unsafeDownloadRooms = summary?.pendingRooms.filter(room => !safeDownloadRooms.some(safe => safe.key === room.key)) || [];
+
+  useEffect(() => {
+    if (!submissionAttempted || !roomsNeedingReview) return;
+    const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ""; };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [submissionAttempted, roomsNeedingReview]);
+
+  function chooseNewFile() {
+    if (roomsNeedingReview && !window.confirm("This PDF still has rooms or findings to review. Download the remaining report first if needed. Replacing this preview clears its review list; saved rooms are retained. Continue?")) return;
+    if (fileInput.current) fileInput.current.value = "";
+    fileInput.current?.click();
+  }
+
+  function downloadPdf(blob: Blob, filename: string) {
+    const url = URL.createObjectURL(blob);
+    downloadUrls.current.add(url);
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = filename;
+    document.body.append(anchor);
+    try { anchor.click(); } finally { anchor.remove(); }
+    // Let the browser finish accepting the Blob before releasing it.
+    window.setTimeout(() => {
+      if (downloadUrls.current.delete(url)) URL.revokeObjectURL(url);
+    }, 60_000);
+  }
+
+  async function downloadPendingPdf() {
+    if (busy || !parsed?.roomPages || !sourceFile.current || !safeDownloadRooms.length) return;
+    setExporting(true); setExportError("");
+    const file = sourceFile.current;
+    const sequence = readSequence.current;
+    const current = () => mounted.current && sourceFile.current === file && readSequence.current === sequence;
+    try {
+      const { createCheckoutPendingPdf } = await import("@/lib/checkout-pdf-pending");
+      const blob = await createCheckoutPendingPdf(file, parsed.roomPages, safeDownloadRooms.map(room => room.key));
+      if (current()) downloadPdf(blob, file.name.replace(/\.pdf$/i, "") + "_Pending_Rooms.pdf");
+    } catch (cause) {
+      if (current()) setExportError(cause instanceof Error ? cause.message : "Unable to create the pending rooms PDF.");
+    } finally {
+      if (current()) setExporting(false);
+    }
+  }
+
+  function downloadOriginalForReview() {
+    const file = sourceFile.current;
+    if (busy || !file) return;
+    downloadPdf(file, file.name.replace(/\.pdf$/i, "") + "_Original_Review_Only.pdf");
+  }
 
   function cancelRead() {
     readSequence.current++;
@@ -118,12 +194,14 @@ export function CheckoutPdfImport({ blocks }: { blocks: { id: number; code: stri
   }
 
   async function selectFile(file?: File) {
-    if (!file || saving) return;
+    if (!file || saving || exporting) return;
     readController.current?.abort();
     const sequence = ++readSequence.current;
     const controller = new AbortController();
     readController.current = controller;
     customTitles.current.clear();
+    sourceFile.current = null;
+    setSubmissionAttempted(false); setFailedByRoom({}); setUncertainSaveRooms(new Set()); setExportError("");
     setParsed(null); setConfirmedSourceRoom(false); setReinspectionCandidates({}); setReinspectionConfirmed(new Set()); setCheckingReinspection(false); setReinspectionError(""); setExistingSourceConflicts({}); setSelected(new Set()); setExpandedRooms(new Set()); setCheckedEnglish(new Set()); setExcludedDefects(new Set()); setOutcomes({}); setError(""); setZoom(null);
     if (!/\.pdf$/i.test(file.name) || file.size === 0 || file.size > MAX_CHECKOUT_PDF_BYTES) {
       setError(`Choose a PDF report up to ${MAX_CHECKOUT_PDF_MB} MB.`);
@@ -138,6 +216,7 @@ export function CheckoutPdfImport({ blocks }: { blocks: { id: number; code: stri
       }, controller.signal);
       if (sequence !== readSequence.current) return;
       if (!result.rooms.length && !result.blockingErrors?.length) throw new Error("No Block A or B rooms with defect details were found. Upload the original UTMSPACE PDF report.");
+      sourceFile.current = file;
       setParsed(result);
       setSelected(new Set(result.rooms.map(roomKey)));
       setExpandedRooms(new Set(result.rooms.length ? [roomKey(result.rooms[0])] : []));
@@ -252,13 +331,21 @@ export function CheckoutPdfImport({ blocks }: { blocks: { id: number; code: stri
 
   async function saveRooms() {
     if (!parsed || busy || !pending.length || sourceBlocked || partialReinspection || reviewNeeded || invalidEnglish || oversizedRooms.length || blockingErrors.length || sourceRoomNeedsConfirmation || reinspectionNeedsConfirmation || reinspectionError) return;
-    setSaving(true); setError("");
+    setSaving(true); setError(""); setExportError("");
     let changed = false;
-    let totalCreated = created;
+    let activeRoomKey: string | undefined;
+    function clearSaveUncertainty(key: string, outcome: Outcome) {
+      if (!isCheckoutPdfConfirmedSavedOutcome(outcome)) return;
+      setUncertainSaveRooms(current => {
+        if (!current.has(key)) return current;
+        const next = new Set(current); next.delete(key); return next;
+      });
+    }
     try {
       // Validate every selected room before saving the first one.
       const { checkoutPdfRoomSchema } = await import("@/lib/checkout-pdf-import");
       const inputs = pending.map(room => {
+        activeRoomKey = roomKey(room);
         const result = checkoutPdfRoomSchema.safeParse(makeInput(room));
         if (!result.success) {
           const issue = result.error.issues[0];
@@ -270,12 +357,19 @@ export function CheckoutPdfImport({ blocks }: { blocks: { id: number; code: stri
       });
       for (let index = 0; index < inputs.length; index++) {
         const { room, input } = inputs[index];
+        activeRoomKey = roomKey(room);
+        setFailedByRoom(current => {
+          if (!(roomKey(room) in current)) return current;
+          const next = { ...current }; delete next[roomKey(room)]; return next;
+        });
         const roomProgress = `room ${index + 1} of ${inputs.length} remaining`;
         setProgress(`Preparing ${room.roomNo} · ${roomProgress}…`);
         const prepared = await prepareCheckoutPdfRoom(input);
         if ("error" in prepared) throw new Error(`${room.roomNo}: ${prepared.error}`);
         if ("skipped" in prepared) {
-          setOutcomes(current => ({ ...current, [roomKey(room)]: { created: false, roomId: prepared.roomId, reason: prepared.reason } }));
+          const outcome = { created: false, roomId: prepared.roomId, reason: prepared.reason };
+          clearSaveUncertainty(roomKey(room), outcome);
+          setOutcomes(current => ({ ...current, [roomKey(room)]: outcome }));
           continue;
         }
         const expectedPhotos = room.defects.reduce((count, defect) => count + defect.photos.length, 0);
@@ -293,17 +387,24 @@ export function CheckoutPdfImport({ blocks }: { blocks: { id: number; code: stri
           return { path: upload.path, sourceId: upload.sourceId, photoIndex: upload.photoIndex };
         });
         setProgress(`Saving ${room.roomNo} with its defect photos · ${roomProgress}…`);
+        // A lost save response may still have committed on the server. Until an
+        // exact successful outcome is returned, the original is review only.
+        setUncertainSaveRooms(current => new Set(current).add(roomKey(room)));
         const result = await finishCheckoutPdfRoom(input, prepared.importId, paths);
         if ("error" in result) throw new Error(`${room.roomNo}: ${result.error}`);
         changed ||= result.created;
-        if (result.created) totalCreated++;
+        clearSaveUncertainty(roomKey(room), result);
         setOutcomes(current => ({ ...current, [roomKey(room)]: result }));
       }
-      setProgress(totalCreated ? "Selected rooms have been checked. New inspection work is ready for assignment below." : "All selected rooms already have saved records. No new Defect Forms were created.");
+      setProgress("Selected rooms were checked. See the import results and remaining review below.");
     } catch (cause) {
+      const message = cause instanceof Error ? cause.message : "Unable to finish the import. Retry the remaining rooms.";
+      const failedKey = activeRoomKey;
+      if (failedKey) setFailedByRoom(current => ({ ...current, [failedKey]: message }));
       setProgress("");
-      setError(cause instanceof Error ? cause.message : "Unable to finish the import. Retry the remaining rooms.");
+      setError(message);
     } finally {
+      setSubmissionAttempted(true);
       setSaving(false);
       if (changed) router.refresh();
     }
@@ -312,7 +413,7 @@ export function CheckoutPdfImport({ blocks }: { blocks: { id: number; code: stri
   return <section className={`panel checkout-create ${styles.panel}`} aria-labelledby="checkout-pdf-title">
     <div className={styles.head}>
       <div><p className={styles.eyebrow}>UTMSPACE report</p><h3 id="checkout-pdf-title">Upload PDF · Create Defect Forms</h3><p>Review room numbers, English descriptions and photos, then create the selected rooms. Rooms with only Fan, Toilet, Floor, WC, Sink, Curtain, Floor trap, Table, Door, Wardrobe or Bed dirty go directly to Assign Cleaner; other defects follow maintenance.</p></div>
-      <button type="button" className="button" disabled={busy} onClick={() => { if (fileInput.current) fileInput.current.value = ""; fileInput.current?.click(); }}><Upload size={18}/>Upload PDF</button>
+      <button type="button" className="button" disabled={busy} onClick={chooseNewFile}><Upload size={18}/>Upload PDF</button>
     </div>
     <input ref={fileInput} className={styles.fileInput} type="file" accept=".pdf,application/pdf" aria-label="UTMSPACE PDF report" disabled={busy} onChange={event => void selectFile(event.target.files?.[0])}/>
     {!parsed && !reading && <p className={styles.hint}><FileText size={18}/>Original UTMSPACE defect reports or PM checklists · Block A &amp; B · PDF up to {MAX_CHECKOUT_PDF_MB} MB</p>}
@@ -368,7 +469,7 @@ export function CheckoutPdfImport({ blocks }: { blocks: { id: number; code: stri
         </details>;
       })}</div>
       <div className={styles.footer}>
-        {(created > 0 || skipped > 0) && <p role="status">{created - reopened} room{created - reopened === 1 ? "" : "s"} created{reopened > 0 ? ` · ${reopened} room${reopened === 1 ? "" : "s"} reopened` : ""}{skipped ? ` · ${skipped} existing room${skipped === 1 ? "" : "s"} skipped` : ""}. {pending.length ? "Retry saves only the remaining rooms." : created ? "New inspection work is ready for assignment." : "Existing records and their progress were retained."}</p>}
+        {(created > 0 || skipped > 0) && <p role="status">{created - reopened} room{created - reopened === 1 ? "" : "s"} created{reopened > 0 ? ` · ${reopened} room${reopened === 1 ? "" : "s"} reopened` : ""}{skipped ? ` · ${skipped} existing room${skipped === 1 ? "" : "s"} skipped` : ""}. {pending.length ? "Retry saves only the remaining selected rooms." : created ? "New inspection work is ready for assignment." : "Check the verification summary for skipped source records."}</p>}
         {sourceBlocked && <p className={styles.hint} role="alert">Selected source findings or existing references require review. Remove review-only items or deselect affected rooms before creating forms.</p>}
         {partialReinspection && <p className={styles.hint}>A Ready room requires the complete new inspection; restore removed findings or deselect that room.</p>}
         {reinspectionNeedsConfirmation && <p className={styles.hint}>Confirm reopening each existing Ready room before creating the new inspection work.</p>}
@@ -377,6 +478,51 @@ export function CheckoutPdfImport({ blocks }: { blocks: { id: number; code: stri
         {oversizedRooms.length > 0 && <p className={styles.hint}>Select a smaller report for {oversizedRooms.map(room => room.roomNo).join(", ")}. Each room supports up to 50 defects and 20 photos.</p>}
         <button type="button" className="button" disabled={busy || !pending.length || sourceBlocked || partialReinspection || reviewNeeded || invalidEnglish || oversizedRooms.length > 0 || blockingErrors.length > 0 || sourceRoomNeedsConfirmation || reinspectionNeedsConfirmation || Boolean(reinspectionError)} onClick={() => void saveRooms()}>{saving ? <><LoaderCircle size={18} className={styles.spin}/>Creating Defect Forms…</> : `Create Defect Forms (${pending.length} room${pending.length === 1 ? "" : "s"})`}</button>
       </div>
+      {summary && !saving && <section className={styles.verifySummary} aria-labelledby="checkout-pdf-verify-title">
+        <div className={styles.verifyHeading}>
+          <div><h4 id="checkout-pdf-verify-title">Import results · Verification</h4><p>{summary.totalRooms} rooms in this report · {summary.completeRooms.length} fully verified for import</p><p>This upload only; verification here does not indicate repair or cleaning completion.</p></div>
+          <div className={roomsNeedingReview ? styles.reviewTotal : styles.reviewComplete} role="status"><strong>{roomsNeedingReview}</strong><span>Rooms needing review</span></div>
+        </div>
+        <div className={styles.verifyMetrics} aria-label="Import verification totals">
+          <div aria-label="New rooms"><strong>{summary.createdRooms.length}</strong><span>Created</span></div>
+          <div aria-label="Reopened rooms"><strong>{summary.reopenedRooms.length}</strong><span>Reopened</span></div>
+          <div aria-label="Previously saved rooms"><strong>{summary.alreadySavedRooms.length}</strong><span>Already saved</span></div>
+          <div aria-label="Rooms not imported"><strong>{summary.pendingRooms.length}</strong><span>Not imported</span></div>
+          <div aria-label="Partially imported rooms"><strong>{summary.partialRooms.length}</strong><span>Partially imported</span></div>
+        </div>
+        {summary.pendingRooms.length > 0 && <div className={styles.reviewGroup} aria-label="Rooms not imported list">
+          <h5>Not imported ({summary.pendingRooms.length} room{summary.pendingRooms.length === 1 ? "" : "s"})</h5>
+          <p className={styles.verifyHelp}>No complete source save was confirmed for these rooms in this upload.</p>
+          <ul className={styles.reviewList}>{summary.pendingRooms.map(room => <li key={room.key}>
+            <strong>Block {room.blockCode} · {room.roomNo}</strong><span>Review: {room.reasons.join(" · ")}</span>
+            {room.outcome?.roomId && <a href={`/admin/checkouts/${room.outcome.roomId}`}>Open existing room</a>}
+          </li>)}</ul>
+        </div>}
+        {summary.partialRooms.length > 0 && <div className={styles.reviewGroup} aria-label="Partially imported rooms list">
+          <h5>Partially imported ({summary.partialRooms.length} room{summary.partialRooms.length === 1 ? "" : "s"} · {summary.partialItemCount} finding{summary.partialItemCount === 1 ? "" : "s"} to review)</h5>
+          <p className={styles.verifyHelp}>These rooms already have saved findings. Review only the remaining items. Their full original pages are excluded from the pending rooms PDF to avoid repeating saved records.</p>
+          <ul className={styles.reviewList}>{summary.partialRooms.map(room => <li key={room.key}>
+            <strong>Block {room.blockCode} · {room.roomNo}</strong><span>Review: {room.reasons.join(" · ")}</span>
+            <ul>{room.pendingItems.map(item => <li key={item.sourceId}><strong>{item.sourceId}</strong> · {item.title}<span>{item.reason}</span></li>)}</ul>
+            {room.outcome?.roomId && <a href={`/admin/checkouts/${room.outcome.roomId}`}>Open saved room</a>}
+          </li>)}</ul>
+        </div>}
+        {parsed.skippedRooms.length > 0 && <div className={styles.reviewGroup}>
+          <h5>Skipped from source report ({parsed.skippedRooms.length})</h5>
+          <p className={styles.verifyHelp}>Outside the supported room import; not included in the A/B verification totals.</p>
+          <ul className={styles.reviewList}>{parsed.skippedRooms.map((room, index) => <li key={`${room.blockCode}:${room.roomNo}:${index}`}><strong>Block {room.blockCode} · {room.roomNo}</strong><span>{room.reason}</span></li>)}</ul>
+        </div>}
+        {roomsNeedingReview > 0 ? <div className={styles.exportActions}>
+          {safeDownloadRooms.length > 0 && <>
+            <button type="button" className="button" disabled={busy} onClick={() => void downloadPendingPdf()}>{exporting ? <><LoaderCircle size={18} className={styles.spin}/>Preparing PDF…</> : <><Download size={18}/>Download pending rooms PDF ({safeDownloadRooms.length} room{safeDownloadRooms.length === 1 ? "" : "s"})</>}</button>
+            <p className={styles.verifyHelp}>Complete original PDF pages, including their original photos: {safeDownloadRooms.map(room => room.roomNo).join(", ")}. The download does not create any Defect Forms.</p>
+          </>}
+          {unsafeDownloadRooms.length > 0 && <p className={styles.verifyHelp}>A safe room-only PDF cannot be isolated or verified for {unsafeDownloadRooms.map(room => room.roomNo).join(", ")}. Their pages may include earlier saved records or other rooms. Use the original report for review instead.</p>}
+          {(unsafeDownloadRooms.length > 0 || summary.partialRooms.length > 0 || exportError) && sourceFile.current && <button type="button" className="button secondary" disabled={busy} onClick={downloadOriginalForReview}><Download size={18}/>Download original report (review only)</button>}
+          {exportError && <p className={styles.error} role="status">Pending PDF could not be prepared: {exportError}. The original report is still available for review.</p>}
+          <p className={styles.verifyHelp}>Review or download these outstanding records before opening another PDF or leaving this page. This review list is available in the current preview only; saved Defect Forms are retained.</p>
+        </div> : <p className={styles.verifyHelp}>No outstanding room findings in this supported report. Downloads are not needed.</p>}
+      </section>}
     </>}
     {saving && <p className={styles.progress} role="status"><LoaderCircle size={20} className={styles.spin}/>{progress}</p>}
     {!reading && !saving && progress && <p className={styles.hint} role="status">{progress}</p>}

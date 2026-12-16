@@ -163,6 +163,8 @@ jobs:
             src/lib/checkout-cobweb-correction.database.test.ts \
             src/lib/checkout-pdf-parser.test.ts \
             src/lib/checkout-pdf-browser.test.ts \
+            src/lib/checkout-pdf-pending.test.ts \
+            src/lib/checkout-pdf-pending-summary.test.ts \
             src/components/checkout-pdf-import.test.tsx \
             src/lib/checkout-pdf-actions.test.ts \
             src/lib/checkout-pdf-import.test.ts \
