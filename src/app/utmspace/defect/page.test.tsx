@@ -1,8 +1,9 @@
 import { render,screen,within } from "@testing-library/react";
 import { beforeEach,describe,expect,it,vi } from "vitest";
-const mocks=vi.hoisted(()=>({requireRole:vi.fn(),rpc:vi.fn()}));
+const mocks=vi.hoisted(()=>({requireRole:vi.fn(),rpc:vi.fn(),loadPhotos:vi.fn()}));
 vi.mock("@/lib/auth",()=>({requireRole:mocks.requireRole}));
 vi.mock("@/lib/supabase/server",()=>({createClient:()=>({rpc:mocks.rpc})}));
+vi.mock("@/lib/utmspace-photos",()=>({loadUtmspaceDefectPhotos:mocks.loadPhotos}));
 import Page from "./page";
 
 const complaintNo="KLGCR-CMP-2026-0001",jobNo="KLGCR-JOB-2026-0412";
@@ -13,7 +14,9 @@ const data={...job,kind:"job",submitted_at:null,linked_complaint:{...complaint,r
 const params={kind:"job",reference:jobNo,context:"maintenance_jobs"};
 const page=(param:Record<string,string|string[]|undefined>=params)=>Page({searchParams:Promise.resolve(param)});
 
-beforeEach(()=>{vi.resetAllMocks();mocks.requireRole.mockResolvedValue({});});
+const submittedPhoto={id:"original-1",reference:complaintNo,jobReference:null,createdAt:null,completionAt:null,caption:null,kind:"original",display:"link",url:"/api/utmspace/photo?scope=defect&kind=job&reference=KLGCR-JOB-2026-0412&context=maintenance_jobs&id=original-KLGCR-CMP-2026-0001"};
+const completionPhoto={id:"completion-1",reference:jobNo,jobReference:jobNo,createdAt:time,completionAt:null,caption:null,kind:"completion",display:"image",url:"/api/utmspace/photo?scope=defect&kind=job&reference=KLGCR-JOB-2026-0412&context=maintenance_jobs&id=12345678-1234-1234-1234-123456789abc"};
+beforeEach(()=>{vi.resetAllMocks();mocks.requireRole.mockResolvedValue({});mocks.loadPhotos.mockResolvedValue([]);});
 
 describe("UTMSPACE read-only Defect Form",()=>{
   it("shows the exact job without duplicate lower Progress or Related complaint panels, with no mutation controls or internal links",async()=>{
@@ -196,6 +199,7 @@ describe("UTMSPACE read-only Defect Form",()=>{
   it.each([{...params,block:"D"},{...params,reference:"A326"},{...params,context:"new_complaints"},{...params,from:"https://example.com"},{...params,reference:[jobNo,jobNo]}])("rejects crafted invalid route %j",async selection=>{
     render(await page(selection));
     expect(mocks.rpc).not.toHaveBeenCalled();
+    expect(mocks.loadPhotos).not.toHaveBeenCalled();
     expect(screen.getByRole("alert")).toHaveTextContent("Invalid defect selection");
   });
   it.each([null,{...data,reference:"KLGCR-JOB-2026-0413"},{...data,block:"D",location:"D326"}])("never displays a mismatched or unavailable defect",async result=>{
@@ -205,11 +209,87 @@ describe("UTMSPACE read-only Defect Form",()=>{
     expect(screen.queryByText(jobNo)).toBeNull();
     expect(screen.queryByText("Abdullah")).toBeNull();
     expect(mocks.rpc).toHaveBeenCalledTimes(1);
+    expect(mocks.loadPhotos).not.toHaveBeenCalled();
     expect(mocks.rpc).not.toHaveBeenCalledWith("utmspace_defect_timeline",expect.anything());
   });
   it("verifies the role before resolving the exact record",async()=>{
     mocks.requireRole.mockRejectedValue(new Error("denied"));
     await expect(page()).rejects.toThrow("denied");
     expect(mocks.rpc).not.toHaveBeenCalled();
+    expect(mocks.loadPhotos).not.toHaveBeenCalled();
+  });
+  it("opens the linked student's submitted photo and shows the selected job's completion evidence with read-only links",async()=>{
+    const history={kind:"job",reference:jobNo,block:"A",current_status:"completed",events:[
+      {event:"job_completed",status:"completed",timestamp:time,actor_name:"Abdullah",photos:[{id:"unapproved",url:"https://example.test/private-photo"}]},
+    ]};
+    mocks.rpc.mockImplementation(async(name:string)=>({data:name==="utmspace_defect_detail"?data:history,error:null}));
+    mocks.loadPhotos.mockResolvedValue([submittedPhoto,completionPhoto]);
+    const {container}=render(await page());
+    expect(mocks.loadPhotos).toHaveBeenCalledWith({kind:"job",reference:jobNo,context:"maintenance_jobs"});
+    expect(mocks.requireRole.mock.invocationCallOrder[0]).toBeLessThan(mocks.loadPhotos.mock.invocationCallOrder[0]);
+    expect(mocks.rpc.mock.invocationCallOrder[0]).toBeLessThan(mocks.loadPhotos.mock.invocationCallOrder[0]);
+    const original=within(screen.getByRole("region",{name:"Student-submitted photos"}));
+    expect(original.getByRole("link",{name:"Open Complaint Photo ↗"})).toHaveAttribute("href",submittedPhoto.url);
+    expect(original.getByRole("link")).toHaveAttribute("target","_blank");
+    expect(original.queryByRole("img")).toBeNull(); // existing Google Drive authorization, not a broken embedded image
+    expect(original.getByText("Google Drive access may be required.")).toBeVisible();
+    const completed=within(screen.getByRole("region",{name:"Maintenance completion photos"}));
+    expect(completed.getByRole("img",{name:"Maintenance completion photo"})).toHaveAttribute("src",completionPhoto.url);
+    expect(completed.getByRole("link")).toHaveAttribute("href",completionPhoto.url);
+    expect(completed.getByRole("link")).toHaveAttribute("rel","noopener noreferrer");
+    expect(completed.getByRole("link")).toHaveAttribute("referrerpolicy","no-referrer");
+    expect(completed.getByRole("img")).toHaveAttribute("loading","lazy");
+    expect(completed.getByText(/Recorded 15 Dec 2026.*1:30 pm/i)).toBeVisible();
+    expect(within(screen.getByRole("region",{name:"Job Activity Timeline"})).queryByRole("img")).toBeNull(); // no guessed event association
+    expect(container.querySelector('[src*="private-photo"],[href*="private-photo"],form,input,button')).toBeNull();
+  });
+  it("shows only the selected complaint evidence and groups actual linked maintenance job photos by reference",async()=>{
+    const secondJob={...job,reference:"KLGCR-JOB-2026-0413"};
+    const detail={...complaint,kind:"complaint",scheduled_for:null,started_at:null,completed_at:null,linked_complaint:null,linked_jobs:[job,secondJob],appointments:[]};
+    mocks.rpc.mockResolvedValue({data:detail,error:null});
+    mocks.loadPhotos.mockResolvedValue([submittedPhoto,completionPhoto,{...completionPhoto,id:"completion-2",reference:secondJob.reference,jobReference:secondJob.reference,url:"/api/utmspace/photo?scope=defect&kind=complaint&reference=KLGCR-CMP-2026-0001&context=intake_today&id=12345678-1234-1234-1234-123456789def"}]);
+    render(await page({kind:"complaint",reference:complaintNo,context:"intake_today"}));
+    expect(mocks.loadPhotos).toHaveBeenCalledWith({kind:"complaint",reference:complaintNo,context:"intake_today"});
+    expect(within(screen.getByRole("region",{name:"Student-submitted photos"})).getByRole("link")).toHaveAttribute("href",submittedPhoto.url);
+    const completed=screen.getByRole("region",{name:"Maintenance completion photos"});
+    expect(within(completed).getByRole("heading",{name:jobNo})).toBeVisible();
+    expect(within(completed).getByRole("heading",{name:secondJob.reference})).toBeVisible();
+    expect(within(completed).getAllByRole("img")).toHaveLength(2);
+    expect(within(completed).getByRole("link",{name:new RegExp(jobNo)})).toHaveAttribute("href",completionPhoto.url);
+    expect(within(completed).getByRole("link",{name:new RegExp(secondJob.reference)})).toHaveAttribute("href","/api/utmspace/photo?scope=defect&kind=complaint&reference=KLGCR-CMP-2026-0001&context=intake_today&id=12345678-1234-1234-1234-123456789def");
+  });
+  it("supports thumbnails for privately stored original evidence, with no external Drive link required",async()=>{
+    mocks.rpc.mockResolvedValue({data,error:null});
+    mocks.loadPhotos.mockResolvedValue([{...submittedPhoto,display:"image"}]);
+    render(await page());
+    const original=within(screen.getByRole("region",{name:"Student-submitted photos"}));
+    expect(original.getByRole("img",{name:"Student-submitted complaint photo"})).toHaveAttribute("src",submittedPhoto.url);
+    expect(original.getByRole("link")).toHaveAttribute("href",submittedPhoto.url);
+    expect(original.queryByText(/Google Drive/)).toBeNull();
+  });
+  it("distinguishes an empty evidence result from an unavailable proof projection",async()=>{
+    mocks.rpc.mockResolvedValue({data,error:null});
+    const {unmount}=render(await page());
+    expect(screen.getByText("No original complaint photo recorded.")).toBeVisible();
+    expect(screen.getByText("No completion photos recorded.")).toBeVisible();
+    expect(screen.queryByRole("img")).toBeNull();
+    unmount();
+    mocks.loadPhotos.mockResolvedValue(null);
+    render(await page());
+    const evidence=screen.getByRole("region",{name:"Photo evidence"});
+    expect(within(evidence).getByRole("status")).toHaveTextContent("Photo evidence is currently unavailable.");
+    expect(screen.queryByText("No completion photos recorded.")).toBeNull();
+  });
+  it.each([
+    {...submittedPhoto,reference:"KLGCR-CMP-2026-0002"},
+    {...completionPhoto,jobReference:"KLGCR-JOB-2026-0413",reference:"KLGCR-JOB-2026-0413"},
+    {...completionPhoto,jobReference:jobNo,reference:"KLGCR-JOB-2026-0413"},
+  ])("fails closed if the photo scope disagrees with the exact detail snapshot (%j)",async wrongPhoto=>{
+    mocks.rpc.mockResolvedValue({data,error:null});
+    mocks.loadPhotos.mockResolvedValue([submittedPhoto,completionPhoto,wrongPhoto]);
+    render(await page());
+    expect(within(screen.getByRole("region",{name:"Photo evidence"})).getByRole("status")).toHaveTextContent("Photo evidence is currently unavailable.");
+    expect(screen.queryByRole("img")).toBeNull();
+    expect(screen.queryByRole("link",{name:"Open Complaint Photo ↗"})).toBeNull();
   });
 });

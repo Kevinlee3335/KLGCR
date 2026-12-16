@@ -9,6 +9,8 @@ import {formatDate} from "@/lib/phase2";
 import styles from "./checkout-timeline.module.css";
 import {CheckoutDefectDetails} from "./checkout-defect-details";
 import {checkoutHistoryRows} from "./checkout-history-rows";
+import {loadUtmspaceCheckoutPhotos} from "@/lib/utmspace-photos";
+import {CheckoutPhotoEvidence} from "./checkout-photo-evidence";
 
 export const dynamic="force-dynamic";
 export const preferredRegion="sin1";
@@ -18,6 +20,7 @@ export default async function Page({params}:{params:Promise<{reference:string}>}
   await requireRole(["utmspace_viewer"]);
   const {reference}=await params;
   const data=isUtmspaceCheckoutReference(reference) ? await loadUtmspaceCheckoutTimeline(await createClient(),reference) : null;
+  const photos=data?await loadUtmspaceCheckoutPhotos(data.reference).catch(()=>null):null;
   return <div className={styles.page}>
     <header className="section-head">
       <h2>Check-out Room</h2>
@@ -38,6 +41,7 @@ export default async function Page({params}:{params:Promise<{reference:string}>}
           {data.ready&&(data.remaining_count>0||data.painting_status==="assigned"||data.painting_status==="in_progress")&&<p className="subtle" role="status">The recorded room status is Ready, but some linked work is still unfinished. The progress above shows the actual saved work status.</p>}
         </section>
       </div>
+      <CheckoutPhotoEvidence photos={photos}/>
       <CheckoutRoomHistory rows={checkoutHistoryRows(data.events)}/>
     </>}
   </div>;

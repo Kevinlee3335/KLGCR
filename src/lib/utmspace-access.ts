@@ -8,6 +8,7 @@ const readPaths = new Set([
   "/utmspace/defect",
   "/utmspace/checkouts",
   "/utmspace/summary",
+  "/api/utmspace/photo",
   "/account",
   "/login",
   "/checkout-imported-reports.js",

@@ -1,8 +1,9 @@
 import {beforeEach,describe,it,expect,vi} from "vitest";
-import {render,screen,within} from "@testing-library/react";
-const mocks=vi.hoisted(()=>({requireRole:vi.fn(),createClient:vi.fn(),rpc:vi.fn()}));
+import {fireEvent,render,screen,within} from "@testing-library/react";
+const mocks=vi.hoisted(()=>({requireRole:vi.fn(),createClient:vi.fn(),rpc:vi.fn(),loadPhotos:vi.fn()}));
 vi.mock("@/lib/auth",()=>({requireRole:mocks.requireRole}));
 vi.mock("@/lib/supabase/server",()=>({createClient:mocks.createClient}));
+vi.mock("@/lib/utmspace-photos",()=>({loadUtmspaceCheckoutPhotos:mocks.loadPhotos}));
 import Page from "./page";
 import {CheckoutRoomHero,CheckoutRoomHistory} from "@/components/checkout-room-detail";
 const reference="KLGCR-COR-7A48D743";
@@ -18,7 +19,7 @@ const fixture={reference,block:"A",room:"A108",current_status:"ready_for_occupan
 const page=(ref=reference)=>Page({params:Promise.resolve({reference:ref})});
 const defectRegion=()=>screen.getByRole("region",{name:"Defect register"});
 const rows=()=>within(within(defectRegion()).getByRole("list",{name:"Defect details"})).getAllByRole("listitem");
-beforeEach(()=>{vi.clearAllMocks();mocks.requireRole.mockResolvedValue({});mocks.createClient.mockResolvedValue({rpc:mocks.rpc});});
+beforeEach(()=>{vi.clearAllMocks();mocks.requireRole.mockResolvedValue({});mocks.createClient.mockResolvedValue({rpc:mocks.rpc});mocks.loadPhotos.mockResolvedValue([]);});
 describe("Read-only check-out timeline page",()=>{
   it("shows all five A108 items with actual separate repair and room cleaning statuses, in the approved immediately visible panel",async()=>{
     mocks.rpc.mockResolvedValue({data:fixture,error:null});
@@ -39,12 +40,63 @@ describe("Read-only check-out timeline page",()=>{
     expect(rows()[0].querySelector("time")).toBeNull();
     expect(rows()[2].querySelector("time")).toBeNull();
     expect(rows()[3].querySelector("time")).toBeNull();
-    expect([...container.querySelectorAll("h3")].map(h=>h.textContent)).toEqual(["Defect register","Current room progress"]);
+    expect([...container.querySelectorAll("h3")].map(h=>h.textContent)).toEqual(["Defect register","Current room progress","Photo evidence"]);
     expect(container.querySelector(".checkout-hero")).toHaveTextContent("Block A · Room A108Ready for Occupancy");
     expect(container.querySelector(".checkout-grid .defect-list")).not.toBeNull();
     expect(within(screen.getByRole("region",{name:"History"})).getAllByRole("columnheader").map(th=>th.textContent)).toEqual(["Activity","Staff","Date & time","Notes"]);
     expect(screen.getByRole("link",{name:"Back to Check-out Rooms"})).toHaveAttribute("href","/utmspace/checkouts");
     expect(container.querySelector("form,input,textarea,select,button,img")).toBeNull();
+    expect(mocks.loadPhotos).toHaveBeenCalledExactlyOnceWith(reference);
+    expect(screen.getByText("No original PDF report photos recorded for this room.")).toBeVisible();
+    expect(screen.getByText("No completion photos recorded for this room.")).toBeVisible();
+  });
+  it("shows only scoped original PDF and completion evidence, with clickable full-sized photos and no write controls",async()=>{
+    mocks.rpc.mockResolvedValue({data:fixture,error:null});
+    const photos=[
+      {id:"original1",kind:"original",url:"/utmspace/photo/original1",caption:"PDF page 3 · Furniture",createdAt:null},
+      {id:"complete1",kind:"completion",url:"/utmspace/photo/complete1",caption:"Repaired study light",createdAt:completedAt},
+      {id:"clean1",kind:"cleaning",url:"/utmspace/photo/clean1",caption:"Room cleaning photo",createdAt:completedAt},
+      {id:"paint1",kind:"painting",url:"/utmspace/photo/paint1",caption:null,createdAt:completedAt},
+      {id:"unrelated",kind:"inspection",url:"/unrelated",caption:"Unrelated inspection evidence",createdAt:null},
+    ];
+    mocks.loadPhotos.mockResolvedValue(photos);
+    const {container}=render(await page());
+    const evidence=screen.getByRole("region",{name:"Photo evidence"});
+    const originals=within(evidence).getByRole("region",{name:"Original PDF report photos"});
+    const completions=within(evidence).getByRole("region",{name:"Completion photos"});
+    expect(within(originals).getAllByRole("img")).toHaveLength(1);
+    expect(within(completions).getAllByRole("img")).toHaveLength(3);
+    for(const photo of photos.slice(0,4)){
+      const caption=photo.caption||"Painting completion photo";
+      const img=screen.getByRole("img",{name:caption});
+      expect(img).toHaveAttribute("src",photo.url);
+      expect(img).toHaveAttribute("loading","lazy");
+      expect(img).toHaveAttribute("referrerPolicy","no-referrer");
+      expect(img.closest("a")).toHaveAttribute("href",photo.url);
+      expect(img.closest("a")).toHaveAttribute("target","_blank");
+      expect(img.closest("a")).toHaveAttribute("rel","noopener noreferrer");
+    }
+    const original=within(originals).getByRole("img");
+    fireEvent.error(original);
+    expect(within(originals).getByRole("status")).toHaveTextContent("Photo could not be loaded");
+    expect(original.closest("a")).toHaveAttribute("href",photos[0].url);
+    fireEvent.load(original);
+    expect(within(originals).queryByRole("status")).not.toBeInTheDocument();
+    expect(screen.queryByText("Unrelated inspection evidence")).not.toBeInTheDocument();
+    expect(container.querySelector("form,input,textarea,select,button")).toBeNull();
+    expect(screen.getByRole("region",{name:"History"})).toBeVisible();
+    expect(rows()).toHaveLength(5);
+  });
+  it.each([false,true])("distinguishes a failed evidence load (throws: %s) from recorded zero photos, without hiding room progress or history",async throws=>{
+    mocks.rpc.mockResolvedValue({data:fixture,error:null});
+    if(throws) mocks.loadPhotos.mockRejectedValueOnce(new Error("photo RPC unavailable"));
+    else mocks.loadPhotos.mockResolvedValue(null);
+    render(await page());
+    expect(screen.getByRole("alert")).toHaveTextContent("Unable to load room photos.");
+    expect(screen.queryByText("No original PDF report photos recorded for this room.")).not.toBeInTheDocument();
+    expect(screen.queryByText("No completion photos recorded for this room.")).not.toBeInTheDocument();
+    expect(screen.getByRole("region",{name:"History"})).toBeVisible();
+    expect(rows()).toHaveLength(5);
   });
   it("shows the exact recorded check-out staff and assignments without changing uploaded findings or timelines",async()=>{
     const events=[
@@ -136,6 +188,7 @@ describe("Read-only check-out timeline page",()=>{
     mocks.requireRole.mockRejectedValue(new Error("unauthorized"));
     await expect(page()).rejects.toThrow("unauthorized");
     expect(mocks.createClient).not.toHaveBeenCalled();
+    expect(mocks.loadPhotos).not.toHaveBeenCalled();
   });
   it("keeps actual unfinished repair/painting discrepancy visible for a ready room",async()=>{
     mocks.rpc.mockResolvedValue({data:{...fixture,remaining_count:1,painting_status:"assigned",defects:[{...painting,status:"pending",completed_at:null,completion_basis:null},maintenance]},error:null});
@@ -147,6 +200,7 @@ describe("Read-only check-out timeline page",()=>{
   it("rejects malformed reference before any database read",async()=>{
     render(await page("A101"));
     expect(mocks.createClient).not.toHaveBeenCalled();
+    expect(mocks.loadPhotos).not.toHaveBeenCalled();
     expect(screen.getByRole("alert")).toHaveTextContent("not available");
   });
   it.each([{...fixture,block:"C",room:"C101"},{...fixture,defects:[painting]},{...fixture,defects:[{...painting,description:"Private tenant phone"}]}])("fails closed for unauthorized or invalid records",async data=>{
@@ -156,5 +210,7 @@ describe("Read-only check-out timeline page",()=>{
     expect(screen.queryByText("C101")).not.toBeInTheDocument();
     expect(screen.queryByRole("heading",{name:"History"})).not.toBeInTheDocument();
     expect(screen.queryByRole("heading",{name:"Defect register"})).not.toBeInTheDocument();
+    expect(mocks.loadPhotos).not.toHaveBeenCalled();
+    expect(screen.queryByRole("region",{name:"Photo evidence"})).not.toBeInTheDocument();
   });
 });

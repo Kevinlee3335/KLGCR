@@ -21,6 +21,10 @@
 .page .defectItems>div>:global(.status-badge) {max-width:160px;white-space:normal}
 .defectItems small {text-transform:none;overflow-wrap:anywhere}
 .defectNote {font-size:.78rem;color:#746c60;margin:12px 0 0;line-height:1.45}
+.evidenceGroup {margin-top:16px;min-width:0}
+.evidenceGroup h4 {font-size:1rem;margin:0 0 12px}
+.evidenceGroup :global(.photo-grid) a {min-width:0}
+.evidenceGroup :global(.photo-grid) span {overflow-wrap:anywhere;text-transform:none}
 @media(max-width:1080px){.page .grid {grid-template-columns:minmax(0,1fr)}}
 @media(max-width:460px){
   .page .defectItems>div {grid-template-columns:minmax(0,1fr)}
