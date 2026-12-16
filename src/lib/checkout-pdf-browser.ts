@@ -11,6 +11,7 @@ import {
 } from "./checkout-pm-pdf-parser";
 import type { PDFPageProxy } from "pdfjs-dist/types/src/display/api";
 import { MAX_CHECKOUT_PDF_BYTES, MAX_CHECKOUT_PDF_MB } from "./checkout-pdf-limits";
+import { buildCheckoutPdfRoomPages, restrictCheckoutPdfRoomPagesByEvidence, type CheckoutPdfRoomPages } from "./checkout-pdf-pending";
 
 export { MAX_CHECKOUT_PDF_BYTES } from "./checkout-pdf-limits";
 export const MAX_CHECKOUT_PDF_PAGES = 250;
@@ -35,6 +36,8 @@ export type CheckoutPdfProgress = {
 export type CheckoutPdfBrowserResult = Omit<CheckoutPdfParseResult, "rooms"> & {
   sourceFileName: string;
   sourceSha256: string;
+  /** Complete, separable original page ranges; omitted keys require manual review. */
+  roomPages?: CheckoutPdfRoomPages;
   sourceRoomMismatch?: { filenameRoom: string; pdfRoom: string };
   rooms: (Omit<CheckoutPdfParseResult["rooms"][number], "defects"> & {
     defects: (Omit<CheckoutPdfParseResult["rooms"][number]["defects"][number], "photos"> & {
@@ -481,12 +484,20 @@ export async function readCheckoutPdf(
       throw new Error(`The PDF is incomplete or inconsistent. No forms have been created from this upload. ${details}${parsed.blockingErrors.length > 4 ? " Check the full source report for the remaining mismatches." : ""}`);
     }
     if (!parsed.rooms.length) throw new Error(pmHeader ? "No detailed Not OK findings were found in this PM checklist." : "No Block A/B defect details were found. Upload the UTMSPACE room defect report or original PM checklist including its detailed findings, rather than a summary or scanned image.");
+    // Optional download metadata must never affect a valid source import.
+    let roomPages: CheckoutPdfRoomPages = {};
+    try {
+      const photoPagesByRoom = Object.fromEntries(parsed.rooms.map(room=>[`${room.blockCode}:${room.roomNo}`,room.defects.flatMap(defect=>
+        (photos.get(photoIdentity(room.blockCode,room.roomNo,defect.sourceId))||[]).map(photo=>photo.sourcePage))]));
+      roomPages=restrictCheckoutPdfRoomPagesByEvidence(buildCheckoutPdfRoomPages(pages,parsed.rooms),photoPagesByRoom);
+    } catch { /* Offer the original PDF for review instead. */ }
     const sourceRoomMismatch=pmHeaders.length===1 ? checkoutPmFilenameMismatch(file.name,pmHeaders[0].roomNo) : undefined;
     progress(pdf.numPages, pdf.numPages, "complete", `${parsed.rooms.length} rooms · ${parsed.rooms.reduce((count, room) => count + room.defects.length, 0)} defects · ${totalPhotos} photos ready for review.`, true);
     return {
       ...parsed,
       sourceFileName: file.name,
       sourceSha256,
+      roomPages,
       ...(sourceRoomMismatch ? {sourceRoomMismatch} : {}),
       warnings: [...new Set([...parsed.warnings, ...warnings])],
       rooms: parsed.rooms.map(room => ({ ...room, defects: room.defects.map(defect => ({ ...defect, photos: photos.get(photoIdentity(room.blockCode, room.roomNo, defect.sourceId)) || [] })) })),

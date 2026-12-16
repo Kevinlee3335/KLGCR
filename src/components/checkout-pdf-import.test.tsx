@@ -2,9 +2,10 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { beforeEach, expect, it, vi } from "vitest";
 import type { CheckoutPdfBrowserResult } from "@/lib/checkout-pdf-browser";
 
-const state = vi.hoisted(() => ({ read: vi.fn(), candidate: vi.fn(), prepare: vi.fn(), finish: vi.fn(), upload: vi.fn(), refresh: vi.fn() }));
+const state = vi.hoisted(() => ({ read: vi.fn(), candidate: vi.fn(), prepare: vi.fn(), finish: vi.fn(), upload: vi.fn(), refresh: vi.fn(), exportPending: vi.fn() }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: state.refresh }) }));
 vi.mock("@/lib/checkout-pdf-browser", () => ({ readCheckoutPdf: state.read }));
+vi.mock("@/lib/checkout-pdf-pending", () => ({ createCheckoutPendingPdf: state.exportPending }));
 vi.mock("@/app/(dashboard)/admin/checkouts/pdf-actions", () => ({ prepareCheckoutPdfRoom: state.prepare, finishCheckoutPdfRoom: state.finish, getCheckoutPdfReinspectionCandidate: state.candidate }));
 vi.mock("@/lib/supabase/client", () => ({ createClient: () => ({ storage: { from: () => ({ uploadToSignedUrl: state.upload }) } }) }));
 import { CheckoutPdfImport } from "./checkout-pdf-import";
@@ -57,6 +58,7 @@ beforeEach(() => {
   state.finish.mockImplementation(async input => ({ created: true, roomId: `room-${input.roomNo}` }));
   state.upload.mockResolvedValue({ error: null });
   state.candidate.mockResolvedValue({ candidate: null });
+  state.exportPending.mockResolvedValue(new Blob(["%PDF-1.4"], { type: "application/pdf" }));
 });
 
 it("shows a review without creating any room or uploading any evidence", async () => {
@@ -764,4 +766,133 @@ it("checks combined PM existing-room records in bounded batches before enabling 
   expect(peak).toBeGreaterThan(1);
   expect(peak).toBeLessThanOrEqual(4);
   expect(state.prepare).not.toHaveBeenCalled();
+});
+
+it("automatically identifies whole pending rooms and partial findings, downloading only unsaved rooms from the exact source file", async () => {
+  const source = report(true);
+  source.rooms[0].defects.push(defect("DF-2026-0099", "A103", false));
+  source.roomPages = { "A:A103": [1, 2], "A:A104": [3, 4] };
+  state.read.mockResolvedValue(source);
+  render(<CheckoutPdfImport blocks={[{ id: 1, code: "A" }]} />); choose();
+  await screen.findByText(source.sourceFileName);
+  fireEvent.click(screen.getByRole("button", { name: "Delete report DF-2026-0099 in A103" }));
+  setRoomExpanded("A104", true);
+  fireEvent.click(screen.getByLabelText("Include A104"));
+  fireEvent.click(screen.getByRole("button", { name: "Create Defect Forms (1 room)" }));
+  const summary = await screen.findByRole("region", { name: "Import results · Verification" });
+  expect(within(summary).getByText("Rooms needing review").parentElement).toHaveTextContent("2");
+  expect(within(summary).getByLabelText("Rooms not imported")).toHaveTextContent("1");
+  expect(within(summary).getByLabelText("Partially imported rooms")).toHaveTextContent("1");
+  expect(within(summary).getByLabelText("Rooms not imported list")).toHaveTextContent("A104");
+  expect(within(summary).getByLabelText("Partially imported rooms list")).toHaveTextContent("DF-2026-0099");
+  expect(within(summary).getByLabelText("Partially imported rooms list")).toHaveTextContent("A103");
+  expect(state.finish).toHaveBeenCalledTimes(1);
+  const download = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function(this: HTMLAnchorElement) {
+    expect(this.download).toBe("rooms_Pending_Rooms.pdf");
+  });
+  try {
+    fireEvent.click(within(summary).getByRole("button", { name: "Download pending rooms PDF (1 room)" }));
+    await waitFor(() => expect(download).toHaveBeenCalledOnce());
+    expect(state.exportPending).toHaveBeenCalledWith(state.read.mock.calls[0][0], source.roomPages, ["A:A104"]);
+    expect(state.finish).toHaveBeenCalledTimes(1);
+    expect(state.upload).toHaveBeenCalledTimes(1);
+  } finally { download.mockRestore(); }
+});
+
+it("reports zero rooms needing review after all source findings save and offers no pending PDF", async () => {
+  await preview(true);
+  fireEvent.click(screen.getByRole("button", { name: "Create Defect Forms (2 rooms)" }));
+  const summary = await screen.findByRole("region", { name: "Import results · Verification" });
+  expect(within(summary).getByText("Rooms needing review").parentElement).toHaveTextContent("0");
+  expect(within(summary).getByText(/2 fully verified for import/)).toBeVisible();
+  expect(within(summary).queryByRole("button", { name: /Download pending rooms PDF/ })).toBeNull();
+  expect(state.exportPending).not.toHaveBeenCalled();
+});
+
+it("uses the original-report review fallback when room pages cannot be safely isolated", async () => {
+  await preview(true);
+  setRoomExpanded("A104", true);
+  fireEvent.click(screen.getByLabelText("Include A104"));
+  fireEvent.click(screen.getByRole("button", { name: "Create Defect Forms (1 room)" }));
+  const summary = await screen.findByRole("region", { name: "Import results · Verification" });
+  expect(within(summary).getByRole("button", { name: "Download original report (review only)" })).toBeVisible();
+  expect(within(summary).getByText(/safe room-only PDF cannot be isolated or verified for A104/)).toBeVisible();
+  expect(within(summary).queryByRole("button", { name: /Download pending rooms PDF/ })).toBeNull();
+  expect(state.exportPending).not.toHaveBeenCalled();
+});
+
+it("keeps an uncertain finish result pending for review but does not offer it as a safe uploadable subset", async () => {
+  const source = report(true);
+  source.roomPages = { "A:A103": [1], "A:A104": [2] };
+  state.read.mockResolvedValue(source);
+  state.finish.mockResolvedValueOnce({ created: true, roomId: "saved-A103" }).mockRejectedValueOnce(new Error("Response lost after save")).mockResolvedValueOnce({ created: true, roomId: "saved-A104" });
+  render(<CheckoutPdfImport blocks={[{ id: 1, code: "A" }]} />); choose();
+  await screen.findByText(source.sourceFileName);
+  fireEvent.click(screen.getByRole("button", { name: "Create Defect Forms (2 rooms)" }));
+  const summary = await screen.findByRole("region", { name: "Import results · Verification" });
+  expect(within(summary).getByLabelText("Rooms not imported list")).toHaveTextContent("A104");
+  expect(within(summary).getByLabelText("Rooms not imported list")).toHaveTextContent("Response lost after save");
+  expect(within(summary).queryByRole("button", { name: /Download pending rooms PDF/ })).toBeNull();
+  expect(within(summary).getByRole("button", { name: "Download original report (review only)" })).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Create Defect Forms (1 room)" }));
+  await waitFor(() => expect(screen.getByText(/2 fully verified for import/)).toBeVisible());
+  expect(state.prepare.mock.calls.map(call => call[0].roomNo)).toEqual(["A103", "A104", "A104"]);
+  expect(screen.queryByRole("button", { name: /Download original report/ })).toBeNull();
+});
+
+it("warns before replacing an unresolved verification preview and retains it if cancelled", async () => {
+  await preview(true);
+  setRoomExpanded("A104", true);
+  fireEvent.click(screen.getByLabelText("Include A104"));
+  fireEvent.click(screen.getByRole("button", { name: "Create Defect Forms (1 room)" }));
+  const summary = await screen.findByRole("region", { name: "Import results · Verification" });
+  const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+  const chooser = vi.spyOn(HTMLInputElement.prototype, "click");
+  try {
+    fireEvent.click(screen.getByRole("button", { name: "Upload PDF" }));
+    expect(confirm).toHaveBeenCalledOnce();
+    expect(chooser).not.toHaveBeenCalled();
+    expect(summary).toBeVisible();
+    expect(state.read).toHaveBeenCalledTimes(1);
+  } finally { confirm.mockRestore(); chooser.mockRestore(); }
+});
+
+it("keeps the verification list and original-review option if the local PDF export fails", async () => {
+  const source = report(true);
+  source.roomPages = { "A:A104": [3, 4] };
+  state.read.mockResolvedValue(source);
+  state.exportPending.mockRejectedValueOnce(new Error("PDF copy failed"));
+  render(<CheckoutPdfImport blocks={[{ id: 1, code: "A" }]} />); choose();
+  await screen.findByText(source.sourceFileName);
+  setRoomExpanded("A104", true);
+  fireEvent.click(screen.getByLabelText("Include A104"));
+  fireEvent.click(screen.getByRole("button", { name: "Create Defect Forms (1 room)" }));
+  const summary = await screen.findByRole("region", { name: "Import results · Verification" });
+  fireEvent.click(within(summary).getByRole("button", { name: "Download pending rooms PDF (1 room)" }));
+  expect(await within(summary).findByText(/Pending PDF could not be prepared: PDF copy failed/)).toBeVisible();
+  expect(within(summary).getByRole("button", { name: "Download original report (review only)" })).toBeVisible();
+  expect(within(summary).getByLabelText("Rooms not imported list")).toHaveTextContent("A104");
+  expect(state.finish).toHaveBeenCalledTimes(1);
+});
+
+it("does not start a pending PDF download if the user leaves before local export finishes", async () => {
+  const source = report(true);
+  source.roomPages = { "A:A104": [2] };
+  let resolveExport!: (value: Blob) => void;
+  state.exportPending.mockImplementation(() => new Promise<Blob>(resolve => { resolveExport = resolve; }));
+  state.read.mockResolvedValue(source);
+  const rendered = render(<CheckoutPdfImport blocks={[{ id: 1, code: "A" }]} />); choose();
+  await screen.findByText(source.sourceFileName);
+  setRoomExpanded("A104", true);
+  fireEvent.click(screen.getByLabelText("Include A104"));
+  fireEvent.click(screen.getByRole("button", { name: "Create Defect Forms (1 room)" }));
+  const summary = await screen.findByRole("region", { name: "Import results · Verification" });
+  const download = vi.spyOn(HTMLAnchorElement.prototype, "click");
+  try {
+    fireEvent.click(within(summary).getByRole("button", { name: "Download pending rooms PDF (1 room)" }));
+    await waitFor(() => expect(state.exportPending).toHaveBeenCalledOnce());
+    rendered.unmount();
+    await act(async () => resolveExport(new Blob(["%PDF-1.4"], { type: "application/pdf" })));
+    expect(download).not.toHaveBeenCalled();
+  } finally { download.mockRestore(); }
 });
