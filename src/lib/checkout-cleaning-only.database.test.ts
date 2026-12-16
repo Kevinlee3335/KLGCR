@@ -71,7 +71,7 @@ type RoomState = {status:string;assigned_to:string|null;cleaner_id:string|null;r
 async function state(room: string) { return (await db.query<RoomState>("select status,assigned_to,cleaner_id,ready_at from checkout_rooms where id=$1", [room])).rows[0]; }
 async function defects(room: string) { return (await db.query<{description:string;status:string}>("select * from checkout_defects where checkout_room_id=$1 order by description", [room])).rows; }
 type Report = {maintenance_completed:number;maintenance_today:number;cleaner_completed:number;rooms:{id:string;maintenance_status:string;cleaner_status:string;repair_percent:number;repaired_at:string|null;cleaned_at:string|null}[]};
-async function report() { return (await db.query<{report:Report}>("select checkout_status_report(current_date,'ALL') report")).rows[0].report; }
+async function report() { return (await db.query<{report:Report}>("select checkout_status_report((now() at time zone 'Asia/Kuala_Lumpur')::date,'ALL') report")).rows[0].report; }
 
 beforeAll(async () => {
   db=new PGlite();
