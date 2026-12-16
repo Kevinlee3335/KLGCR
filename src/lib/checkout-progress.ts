@@ -1,4 +1,5 @@
-import type { CheckoutRoom, CheckoutStatus } from "./checkouts";
+import { checkoutCurrentRoundDefects, checkoutProgress, type CheckoutRoom, type CheckoutStatus } from "./checkouts";
+import { hasOnlyNonRepairCheckoutNotes } from "./checkout-work-scope";
 
 export const checkoutProgressStatuses = {
   painting_only: { label: "Awaiting Maintenance · Painting Work Only", tone: "painting" },
@@ -24,8 +25,8 @@ export type CheckoutProgressPagination = {
 };
 
 export type LegacyCheckoutProgressRow = CheckoutRoom & {
-  defects: { description: string; status: string; work_scope?: string | null }[];
-  painting: { status: string }[];
+  defects: { description: string; status: string; work_scope?: string | null; created_at?: string | null }[];
+  painting: { status: string; created_at?: string | null }[];
 };
 
 export type CheckoutProgressRow = {
@@ -69,4 +70,36 @@ export function checkoutProgressHref({ block, status, room }: CheckoutProgressFi
 
 export function hasUnfinishedPainting(tasks: { status: string }[]) {
   return tasks.some(task => task.status === "assigned" || task.status === "in_progress");
+}
+
+/** A completed/cancelled task from before reinspection belongs to the previous round. */
+export function paintingTaskIsHistorical(task: { created_at?: string | null }, roundStartedAt?: string | null) {
+  if (!roundStartedAt) return false;
+  const createdAt = Date.parse(task.created_at || "");
+  const start = Date.parse(roundStartedAt);
+  // With a round marker but missing timing evidence, do not claim the task
+  // is current. It remains visible in the full historical painting list.
+  return !Number.isFinite(createdAt) || !Number.isFinite(start) || createdAt < start;
+}
+
+/** Never hide an unfinished task from the cleaner/ready safety guard, even on inconsistent historical data. */
+export function currentRoundPainting<T extends { status: string; created_at?: string | null }>(
+  tasks: T[], roundStartedAt?: string | null,
+) {
+  return tasks.filter(task => hasUnfinishedPainting([task]) || !paintingTaskIsHistorical(task, roundStartedAt));
+}
+
+/** Use the actual current finding rows for reopened rooms; retain the original source note separately. */
+export function legacyCheckoutProgress(room: LegacyCheckoutProgressRow) {
+  const defects = checkoutCurrentRoundDefects(room.defects, room.reinspection_started_at);
+  const progress = checkoutProgress(defects);
+  const notes = room.reinspection_started_at
+    ? defects.map(defect => defect.description).join("\n")
+    : room.utmspace_defects;
+  const painting = currentRoundPainting(room.painting || [], room.reinspection_started_at);
+  const canAssignMaintenance = room.status === "second_inspection" && !room.assigned_to && progress.total > 0;
+  const canAssignCleaner = !room.cleaner_id && !hasUnfinishedPainting(painting) &&
+    ((room.status === "verification" && progress.remaining === 0) ||
+      (room.status === "second_inspection" && progress.total === 0 && hasOnlyNonRepairCheckoutNotes(notes, defects)));
+  return { defects, progress, painting, canAssignMaintenance, canAssignCleaner };
 }

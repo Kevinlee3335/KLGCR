@@ -82,6 +82,30 @@ describe("check-out server action flow (isolated database)",()=>{
   await expect(handToCleaning("room",form({cleaner:"cleaner"}))).rejects.toThrow("not%20ready");
   expect(room().status).toBe("second_inspection");expect(state.tables.checkout_history).toHaveLength(0);expect(state.notifications).not.toHaveBeenCalled();
  });
+ it("assigns a new cleaning-only round without reassigning completed prior repairs or changing prior evidence",async()=>{
+  Object.assign(room(),{status:"second_inspection",assigned_to:null,utmspace_defects:"Previous repair: Window broken",reinspection_started_at:"2026-12-16T00:00:00Z"});
+  state.tables.checkout_defects=[
+   {id:"old-repair",checkout_room_id:"room",description:"Window broken",status:"rectified",work_scope:"maintenance",created_at:"2026-12-01T00:00:00Z"},
+   {id:"old-cleaning",checkout_room_id:"room",description:"Floor dirty",status:"open",work_scope:"housekeeping",created_at:"2026-12-01T00:00:00Z"},
+   {id:"new-cleaning",checkout_room_id:"room",description:"Fan dirty",status:"open",work_scope:"housekeeping",created_at:"2026-12-16T00:00:00Z"},
+  ];
+  const before=structuredClone(state.tables.checkout_defects);
+  state.tables.profiles.push({id:"tech",role:"maintenance_staff",is_active:true,deleted_at:null});
+  await expect(completeInspection("room",form({assignee:"tech"}))).rejects.toThrow("no%20KLG%20repair%20work");
+  expect(room().assigned_to).toBeNull();
+  await expect(handToCleaning("room",form({cleaner:"cleaner"}))).rejects.toThrow("/admin/checkouts/room");
+  expect(room()).toMatchObject({status:"cleaning",cleaner_id:"cleaner"});
+  expect(state.tables.checkout_defects).toEqual(before);
+ });
+ it("does not hand a reopened room to cleaning when an older unresolved repair remains",async()=>{
+  Object.assign(room(),{status:"second_inspection",assigned_to:null,utmspace_defects:"Previous repair: Window broken",reinspection_started_at:"2026-12-16T00:00:00Z"});
+  state.tables.checkout_defects=[
+   {id:"old-repair",checkout_room_id:"room",description:"Window broken",status:"open",work_scope:"maintenance",created_at:"2026-12-01T00:00:00Z"},
+   {id:"new-cleaning",checkout_room_id:"room",description:"Fan dirty",status:"open",work_scope:"housekeeping",created_at:"2026-12-16T00:00:00Z"},
+  ];
+  await expect(handToCleaning("room",form({cleaner:"cleaner"}))).rejects.toThrow("not%20ready");
+  expect(room()).toMatchObject({status:"second_inspection",cleaner_id:null});
+ });
  it("does not hide conflicting source notes behind a cleaning-only defect row",async()=>{
   Object.assign(room(),{status:"second_inspection",utmspace_defects:"Fan dirty\nSink leaking"});
   state.tables.checkout_defects=[{id:"dirty",checkout_room_id:"room",description:"Fan dirty",status:"open"}];

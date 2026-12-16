@@ -8,6 +8,7 @@ export const utmspaceCheckoutDefectTitlePatterns = [
   "^(Divan|Mattress|Chair|Wardrobe|Bookshelf|Bed|Table) missing [(]Qty [1-9][0-9]?; expected [1-9][0-9]?, present [0-9][0-9]?[)]$",
   "^(Divan|Mattress|Chair|Wardrobe|Bookshelf) · (KLGCR|UTMSPACE) · ((Broken|Missing) · Qty [1-9][0-9]?)(; (Broken|Missing) · Qty [1-9][0-9]?)*$",
   "^(A/C|A/C: 2P: 1 HP / 4P: 2 HP|Fan|Room Light|Power Socket|1G Switch|2G Switch|A/C Switch|Toilet Switch|Study Table Light Switch|Toilet Basin|Two-way Tap|Bottle Trap|WC|Sink Tap|Flexible Hose|Downpipe|Room Ceiling|Room Wall|Bathroom Ceiling|Bathroom Wall|Ceiling|Wall|Window|Window Handle) · (Broken|Missing|Cannot Open / Close|Cannot Lock|Loose|Leaking|Moldy|Water Mark) · Qty [1-9][0-9]?$",
+  "^(Wall still moldy|Toilet light not working|Floor wet / leaking|Ceiling wet)[.!]?$",
 ] as const;
 const titleMatchers=utmspaceCheckoutDefectTitlePatterns.map(pattern=>new RegExp(pattern,"i"));
 export function isUtmspaceCheckoutDefectTitle(value:unknown):value is string {

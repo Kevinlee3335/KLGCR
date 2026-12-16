@@ -93,11 +93,26 @@ describe("UTMSPACE checkout timeline boundary",()=>{
     expect(rpc).toHaveBeenCalledExactlyOnceWith("utmspace_checkout_timeline",{p_reference:reference});
   });
   it("matches the exact SQL positive title vocabulary and rejects unknown or private text",()=>{
-    const sql=readFileSync(resolve(process.cwd(),"supabase/migrations/20261215090003_utmspace_checkout_defect_register.sql"),"utf8");
+    const sql=readFileSync(resolve(process.cwd(),"supabase/migrations/20261216045942_checkout_pm_reinspection_projections.sql"),"utf8");
     expect([...sql.matchAll(/title ~\* '([^']+)'/g)].map(match=>match[1])).toEqual([...utmspaceCheckoutDefectTitlePatterns]);
-    for(const title of ["Floor dirty","wall damp","Cobwebs on ceiling","Toilet dirty","study light missing","Defect title withheld","Room · Door Handle · Loose","No Defect","Chair · UTMSPACE · Missing · Qty 1","Chair missing (Qty 1; expected 2, present 1)","Room Ceiling · Moldy · Qty 1"])
+    for(const title of ["Floor dirty","wall damp","Cobwebs on ceiling","Toilet dirty","study light missing","Defect title withheld","Room · Door Handle · Loose","No Defect","Chair · UTMSPACE · Missing · Qty 1","Chair missing (Qty 1; expected 2, present 1)","Room Ceiling · Moldy · Qty 1","Wall still moldy","Toilet light not working","Floor wet / leaking","Ceiling wet"])
       expect(isUtmspaceCheckoutDefectTitle(title)).toBe(true);
-    for(const title of ["Chair missing, student phone 12345","Floor dirty\n","Floor dirty  ","Private resident contact","Room · Door Handle · private note","Chair · UTMSPACE · Missing · Qty 123456","Chair · UTMSPACE · Missing · Qty 1 private remark","A101","",null])
+    for(const title of ["Chair missing, student phone 12345","Floor dirty\n","Floor dirty  ","Private resident contact","Room · Door Handle · private note","Chair · UTMSPACE · Missing · Qty 123456","Chair · UTMSPACE · Missing · Qty 1 private remark","Floor wet / leaking private remark","Ceiling wet in student room 123","A101","",null])
       expect(isUtmspaceCheckoutDefectTitle(title)).toBe(false);
   });
+});
+
+it("keeps historical room cleaning and repairs visible without inflating a new PM round",()=>{
+  const previousReady={label:"Ready for Occupancy",at:completedAt};
+  const imported={label:"PM reinspection imported",at:"2026-12-16T04:59:00Z"};
+  const historicalRepair={...repair,current_round:false};
+  const historicCleaning={...cleaning,current_round:false,completion_basis:"prior_room_cleaning"};
+  const currentRepair={...pending,current_round:true};
+  const currentCleaning={...cleaning,current_round:true,status:"pending",completion_basis:null};
+  const data={...fixture,current_status:"awaiting_maintenance",ready:false,ready_at:null,repair_count:1,remaining_count:1,maintenance_status:"Awaiting assignment",cleaning_status:"Not handed to cleaning",
+    events:[previousReady,imported],defects:[historicalRepair,historicCleaning,currentRepair,currentCleaning]};
+  expect(checkedUtmspaceCheckoutTimeline(data,reference)).toEqual(data);
+  expect(checkedUtmspaceCheckoutTimeline({...data,events:[previousReady]},reference)).toBeNull();
+  expect(checkedUtmspaceCheckoutTimeline({...data,defects:[historicalRepair,{...historicCleaning,current_round:true},currentRepair,currentCleaning]},reference)).toBeNull();
+  expect(checkedUtmspaceCheckoutTimeline({...data,defects:[historicalRepair,historicCleaning,{...currentRepair,current_round:false},currentCleaning]},reference)).toBeNull();
 });

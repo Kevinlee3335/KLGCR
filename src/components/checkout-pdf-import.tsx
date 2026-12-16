@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { FileText, LoaderCircle, Trash2, Undo2, Upload, X } from "lucide-react";
-import { prepareCheckoutPdfRoom, finishCheckoutPdfRoom } from "@/app/(dashboard)/admin/checkouts/pdf-actions";
+import { prepareCheckoutPdfRoom, finishCheckoutPdfRoom, getCheckoutPdfReinspectionCandidate } from "@/app/(dashboard)/admin/checkouts/pdf-actions";
 import { canonicalCheckoutPdfDescription, checkoutPdfGeneratedTitle, isCheckoutPdfPlaceholderTitle, type CheckoutPdfRoomInput } from "@/lib/checkout-pdf-import";
 import type { CheckoutPdfBrowserResult, CheckoutPdfPhoto } from "@/lib/checkout-pdf-browser";
 import { MAX_CHECKOUT_PDF_BYTES, MAX_CHECKOUT_PDF_MB } from "@/lib/checkout-pdf-limits";
@@ -15,7 +15,8 @@ import { CheckoutFurnitureOwner } from "./checkout-furniture-owner";
 import styles from "./checkout-pdf-import.module.css";
 
 type Room = CheckoutPdfBrowserResult["rooms"][number];
-type Outcome = { created: boolean; roomId?: string; reason?: string };
+type Outcome = { created: boolean; roomId?: string; reason?: string; reopened?: boolean };
+type ReinspectionCandidate = { roomId: string; readyAt: string; referenceNo: string };
 const roomKey = (room: Pick<Room, "blockCode" | "roomNo">) => `${room.blockCode}:${room.roomNo}`;
 const defectKey = (room: Room, sourceId: string) => `${roomKey(room)}:${sourceId}`;
 const onlyCleaning = (defects: Room["defects"]) => defects.some(isHousekeepingDefect) && defects.every(defect => !isRepairDefect(defect));
@@ -70,6 +71,10 @@ export function CheckoutPdfImport({ blocks }: { blocks: { id: number; code: stri
   const [expandedRooms, setExpandedRooms] = useState<Set<string>>(new Set());
   const [checkedEnglish, setCheckedEnglish] = useState<Set<string>>(new Set());
   const [confirmedSourceRoom, setConfirmedSourceRoom] = useState(false);
+  const [reinspectionCandidates, setReinspectionCandidates] = useState<Record<string, ReinspectionCandidate>>({});
+  const [reinspectionConfirmed, setReinspectionConfirmed] = useState<Set<string>>(new Set());
+  const [checkingReinspection, setCheckingReinspection] = useState(false);
+  const [reinspectionError, setReinspectionError] = useState("");
   const [excludedDefects, setExcludedDefects] = useState<Set<string>>(new Set());
   const [outcomes, setOutcomes] = useState<Record<string, Outcome>>({});
   const [reading, setReading] = useState(false);
@@ -90,8 +95,10 @@ export function CheckoutPdfImport({ blocks }: { blocks: { id: number; code: stri
   const invalidEnglish = pending.some(room => room.defects.some(defect => !defect.description.trim() || !defect.title.trim()));
   const oversizedRooms = pending.filter(room => room.defects.length > 50 || room.defects.reduce((count, defect) => count + defect.photos.length, 0) > 20);
   const created = Object.values(outcomes).filter(outcome => outcome.created).length;
+  const reopened = Object.values(outcomes).filter(outcome => outcome.reopened).length;
   const skipped = Object.values(outcomes).filter(outcome => !outcome.created).length;
-  const busy = reading || saving;
+  const busy = reading || saving || checkingReinspection;
+  const reinspectionNeedsConfirmation = pending.some(room => reinspectionCandidates[roomKey(room)] && !reinspectionConfirmed.has(roomKey(room)));
   const sourceRoomNeedsConfirmation = Boolean(parsed?.sourceRoomMismatch && !confirmedSourceRoom);
   const blockingErrors = parsed
     ? Array.isArray(parsed.blockingErrors) ? parsed.blockingErrors : ["The PDF check could not be confirmed. Read the report again."]
@@ -101,6 +108,7 @@ export function CheckoutPdfImport({ blocks }: { blocks: { id: number; code: stri
     readSequence.current++;
     readController.current?.abort();
     setReading(false);
+    setCheckingReinspection(false);
     setProgress("");
   }
 
@@ -111,12 +119,13 @@ export function CheckoutPdfImport({ blocks }: { blocks: { id: number; code: stri
     const controller = new AbortController();
     readController.current = controller;
     customTitles.current.clear();
-    setParsed(null); setConfirmedSourceRoom(false); setSelected(new Set()); setExpandedRooms(new Set()); setCheckedEnglish(new Set()); setExcludedDefects(new Set()); setOutcomes({}); setError(""); setZoom(null);
+    setParsed(null); setConfirmedSourceRoom(false); setReinspectionCandidates({}); setReinspectionConfirmed(new Set()); setCheckingReinspection(false); setReinspectionError(""); setSelected(new Set()); setExpandedRooms(new Set()); setCheckedEnglish(new Set()); setExcludedDefects(new Set()); setOutcomes({}); setError(""); setZoom(null);
     if (!/\.pdf$/i.test(file.name) || file.size === 0 || file.size > MAX_CHECKOUT_PDF_BYTES) {
       setError(`Choose a PDF report up to ${MAX_CHECKOUT_PDF_MB} MB.`);
       return;
     }
     setReading(true); setProgress("Reading the PDF report…");
+    let checkingCandidate = false;
     try {
       const { readCheckoutPdf } = await import("@/lib/checkout-pdf-browser");
       const result = await readCheckoutPdf(file, status => {
@@ -127,11 +136,32 @@ export function CheckoutPdfImport({ blocks }: { blocks: { id: number; code: stri
       setParsed(result);
       setSelected(new Set(result.rooms.map(roomKey)));
       setExpandedRooms(new Set(result.rooms.length ? [roomKey(result.rooms[0])] : []));
+      // Existing eligible PM rooms need a separate explicit, race-protected
+      // reinspection decision. Read-only candidate lookup never creates work.
+      const pmRooms = result.rooms.filter(room => room.defects.length > 0 && room.defects.every(defect => defect.sourceId.startsWith("PM-")));
+      if (pmRooms.length) {
+        checkingCandidate = true;
+        setCheckingReinspection(true);
+        setProgress("Checking existing room records…");
+        const candidates: Record<string, ReinspectionCandidate> = {};
+        for (const room of pmRooms) {
+          const candidate = await getCheckoutPdfReinspectionCandidate(makeInput(room, result, false));
+          if (sequence !== readSequence.current || controller.signal.aborted) return;
+          if ("error" in candidate) { setReinspectionError(candidate.error); break; }
+          if ("roomId" in candidate) candidates[roomKey(room)] = candidate;
+        }
+        setReinspectionCandidates(candidates);
+        checkingCandidate = false;
+        setCheckingReinspection(false);
+      }
       setProgress("");
     } catch (cause) {
-      if (sequence === readSequence.current && !controller.signal.aborted) setError(cause instanceof Error ? cause.message : "Unable to read this PDF. Please try the original UTMSPACE report.");
+      if (sequence === readSequence.current && !controller.signal.aborted) {
+        const message = cause instanceof Error ? cause.message : "Unable to read this PDF. Please try the original UTMSPACE report.";
+        if (checkingCandidate) setReinspectionError(message); else setError(message);
+      }
     } finally {
-      if (sequence === readSequence.current) setReading(false);
+      if (sequence === readSequence.current) { setReading(false); setCheckingReinspection(false); }
     }
   }
 
@@ -177,14 +207,18 @@ export function CheckoutPdfImport({ blocks }: { blocks: { id: number; code: stri
     if (!open) setZoom(current => current && room.defects.some(defect => defect.photos.includes(current.photo)) ? null : current);
   }
 
-  function makeInput(room: Room): CheckoutPdfRoomInput {
+  function makeInput(room: Room, source = parsed, includeReinspection = true): CheckoutPdfRoomInput {
     const blockId = blockIds.get(room.blockCode);
-    if (!parsed || !blockId) throw new Error(`Block ${room.blockCode} is not available in this system.`);
+    if (!source || !blockId) throw new Error(`Block ${room.blockCode} is not available in this system.`);
     if (room.defects.length > 50 || room.defects.reduce((count, defect) => count + defect.photos.length, 0) > 20) {
       throw new Error(`${room.roomNo} has more than 50 defects or 20 photos. Import a smaller room report.`);
     }
     return {
-      blockId, blockCode: room.blockCode, roomNo: room.roomNo, filename: parsed.sourceFileName, fileHash: parsed.sourceSha256,
+      blockId, blockCode: room.blockCode, roomNo: room.roomNo, filename: source.sourceFileName, fileHash: source.sourceSha256,
+      ...(includeReinspection && reinspectionConfirmed.has(roomKey(room)) && reinspectionCandidates[roomKey(room)] ? {
+        reinspectRoomId: reinspectionCandidates[roomKey(room)].roomId,
+        reinspectReadyAt: reinspectionCandidates[roomKey(room)].readyAt,
+      } : {}),
       defects: room.defects.map(defect => ({
         sourceId: defect.sourceId, inspectionId: defect.inspectionId,
         originalItem: defect.originalItem, originalFinding: defect.originalFinding, originalAction: defect.originalAction,
@@ -200,7 +234,7 @@ export function CheckoutPdfImport({ blocks }: { blocks: { id: number; code: stri
   }
 
   async function saveRooms() {
-    if (!parsed || busy || !pending.length || reviewNeeded || invalidEnglish || oversizedRooms.length || blockingErrors.length || sourceRoomNeedsConfirmation) return;
+    if (!parsed || busy || !pending.length || reviewNeeded || invalidEnglish || oversizedRooms.length || blockingErrors.length || sourceRoomNeedsConfirmation || reinspectionNeedsConfirmation || reinspectionError) return;
     setSaving(true); setError("");
     let changed = false;
     let totalCreated = created;
@@ -248,7 +282,7 @@ export function CheckoutPdfImport({ blocks }: { blocks: { id: number; code: stri
         if (result.created) totalCreated++;
         setOutcomes(current => ({ ...current, [roomKey(room)]: result }));
       }
-      setProgress(totalCreated ? "Selected rooms have been checked. Created forms are ready for assignment below." : "All selected rooms already have saved records. No new Defect Forms were created.");
+      setProgress(totalCreated ? "Selected rooms have been checked. New inspection work is ready for assignment below." : "All selected rooms already have saved records. No new Defect Forms were created.");
     } catch (cause) {
       setProgress("");
       setError(cause instanceof Error ? cause.message : "Unable to finish the import. Retry the remaining rooms.");
@@ -273,6 +307,7 @@ export function CheckoutPdfImport({ blocks }: { blocks: { id: number; code: stri
       <div className={styles.metrics} aria-label="Selected report totals"><div><strong>{chosen.length}</strong><span>rooms selected</span></div><div><strong>{defectCount}</strong><span>defect items</span></div><div><strong>{photoCount}</strong><span>source photos</span></div></div>
       <p className={styles.hint}>Known UTM SPACE furniture repairs are kept as source references and excluded from KLG work. Mixed or unrecorded ownership stays for review; the eleven cleaning categories still go to housekeeping. Delete report excludes an item and its photos; Undo restores them. An After photo does not mark a defect completed.</p>
       {referenceCount > 0 && <p className={styles.saved} role="status">{referenceCount} UTM SPACE furniture report{referenceCount === 1 ? "" : "s"} kept as source reference{referenceCount === 1 ? "" : "s"}, outside KLG Defect Forms. All corresponding source photos are retained.</p>}
+      {reinspectionError && <p className={styles.error} role="alert">Existing room check failed: {reinspectionError}. Read the PDF again before creating forms.</p>}
       {parsed.warnings.length > 0 && <div className={styles.notice}><strong>Report notes</strong><ul>{parsed.warnings.map((warning, index) => <li key={index}>{warning}</li>)}</ul></div>}
       <div className={styles.selectionTools}><label><input type="checkbox" checked={importableRooms.length > 0 && importableRooms.every(room => selected.has(roomKey(room)))} disabled={saving || !importableRooms.length} onChange={event => setSelected(new Set(event.target.checked ? importableRooms.map(roomKey) : []))}/>Select all rooms</label><span>Review the English wording before creating forms.</span></div>
       <div className={styles.roomList}>{parsed.rooms.map(room => {
@@ -284,11 +319,16 @@ export function CheckoutPdfImport({ blocks }: { blocks: { id: number; code: stri
         const referencesOnly = roomReferences > 0 && roomWorkCount === 0;
         const needsReviewCount = outcome ? 0 : includedDefects.filter(defect => defect.needsReview && !checkedEnglish.has(defectKey(room, defect.sourceId))).length;
         return <details key={key} className={styles.room} open={expandedRooms.has(key)} onToggle={event => { if (event.target === event.currentTarget) toggleRoom(room, event.currentTarget.open); }}>
-          <summary><span className={styles.roomName}>Block {room.blockCode} · {room.roomNo}</span><span>{roomWorkCount} defect{roomWorkCount === 1 ? "" : "s"}</span>{roomReferences > 0 && <span className={styles.outcome}>{roomReferences} UTM SPACE reference{roomReferences === 1 ? "" : "s"}</span>}{cleaningOnly && <span className={styles.outcome}>Cleaning Only · Assign Cleaner</span>}{needsReviewCount > 0 && <span className={styles.outcome} aria-label={`Needs review: ${needsReviewCount} defect${needsReviewCount === 1 ? "" : "s"} in ${room.roomNo}`}>Needs review · {needsReviewCount}</span>}{outcome && <span className={styles.outcome}>{outcome.created ? "Created" : "Skipped"}</span>}</summary>
+          <summary><span className={styles.roomName}>Block {room.blockCode} · {room.roomNo}</span><span>{roomWorkCount} defect{roomWorkCount === 1 ? "" : "s"}</span>{roomReferences > 0 && <span className={styles.outcome}>{roomReferences} UTM SPACE reference{roomReferences === 1 ? "" : "s"}</span>}{cleaningOnly && <span className={styles.outcome}>Cleaning Only · Assign Cleaner</span>}{needsReviewCount > 0 && <span className={styles.outcome} aria-label={`Needs review: ${needsReviewCount} defect${needsReviewCount === 1 ? "" : "s"} in ${room.roomNo}`}>Needs review · {needsReviewCount}</span>}{outcome && <span className={styles.outcome}>{outcome.reopened ? "Reopened" : outcome.created ? "Created" : "Skipped"}</span>}</summary>
           {expandedRooms.has(key) && <div className={styles.roomBody}>
             <label className={styles.roomCheck}><input type="checkbox" checked={includedDefects.length > 0 && selected.has(key)} disabled={saving || Boolean(outcome) || !includedDefects.length} onChange={event => setSelected(current => { const next = new Set(current); if (event.target.checked) next.add(key); else next.delete(key); return next; })}/>Include {room.roomNo}</label>
+            {reinspectionCandidates[key] && <div className={styles.notice}>
+              <strong>Second inspection · Existing Ready for Occupancy room</strong>
+              <p>{reinspectionCandidates[key].referenceNo} will be reopened for the new PM findings. Previous repairs, painting, cleaning, photos and history are retained.</p>
+              <label className={styles.reviewCheck}><input type="checkbox" checked={reinspectionConfirmed.has(key)} disabled={busy || Boolean(outcome)} onChange={event => setReinspectionConfirmed(current => { const next = new Set(current); if (event.target.checked) next.add(key); else next.delete(key); return next; })}/><span>Reopen {room.roomNo} for this new inspection.</span></label>
+            </div>}
             {!includedDefects.length && <p className={styles.saved}>All reports removed. This room will not create a Defect Form. Undo an item to include it again.</p>}
-            {outcome && <p className={styles.saved}>{outcome.created ? referencesOnly ? "Room source references saved. No KLG maintenance defects were created." : cleaningOnly ? "Defect Form created. Ready to assign a cleaner." : "Defect Form created. Ready to assign maintenance staff." : outcome.reason || "This room already exists and was skipped."}{outcome.roomId && <> <a href={`/admin/checkouts/${outcome.roomId}`}>Open room</a></>}</p>}
+            {outcome && <p className={styles.saved}>{outcome.reopened ? "Room reopened for the new inspection. Previous records retained; new work is ready for assignment." : outcome.created ? referencesOnly ? "Room source references saved. No KLG maintenance defects were created." : cleaningOnly ? "Defect Form created. Ready to assign a cleaner." : "Defect Form created. Ready to assign maintenance staff." : outcome.reason || "This room already exists and was skipped."}{outcome.roomId && <> <a href={`/admin/checkouts/${outcome.roomId}`}>Open room</a></>}</p>}
             {room.defects.map(defect => excludedDefects.has(defectKey(room, defect.sourceId)) ? <article key={defect.sourceId} className={styles.removed}>
               <div><strong>{defect.sourceId}</strong><p>Removed from import · {defect.title}</p></div>
               <button type="button" className="button secondary" disabled={saving || Boolean(outcome)} aria-label={`Undo delete report ${defect.sourceId} in ${room.roomNo}`} onClick={() => toggleDefect(room, defect.sourceId)}><Undo2 size={16}/>Undo</button>
@@ -306,11 +346,12 @@ export function CheckoutPdfImport({ blocks }: { blocks: { id: number; code: stri
         </details>;
       })}</div>
       <div className={styles.footer}>
-        {(created > 0 || skipped > 0) && <p role="status">{created} room{created === 1 ? "" : "s"} created{skipped ? ` · ${skipped} existing room${skipped === 1 ? "" : "s"} skipped` : ""}. {pending.length ? "Retry saves only the remaining rooms." : created ? "Created forms are ready for assignment." : "Existing records and their progress were retained."}</p>}
+        {(created > 0 || skipped > 0) && <p role="status">{created - reopened} room{created - reopened === 1 ? "" : "s"} created{reopened > 0 ? ` · ${reopened} room${reopened === 1 ? "" : "s"} reopened` : ""}{skipped ? ` · ${skipped} existing room${skipped === 1 ? "" : "s"} skipped` : ""}. {pending.length ? "Retry saves only the remaining rooms." : created ? "New inspection work is ready for assignment." : "Existing records and their progress were retained."}</p>}
+        {reinspectionNeedsConfirmation && <p className={styles.hint}>Confirm reopening each existing Ready room before creating the new inspection work.</p>}
         {reviewNeeded && <p className={styles.hint}>Confirm the flagged English descriptions before creating forms.</p>}
         {invalidEnglish && <p className={styles.hint}>Every selected defect needs an English title and description.</p>}
         {oversizedRooms.length > 0 && <p className={styles.hint}>Select a smaller report for {oversizedRooms.map(room => room.roomNo).join(", ")}. Each room supports up to 50 defects and 20 photos.</p>}
-        <button type="button" className="button" disabled={busy || !pending.length || reviewNeeded || invalidEnglish || oversizedRooms.length > 0 || blockingErrors.length > 0 || sourceRoomNeedsConfirmation} onClick={() => void saveRooms()}>{saving ? <><LoaderCircle size={18} className={styles.spin}/>Creating Defect Forms…</> : `Create Defect Forms (${pending.length} room${pending.length === 1 ? "" : "s"})`}</button>
+        <button type="button" className="button" disabled={busy || !pending.length || reviewNeeded || invalidEnglish || oversizedRooms.length > 0 || blockingErrors.length > 0 || sourceRoomNeedsConfirmation || reinspectionNeedsConfirmation || Boolean(reinspectionError)} onClick={() => void saveRooms()}>{saving ? <><LoaderCircle size={18} className={styles.spin}/>Creating Defect Forms…</> : `Create Defect Forms (${pending.length} room${pending.length === 1 ? "" : "s"})`}</button>
       </div>
     </>}
     {saving && <p className={styles.progress} role="status"><LoaderCircle size={20} className={styles.spin}/>{progress}</p>}

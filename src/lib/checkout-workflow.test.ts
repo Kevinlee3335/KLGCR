@@ -10,3 +10,32 @@ describe("confirmed cobweb routing",()=>{
   expect(isHousekeepingDefect({description})).toBe(false);expect(isRepairDefect({description})).toBe(true);
  });
 });
+
+import {checkoutCurrentRoundDefects,checkoutCurrentRoundProgress,checkoutDefectStatusLabel,hasPriorCheckoutCleaningCompletion} from "./checkouts";
+describe("PM reinspection presentation",()=>{
+ const old="2026-11-30T03:00:00Z",prior="2026-12-05T05:30:00Z",start="2026-12-16T04:52:00Z";
+ const cleaning={description:"Fan dirty",work_scope:"housekeeping",status:"open",created_at:old};
+ const repair={description:"Wall moldy",work_scope:"maintenance",status:"rectified",created_at:old};
+ const newRepair={...repair,status:"open",created_at:start};
+ const newCleaning={...cleaning,created_at:start};
+ it("preserves actual prior room-level cleaning completion without changing stored findings",()=>{
+  const before=structuredClone(cleaning);
+  expect(checkoutDefectStatusLabel(cleaning,"second_inspection",prior)).toBe("Done");
+  expect(checkoutDefectStatusLabel(newCleaning,"second_inspection",prior)).toBe("Pending Cleaning");
+  expect(checkoutDefectStatusLabel(newCleaning,"ready_for_occupancy",prior)).toBe("Done");
+  expect(checkoutDefectStatusLabel(repair,"second_inspection",prior)).toBe("Done");
+  expect(checkoutDefectStatusLabel(newRepair,"second_inspection",prior)).toBe("Pending Repair");
+  expect(cleaning).toEqual(before);
+  expect(hasPriorCheckoutCleaningCompletion({...cleaning,created_at:null},prior)).toBe(false);
+  expect(hasPriorCheckoutCleaningCompletion({...cleaning,work_scope:"utmspace_reference"},prior)).toBe(false);
+ });
+ it("uses only current findings for current progress but keeps an unexpected historical open repair",()=>{
+  const rows=[cleaning,repair,newRepair,newCleaning];
+  expect(checkoutCurrentRoundDefects(rows,start)).toEqual([newRepair,newCleaning]);
+  expect(checkoutCurrentRoundProgress(rows,start)).toEqual({total:1,completed:0,remaining:1,percent:0});
+  expect(checkoutCurrentRoundProgress(rows)).toEqual({total:2,completed:1,remaining:1,percent:50});
+  const oldUnfinished={...repair,status:"open"};
+  expect(checkoutCurrentRoundDefects([...rows,oldUnfinished],start)).toContain(oldUnfinished);
+  expect(checkoutCurrentRoundProgress([...rows,oldUnfinished],start)).toMatchObject({total:2,remaining:2});
+ });
+});

@@ -26,17 +26,18 @@ insert into public.checkout_batches(state) values('active');
 create table public.checkout_rooms(
  id uuid primary key default gen_random_uuid(),block_id integer references public.blocks(id),room_no text,
  reference_no text default 'TEST',utmspace_defects text,created_by uuid,created_at timestamptz default now(),
- status text default 'second_inspection',assigned_to uuid,cleaner_id uuid,deleted_at timestamptz,
+ status text default 'second_inspection',assigned_to uuid,cleaner_id uuid,deleted_at timestamptz,ready_at timestamptz,
  batch_id uuid default (null),batch_archived_at timestamptz);
 create table public.checkout_defects(
  id uuid primary key default gen_random_uuid(),checkout_room_id uuid references public.checkout_rooms(id),
- description text,source text,status text default 'open',created_by uuid);
+ description text,source text,status text default 'open',created_by uuid,work_scope text default 'maintenance',created_at timestamptz default now());
 create table public.checkout_photos(
  id uuid primary key default gen_random_uuid(),checkout_room_id uuid references public.checkout_rooms(id),
  defect_id uuid references public.checkout_defects(id),kind text,storage_path text,uploaded_by uuid);
 create table public.checkout_history(
  id bigint generated always as identity primary key,checkout_room_id uuid references public.checkout_rooms(id),
- actor_id uuid,action text,notes text,to_status text);
+ actor_id uuid,action text,notes text,from_status text,to_status text);
+create table public.checkout_paint_tasks(id uuid primary key default gen_random_uuid(),checkout_room_id uuid,status text);
 create table storage.objects(bucket_id text,name text,metadata jsonb,primary key(bucket_id,name));
 alter table public.checkout_rooms enable row level security;
 alter table public.checkout_defects enable row level security;
@@ -56,7 +57,7 @@ create policy "participants read registered inspection evidence" on storage.obje
  using(bucket_id='checkout-evidence' and exists(select 1 from public.checkout_photos p join public.checkout_rooms r on r.id=p.checkout_room_id
  where p.storage_path=name and r.deleted_at is null and (public.is_management() or r.assigned_to=auth.uid() or r.cleaner_id=auth.uid())));
 grant usage on schema public,auth,storage to anon,authenticated;
-grant select on public.profiles,public.blocks,public.checkout_batches to authenticated;
+grant select on public.profiles,public.blocks,public.checkout_batches,public.checkout_paint_tasks to authenticated;
 grant select,insert,update on public.checkout_rooms,public.checkout_defects,public.checkout_photos,public.checkout_history to authenticated;
 grant usage,select on sequence public.checkout_history_id_seq to authenticated;
 grant select,insert,delete on storage.objects to authenticated;
@@ -88,7 +89,7 @@ let db: PGlite;
 async function login(id: string, role = "authenticated") {
   await db.exec(`reset role; set app.uid='${id}';set role ${role}`);
 }
-async function call(room = input(), photos = mapping(), importId: string = IMPORT) {
+async function call(room: ReturnType<typeof input> & {reinspectRoomId?:string;reinspectReadyAt?:string} = input(), photos = mapping(), importId: string = IMPORT) {
   const result = await db.query<{ result: Imported }>("select public.import_checkout_pdf_room($1,$2,$3) result", [room, importId, photos]);
   return result.rows[0].result;
 }
@@ -103,7 +104,9 @@ async function counts() {
   return result;
 }
 beforeAll(async () => {
-  db = new PGlite(); await db.exec(fixture); await db.exec(migration); await db.exec(wordingBoundaryMigration); await db.exec(readFileSync("supabase/migrations/20261203044313_checkout_cobwebs_and_confirmed_translations.sql", "utf8")); await db.exec(readFileSync("supabase/migrations/20261216045002_checkout_pm_pdf_reference.sql", "utf8")); await login(ADMIN);
+  db = new PGlite(); await db.exec(fixture); await db.exec(migration); await db.exec(wordingBoundaryMigration); await db.exec(readFileSync("supabase/migrations/20261203044313_checkout_cobwebs_and_confirmed_translations.sql", "utf8")); await db.exec(readFileSync("supabase/migrations/20261216045002_checkout_pm_pdf_reference.sql", "utf8"));
+  await db.exec("create function public.checkout_is_repair_defect(d text, scope text) returns boolean language sql as $$select scope not in ('housekeeping','utmspace_reference','none') and not public.checkout_is_cleaning_only_defect(d)$$");
+  await db.exec(readFileSync("supabase/migrations/20261216045941_checkout_pm_reinspection.sql", "utf8")); await login(ADMIN);
 }, 30_000);
 afterAll(async () => { await db?.close(); });
 
@@ -393,6 +396,82 @@ describe("direct PDF RPC preserves confirmed English wording", () => {
       room.defects[0].inspectionId = "PM-2026-0406";
       await expect(call(room,[])).rejects.toThrow(/PM finding reference must match|Invalid PDF defect entry/);
     }
+    expect(await counts()).toEqual(before);
+  });
+  it("appends only newly authorized PM findings and verified evidence without rewriting old Ready work", async () => {
+    const original = input("DF-2026-9701", "B970",false);
+    const oldRoom = await call(original,[]);
+    const roomId = oldRoom.roomId, readyAt = "2025-12-07T08:30:18.970678+00:00";
+    await db.exec("reset role");
+    await db.query("update checkout_defects set status='rectified',created_at='2025-12-01' where checkout_room_id=$1",[roomId]);
+    await db.query("insert into checkout_defects(checkout_room_id,description,source,status,created_by,work_scope,created_at) values($1,'Floor dirty','utmspace','open',$2,'housekeeping','2025-12-01')",[roomId,ADMIN]);
+    await db.query("update checkout_rooms set status='ready_for_occupancy',assigned_to=$2,cleaner_id=$3,ready_at=$4 where id=$1",[roomId,WORKER,OTHER,readyAt]);
+    await db.query("insert into checkout_paint_tasks(checkout_room_id,status) values($1,'completed')",[roomId]);
+    await db.query("insert into checkout_photos(checkout_room_id,kind,storage_path,uploaded_by) values($1,'completion','old-room-photo.jpg',$2)",[roomId,ADMIN]);
+    const old = (await db.query<{source:unknown}>("select utmspace_pdf_source source from checkout_rooms where id=$1",[roomId])).rows[0].source;
+    const snapshot = (await db.query<{defect:string;photo:string;paint:string;history:string}>(`select
+      (select md5(jsonb_agg(to_jsonb(d) order by id)::text) from checkout_defects d where checkout_room_id=$1) defect,
+      (select md5(jsonb_agg(to_jsonb(p) order by id)::text) from checkout_photos p where checkout_room_id=$1) photo,
+      (select md5(jsonb_agg(to_jsonb(t) order by id)::text) from checkout_paint_tasks t where checkout_room_id=$1) paint,
+      (select md5(jsonb_agg(to_jsonb(h) order by id)::text) from checkout_history h where checkout_room_id=$1) history`,[roomId])).rows[0];
+    await login(ADMIN);
+    const next = input("PM-2026-9702-ITEM-2","B970");
+    Object.assign(next.defects[0],{inspectionId:"PM-2026-9702",reportedDate:"2025-12-14",sourceStatus:"Not OK"});
+    const path = PATH.replace(PHOTO,"00000000-0000-4000-8000-000000000970");
+    await db.query("insert into storage.objects values('checkout-evidence',$1,$2)",[path,{size:100,mimetype:"image/jpeg"}]);
+    const photos = [{path,sourceId:next.defects[0].sourceId,photoIndex:0}];
+    expect(await call(next,photos)).toMatchObject({created:false,roomId}); // No implicit opt-in.
+    const explicit = {...next,reinspectRoomId:roomId,reinspectReadyAt:readyAt};
+    await expect(call({...explicit,reinspectReadyAt:"2025-12-07T08:30:18.970679+00:00"},photos)).rejects.toThrow("Ready room changed");
+    await expect(call(explicit,[{...photos[0],path:PATH.replace(PHOTO,"00000000-0000-4000-8000-000000009999")}])).rejects.toThrow("Photo upload is incomplete");
+    expect(await call(explicit,photos)).toMatchObject({created:true,roomId,reopened:true});
+    expect(await call(explicit,photos)).toMatchObject({created:false,roomId}); // Retry unchanged.
+    await db.exec("reset role");
+    const result = (await db.query<Record<string,unknown>>(`select status,assigned_to,cleaner_id,ready_at,
+      prior_ready_at=$2::timestamptz as prior_ready_exact,reinspection_started_at is not null as reopened,utmspace_pdf_source,
+      (select bool_and(d.created_at=checkout_rooms.reinspection_started_at) from checkout_defects d where checkout_room_id=$1 and utmspace_source_id='PM-2026-9702-ITEM-2') exact_round
+      from checkout_rooms where id=$1`,[roomId,readyAt])).rows[0];
+    expect(result).toMatchObject({status:"second_inspection",assigned_to:null,cleaner_id:null,ready_at:null,prior_ready_exact:true,reopened:true,utmspace_pdf_source:old,exact_round:true});
+    expect((await db.query("select count(*)::int count from checkout_rooms where room_no='B970'")).rows[0]).toEqual({count:1});
+    const retained = (await db.query(`select
+      (select md5(jsonb_agg(to_jsonb(d) order by id)::text) from checkout_defects d where checkout_room_id=$1 and utmspace_source_id is distinct from 'PM-2026-9702-ITEM-2') defect,
+      (select md5(jsonb_agg(to_jsonb(p) order by id)::text) from checkout_photos p where checkout_room_id=$1 and storage_path='old-room-photo.jpg') photo,
+      (select md5(jsonb_agg(to_jsonb(t) order by id)::text) from checkout_paint_tasks t where checkout_room_id=$1) paint,
+      (select md5(jsonb_agg(to_jsonb(h) order by id)::text) from checkout_history h where checkout_room_id=$1 and action<>'utmspace_pdf_reinspection') history`,[roomId])).rows[0];
+    expect(retained).toEqual(snapshot);
+    expect((await db.query("select action,from_status,to_status,notes from checkout_history where checkout_room_id=$1 and action='utmspace_pdf_reinspection'",[roomId])).rows).toMatchObject([
+      {action:"utmspace_pdf_reinspection",from_status:"ready_for_occupancy",to_status:"second_inspection",notes:expect.stringContaining("2025-12-07 16:30:18.970678 MYT")}
+    ]);
+    expect((await db.query("select d.status,p.storage_path,d.utmspace_pdf_source source,p.utmspace_pdf_source photo from checkout_defects d join checkout_photos p on p.defect_id=d.id where p.checkout_room_id=$1 and p.storage_path=$2",[roomId,path])).rows).toMatchObject([
+      {status:"open",storage_path:path,source:{sourceId:next.defects[0].sourceId,fileHash:next.fileHash,reinspection:true},photo:{sourceId:next.defects[0].sourceId,fileHash:next.fileHash,reinspection:true}}
+    ]);
+    await login(ADMIN);
+  });
+  it("rejects wrong room, stale dates, non-PM, duplicate/unfinished work, closed batch and unauthorized reinspection",async()=>{
+    const roomId = (await call(input("DF-2026-9711","B971",false),[])).roomId;
+    const readyAt="2025-12-07T08:30:18.970678+00:00";
+    await db.exec("reset role");
+    await db.query("update checkout_defects set status='rectified' where checkout_room_id=$1",[roomId]);
+    await db.query("update checkout_rooms set status='ready_for_occupancy',ready_at=$2 where id=$1",[roomId,readyAt]);
+    await login(ADMIN);
+    const next = input("PM-2026-9712-ITEM-1","B971",false);
+    Object.assign(next.defects[0],{inspectionId:"PM-2026-9712",reportedDate:"2025-12-14",sourceStatus:"Not OK"});
+    const explicit={...next,reinspectRoomId:roomId,reinspectReadyAt:readyAt};
+    const before = await counts();
+    await expect(call({...explicit,reinspectRoomId:"00000000-0000-4000-8000-000000009711"},[])).rejects.toThrow("reviewed room changed");
+    await expect(call({...explicit,defects:[{...next.defects[0],sourceId:"DF-2026-9713"}]},[])).rejects.toThrow("actual dated PM inspection");
+    await expect(call({...explicit,defects:[{...next.defects[0],reportedDate:"2025-12-07"}]},[])).rejects.toThrow("inspection date must be after");
+    await expect(call({...explicit,defects:[{...next.defects[0],reportedDate:"9999-12-07"}]},[])).rejects.toThrow("inspection date must be after");
+    await db.exec("reset role"); await db.query("insert into checkout_paint_tasks(checkout_room_id,status) values($1,'assigned')",[roomId]); await login(ADMIN);
+    await expect(call(explicit,[])).rejects.toThrow("painting is still outstanding");
+    await db.exec("reset role"); await db.query("delete from checkout_paint_tasks where checkout_room_id=$1",[roomId]);
+    await db.query("update checkout_defects set status='open' where checkout_room_id=$1",[roomId]);await login(ADMIN);
+    await expect(call(explicit,[])).rejects.toThrow("painting is still outstanding");
+    await db.exec("reset role");await db.query("update checkout_defects set status='rectified' where checkout_room_id=$1",[roomId]);
+    await db.query("update checkout_batches set state='closing' where id=(select batch_id from checkout_rooms where id=$1)",[roomId]);await login(ADMIN);
+    await expect(call(explicit,[])).rejects.toThrow("Batch reports");
+    await db.exec("reset role");await db.query("update checkout_batches set state='active' where id=(select batch_id from checkout_rooms where id=$1)",[roomId]);await login(WORKER);
+    await expect(call(explicit,[])).rejects.toThrow("Administrator access required");await login(ADMIN);
     expect(await counts()).toEqual(before);
   });
   it("retains invoker security, a fixed search path and authenticated-only RPC access", async () => {

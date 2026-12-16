@@ -17,7 +17,7 @@ export default async function Page() {
   let failed = false;
   for (let offset = 0; ; offset += 500) {
     const {data, error} = await db.from("checkout_rooms")
-      .select("id,status,room_no,created_at,utmspace_pdf_source,blocks!inner(code),checkout_defects(id,description,status,work_scope,utmspace_source_id,utmspace_pdf_source)")
+      .select("id,status,room_no,created_at,prior_ready_at,utmspace_pdf_source,blocks!inner(code),checkout_defects(id,description,status,created_at,work_scope,utmspace_source_id,utmspace_pdf_source)")
       .is("deleted_at", null).is("batch_archived_at", null).in("blocks.code", ["A","B"])
       .order("created_at", {ascending: false}).order("id", {ascending: false}).range(offset, offset + 499);
     if (error) { failed = true; break; }
@@ -29,7 +29,7 @@ export default async function Page() {
       const report = importedCheckoutReport(row) || {
         checkoutId: row.id, roomNo: roomNo.startsWith(block) ? roomNo : block + roomNo,
         block, roomStatus: row.status, createdAt: row.created_at, reportedDate: null, filename: null,
-        defects: (row.checkout_defects || []).map(d => ({id: d.id, description: d.description, status: d.status, work_scope: d.work_scope, sourceId: null, originalItem: null, completed: checkoutFindingComplete(row.status,d)})),
+        defects: (row.checkout_defects || []).map(d => ({id: d.id, description: d.description, status: d.status, work_scope: d.work_scope, sourceId: null, originalItem: null, completed: checkoutFindingComplete(row.status,d,row.prior_ready_at)})),
       };
       // IDs are only used by the summary frame as row keys, not live detail links.
       const key = `f0000000-0000-4000-8000-${String(reports.length + 1).padStart(12, "0")}`;

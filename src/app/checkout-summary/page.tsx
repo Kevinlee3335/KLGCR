@@ -20,13 +20,13 @@ export default async function Page({searchParams}:{searchParams:Promise<{blocks?
   const db=createAdminClient(),reports:ImportedCheckoutReport[]=[];
   let failed=false;
   for(let offset=0;;offset+=500) {
-    const {data,error}=await db.from("checkout_rooms").select("id,status,room_no,created_at,utmspace_pdf_source,blocks!inner(code),checkout_defects(id,description,status,work_scope,utmspace_source_id,utmspace_pdf_source)").is("deleted_at",null).is("batch_archived_at",null).order("created_at",{ascending:false}).order("id",{ascending:false}).range(offset,offset+499);
+    const {data,error}=await db.from("checkout_rooms").select("id,status,room_no,created_at,prior_ready_at,utmspace_pdf_source,blocks!inner(code),checkout_defects(id,description,status,created_at,work_scope,utmspace_source_id,utmspace_pdf_source)").is("deleted_at",null).is("batch_archived_at",null).order("created_at",{ascending:false}).order("id",{ascending:false}).range(offset,offset+499);
     if(error){failed=true;break;}
     for(const raw of data||[]) {
       const row=raw as unknown as CheckoutSummarySourceRow;
       const block=(Array.isArray(row.blocks)?row.blocks[0]:row.blocks)?.code;
       if(!block||!/[ABCD]/.test(block))continue;
-      const report=importedCheckoutReport(row)||{checkoutId:row.id,roomNo:row.room_no.startsWith(block)?row.room_no:block+row.room_no,block:block as ImportedCheckoutReport["block"],roomStatus:row.status,createdAt:row.created_at,reportedDate:null,filename:null,defects:(row.checkout_defects||[]).map(d=>({id:d.id,description:d.description,status:d.status,work_scope:d.work_scope,sourceId:null,originalItem:null,completed:checkoutFindingComplete(row.status,d)}))};
+      const report=importedCheckoutReport(row)||{checkoutId:row.id,roomNo:row.room_no.startsWith(block)?row.room_no:block+row.room_no,block:block as ImportedCheckoutReport["block"],roomStatus:row.status,createdAt:row.created_at,reportedDate:null,filename:null,defects:(row.checkout_defects||[]).map(d=>({id:d.id,description:d.description,status:d.status,work_scope:d.work_scope,sourceId:null,originalItem:null,completed:checkoutFindingComplete(row.status,d,row.prior_ready_at)}))};
       reports.push({...report,filename:null,reportedDate:null});
     }
     if(!data||data.length<500)break;
