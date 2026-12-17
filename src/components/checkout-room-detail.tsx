@@ -1,7 +1,7 @@
 import {History} from "lucide-react";
 import followUp from "@/components/monitoring-follow-up.module.css";
 import statusTable from "@/components/checkout-status-table.module.css";
-import {checkoutHistoryDisplayNote} from "@/lib/checkout-history";
+import {checkoutHistoryDisplayActivity, checkoutHistoryDisplayNote} from "@/lib/checkout-history";
 
 type HeroProps = {
   reference:string;
@@ -36,7 +36,7 @@ export type CheckoutRoomHistoryRow = {
  * Original audit notes remain intact in storage; Admin displays readable notes.
  * UTMSPACE must supply approved projected operational history, never raw audit
  * notes or arbitrary record metadata. */
-export function CheckoutRoomHistory({rows}:{rows:readonly CheckoutRoomHistoryRow[]}) {
+export function CheckoutRoomHistory({rows,staffNames}:{rows:readonly CheckoutRoomHistoryRow[];staffNames?:ReadonlyMap<string,string>}) {
   return <section className={followUp.panel} aria-labelledby="checkout-history-title">
     <header className={followUp.header}>
       <div className={followUp.heading}>
@@ -52,10 +52,10 @@ export function CheckoutRoomHistory({rows}:{rows:readonly CheckoutRoomHistoryRow
       <table className={`${followUp.table} ${statusTable.table}`}>
         <thead><tr><th scope="col">Activity</th><th scope="col">Staff</th><th scope="col">Date &amp; time</th><th scope="col">Notes</th></tr></thead>
         <tbody>{rows.map(row=><tr key={row.id}>
-          <td><strong>{row.activity}</strong></td>
+          <td><strong>{checkoutHistoryDisplayActivity(row.activity,row.notes)}</strong></td>
           <td>{row.staff || "—"}</td>
           <td>{row.at ? <time dateTime={row.at}>{new Date(row.at).toLocaleString("en-MY",{timeZone:"Asia/Kuala_Lumpur"})}</time> : "Date not recorded"}</td>
-          <td style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{checkoutHistoryDisplayNote(row.activity,row.notes) || "—"}</td>
+          <td style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{checkoutHistoryDisplayNote(row.activity,row.notes,staffNames) || "—"}</td>
         </tr>)}</tbody>
       </table>
     </div> : <p className={followUp.empty}>No history recorded yet.</p>}

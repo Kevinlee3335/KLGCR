@@ -1,4 +1,5 @@
 import { checkoutStaffHistoryNotes, checkoutStaffPhotos } from "@/lib/checkout-staff-view";
+import { checkoutHistoryDisplayActivity } from "@/lib/checkout-history";
 import { checkoutPdfPhotoCaption } from "@/lib/checkout-pdf-import";
 import { signEvidencePhotos } from "@/lib/evidence-urls";
 import type { createClient } from "@/lib/supabase/server";
@@ -29,10 +30,12 @@ export async function RoomHistory({ db, id, role, defects = [] }: Props) {
     .eq("checkout_room_id", id).order("created_at", { ascending: false });
   if (error) return <p className="error">Unable to load room history.</p>;
   return <section className="panel"><h3>History</h3>
-    <div className="history-list">{events?.map(event => <div key={event.id}>
-      <strong>{event.action.replaceAll("_"," ")}</strong>
+    <div className="history-list">{events?.map(event => {
+      const notes = checkoutStaffHistoryNotes(event.action, event.notes, role, defects);
+      return <div key={event.id}>
+      <strong>{checkoutHistoryDisplayActivity(event.action,event.notes)}</strong>
       <span>{(event.actor as unknown as {full_name: string} | null)?.full_name} · {new Date(event.created_at).toLocaleString("en-MY", { timeZone: "Asia/Kuala_Lumpur" })}</span>
-      {checkoutStaffHistoryNotes(event.action, event.notes, role, defects) && <p>{checkoutStaffHistoryNotes(event.action, event.notes, role, defects)}</p>}
-    </div>)}</div>
+      {notes && <p>{notes}</p>}
+    </div>;})}</div>
   </section>;
 }

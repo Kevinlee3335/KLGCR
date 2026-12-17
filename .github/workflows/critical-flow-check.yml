@@ -152,6 +152,7 @@ jobs:
           npm test -- --maxWorkers=2 --testTimeout=15000 \
             src/lib/checkout-batches.test.ts \
             src/lib/checkout-history.test.ts \
+            src/lib/checkout-history-staff.server.test.ts \
             src/components/checkout-room-detail.test.tsx \
             'src/app/(dashboard)/admin/checkouts/[id]/page.test.tsx' \
             'src/app/(dashboard)/admin/checkouts/batches/[id]/page.test.tsx' \

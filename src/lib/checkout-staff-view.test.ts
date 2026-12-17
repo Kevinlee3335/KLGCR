@@ -42,6 +42,14 @@ describe("check-out staff visibility", () => {
       expect(checkoutStaffHistoryNotes("rectification_completed", "[Inspection] Replaced leaking tap", role)).toBe("[Inspection] Replaced leaking tap");
     }
   });
+  it("removes generated task/profile identifiers only after existing role filtering", () => {
+    const id = "53c17bf5-6dc4-4324-a549-9336050300ed";
+    for (const role of ["maintenance_staff", "cleaner"] as const) {
+      expect(checkoutStaffHistoryNotes("bulk_assigned", "maintenance assigned to " + id, role)).toBe("Maintenance assigned.");
+      expect(checkoutStaffHistoryNotes("painting_defects_rectified", "Painting task " + id + " (GW): 4 matching defects rectified.", role)).toBe("4 matching defects rectified (Painting / General Worker).");
+      expect(checkoutStaffHistoryNotes("cleaning_completed", "A509 sudah kemas", role)).toBe("A509 sudah kemas");
+    }
+  });
   it("keeps assigned Cleaner evidence whole but signs only attributable repair or generic completion evidence for Maintenance", () => {
     const photos = [
       ...cleanerDescriptions.map((_, i) => ({ id: `hidden-${i}`, kind: "inspection", defect_id: `clean-${i}` })),

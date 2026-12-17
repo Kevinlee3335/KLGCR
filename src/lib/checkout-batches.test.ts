@@ -79,14 +79,19 @@ it('produces one A4 summary with 33 distinct materials and a complete paginated 
 it('keeps archived audit snapshots intact while printing readable operational history and ordinary notes',async()=>{
  const s=empty();
  s.rooms=[{id:'r',reference_no:'COR-HISTORY-QA',room_no:'706',block:'A',status:'second_inspection',deleted_at:null,created_at:s.batch.started_at,ready_at:null,maintenance_name:null,cleaner_name:null,inspection_checklist:null}];
+ const historicMaintenance='5ef5b933-d80a-46c5-b91b-50e13fae78fe',unavailableCleaner='83d56c84-6e2f-4370-88a4-34354126e0f9',paintingTask='56faa3b5-2231-46d0-bf80-ad2c0c75b598';
  const audit=JSON.stringify({reason:'Kevin confirmed cleaning only. Awaiting Cleaner assignment.',beforeRoom:{id:'internal-room-id',fileHash:'private-source-hash'},afterRoom:{snapshot:'UNRENDERABLE_AUDIT_SNAPSHOT'.repeat(500)},beforeDefect:{work_scope:'maintenance'},afterDefect:{work_scope:'housekeeping'}});
  s.history=[
   {id:'scope',checkout_room_id:'r',action:'odour_reclassified_to_housekeeping',actor_name:'KEVIN LEE',created_at:s.batch.started_at,notes:audit},
   {id:'repair',checkout_room_id:'r',action:'rectification_completed',actor_name:'Test Maintenance',created_at:s.batch.started_at,notes:'Replaced faulty tap. Checked for leaks.'},
+  {id:'assignment',checkout_room_id:'r',action:'bulk_assigned',actor_name:'Test Admin',created_at:s.batch.started_at,notes:'maintenance assigned to '+historicMaintenance},
+  {id:'clean-assignment',checkout_room_id:'r',action:'bulk_assigned',actor_name:'Test Admin',created_at:s.batch.started_at,notes:'cleaner assigned to '+unavailableCleaner},
+  {id:'paint',checkout_room_id:'r',action:'painting_defects_rectified',actor_name:'Test Admin',created_at:s.batch.started_at,notes:'Painting task '+paintingTask+' (GW): 1 matching defects rectified.'},
+  {id:'sync',checkout_room_id:'r',action:'pdf_english_title_synchronized',actor_name:'Test Admin',created_at:s.batch.started_at,notes:'English titles synchronized to the saved defect wording requested by Kevin. Descriptions and source findings unchanged. '+JSON.stringify([{title:'Wall damp B108',previousTitle:'Wall moldy B108',defectId:'private-defect-id',sourceId:'DF-2026-1078'}])},
   {id:'empty',checkout_room_id:'r',action:'record_created',actor_name:'Test Admin',created_at:s.batch.started_at,notes:null}
  ];
  const original=JSON.stringify(s);
- const bytes=await checkoutBatchPdf(s,'details');
+ const bytes=await checkoutBatchPdf(s,'details',undefined,new Map([[historicMaintenance,'Historical Maintenance QA']]));
  if(process.env.CHECKOUT_PDF_QA==='1'){mkdirSync('/tmp/checkout-batch-qa',{recursive:true});writeFileSync('/tmp/checkout-batch-qa/history.pdf',bytes);}
  const {getDocument}=await import('pdfjs-dist/legacy/build/pdf.mjs');
  const task=getDocument({data:new Uint8Array(bytes),isEvalSupported:false,useSystemFonts:true});
@@ -95,13 +100,20 @@ it('keeps archived audit snapshots intact while printing readable operational hi
   for(let page=1;page<=doc.numPages;page++)content+=' '+(await (await doc.getPage(page)).getTextContent()).items.flatMap(item=>'str' in item?[item.str]:[]).join(' ');
   content=content.replace(/\s+/g,' ');
   expect(content).toContain('Complete work history');
-  expect(content).toContain('odour reclassified to housekeeping');
+  expect(content).toMatch(/Odour (?:assigned|moved) to housekeeping/);
   expect(content).toContain('Kevin confirmed cleaning only. Awaiting Cleaner assignment.');
   expect(content).toContain('KEVIN LEE');
   expect(content).toContain('Replaced faulty tap. Checked for leaks.');
   expect(content).toContain('Test Maintenance');
   expect(content).toContain('No note recorded');
-  expect(content).not.toMatch(/beforeRoom|afterRoom|internal-room-id|private-source-hash|UNRENDERABLE_AUDIT_SNAPSHOT/);
+  expect(content).toContain('Maintenance assigned to Historical Maintenance QA.');
+  expect(content).toContain('Cleaner assigned.');
+  expect(content).toContain('1 matching defect rectified');
+  expect(content).toContain('General Worker');
+  expect(content).toContain('English titles updated');
+  expect(content).toContain('Wall damp B108');
+  expect(content).not.toMatch(/beforeRoom|afterRoom|internal-room-id|private-source-hash|UNRENDERABLE_AUDIT_SNAPSHOT|previousTitle|private-defect-id/);
+  for(const id of [historicMaintenance,unavailableCleaner,paintingTask])expect(content).not.toContain(id);
   expect(doc.numPages).toBeLessThan(10);
  }finally{await task.destroy();}
  expect(JSON.stringify(s)).toBe(original);
@@ -113,5 +125,21 @@ it('counts an occupied-room administrative Ready closure without claiming actual
  const s=empty();
  const room={reference_no:'COR',room_no:'A706',block:'A',status:'ready_for_occupancy',deleted_at:null,created_at:s.batch.started_at,ready_at:s.batch.closed_at,maintenance_name:null,cleaner_name:'Ariffin',inspection_checklist:null};
  s.rooms=[{...room,id:'occupied',occupancy_exception:A706_OCCUPANCY_EXCEPTION_REMARK},{...room,id:'actual',room_no:'A707'}];
+ s.defects=[{id:'skipped-cleaning',checkout_room_id:'occupied',description:'Room still smells musty',status:'open',source:'utmspace',work_scope:'housekeeping',utmspace_pdf_source:{occupancyException:true}}];
+ s.history=[{id:'occupied-ready',checkout_room_id:'occupied',action:'occupancy_exception_ready',notes:A706_OCCUPANCY_EXCEPTION_REMARK,actor_name:'Test Admin',created_at:s.batch.closed_at}];
+ const original=JSON.stringify(s);
  expect(batchSummary(s)).toMatchObject({total:2,ready:2,cleaned:1});
-});
+ const bytes=await checkoutBatchPdf(s,'details');
+ const {getDocument}=await import('pdfjs-dist/legacy/build/pdf.mjs');
+ const task=getDocument({data:new Uint8Array(bytes),isEvalSupported:false,useSystemFonts:true});
+ try {
+  const doc=await task.promise;let content='';
+  for(let page=1;page<=doc.numPages;page++)content+=' '+(await (await doc.getPage(page)).getTextContent()).items.flatMap(item=>'str' in item?[item.str]:[]).join(' ');
+  content=content.replace(/\s+/g,' ');
+  expect(content).toContain('Room still smells musty');
+  expect(content).toContain('Not performed — already occupied');
+  expect(content).toContain('Cleaning not performed — already occupied');
+  expect(content).toContain(A706_OCCUPANCY_EXCEPTION_REMARK);
+ }finally{await task.destroy();}
+ expect(JSON.stringify(s)).toBe(original);
+},30_000);
