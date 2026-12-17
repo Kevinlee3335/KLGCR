@@ -11,10 +11,12 @@ import {
   type CheckoutPdfRoomInput, type CheckoutPdfUploadedPhoto,
 } from "@/lib/checkout-pdf-import";
 import { bulkAssignCheckouts } from "./actions";
+import { getCheckoutPdfConfirmedFinding } from "@/lib/checkout-pdf-confirmed-findings";
 
 type ValidatedPdfRoom = ReturnType<typeof checkoutPdfRoomPreviewSchema.parse>;
 type ReinspectionCandidate = { roomId: string; readyAt: string; referenceNo: string };
-type ReinspectionResult = ReinspectionCandidate | { candidate: null } | { blockedReason: string } | { error: string };
+type AppendCandidate = { appendRoomId: string; alreadySavedSourceIds: string[] };
+type ReinspectionResult = ReinspectionCandidate | AppendCandidate | { candidate: null } | { blockedReason: string } | { error: string };
 const mytDate = (date: Date) => new Date(date.getTime() + 8 * 60 * 60 * 1000).toISOString().slice(0, 10);
 
 /** Real DF action register aliases are source evidence, not a second defect.
@@ -37,6 +39,89 @@ async function checkCorrectionSourceConflicts(db: Awaited<ReturnType<typeof crea
     return { blockedReason: "An original DF action register reference already has a saved defect record. Existing work must not be created again." };
   }
   return null;
+}
+
+// The only append targets are the four reviewed current-batch rooms. No other
+// import can add to an existing room; the transaction independently locks and
+// rechecks the same source set, room identity, stage and original evidence.
+const confirmedBatchId = "0df540af-aa11-4e3d-bc56-3ff55b2327aa";
+const confirmedAppendTargets: Record<string, { id: string; inspection: string; prior: number[]; pending: number[] }> = {
+  A220: { id: "e006c29b-c3ba-4e9a-8172-85097b6c9f48", inspection: "PM-2026-0491", prior: [1,5,6,14,15], pending: [24] },
+  A714: { id: "e05fb736-395d-410b-8413-d168cbc80ea1", inspection: "PM-2026-0437", prior: [1,2,3,4,6,10,15,16], pending: [24] },
+  A809: { id: "5ded628f-1e04-4d3f-8498-355c53743bc1", inspection: "PM-2026-0428", prior: [1,2,3,12], pending: [24] },
+  A816: { id: "8766341f-d715-4694-87e3-2939de3519ed", inspection: "PM-2026-0427", prior: [1,2,4,15,16,23], pending: [21,25,26] },
+};
+const sourceSetMatches = (left: string[], right: string[]) => left.length === right.length && left.every(value => right.includes(value));
+function isOriginalSourceMatch(saved: unknown, source: ValidatedPdfRoom["defects"][number]) {
+  if (!saved || typeof saved !== "object" || Array.isArray(saved)) return false;
+  const row = saved as Record<string, unknown>;
+  const normalized = (value: unknown) => typeof value === "string" ? value.trim().replace(/\s+/g, " ").toLowerCase() : "";
+  const prior = row.pmCorrectionReference && typeof row.pmCorrectionReference === "object" && !Array.isArray(row.pmCorrectionReference)
+    ? row.pmCorrectionReference as Record<string, unknown> : {};
+  return row.sourceId === source.sourceId && row.inspectionId === source.inspectionId
+    && row.reportedDate === source.reportedDate && row.sourceStatus === source.sourceStatus
+    && normalized(row.originalItem) === normalized(source.originalItem) && normalized(row.originalFinding) === normalized(source.originalFinding)
+    && normalized(row.originalAction) === normalized(source.originalAction)
+    && row.pmSourceResponsibility === source.pmSourceResponsibility
+    && prior.sourceId === source.pmCorrectionReference?.sourceId
+    && prior.reportedDate === source.pmCorrectionReference?.reportedDate
+    && prior.sourceStatus === source.pmCorrectionReference?.sourceStatus
+    && prior.pic === source.pmCorrectionReference?.pic;
+}
+async function findConfirmedAppendCandidate(db: Awaited<ReturnType<typeof createClient>>, room: ValidatedPdfRoom,
+  mode: "preview" | "write"): Promise<AppendCandidate | { error: string } | null> {
+  if (room.blockCode !== "A" || room.reinspectRoomId || room.reinspectReadyAt) return null;
+  const target = confirmedAppendTargets[room.roomNo];
+  if (!target) return null;
+  const priorIds = target.prior.map(item => `${target.inspection}-ITEM-${item}`);
+  const pendingIds = target.pending.map(item => `${target.inspection}-ITEM-${item}`);
+  const ids = room.defects.map(defect => defect.sourceId);
+  const incomingPending = room.defects.filter(defect => pendingIds.includes(defect.sourceId));
+  if (!sourceSetMatches(ids, mode === "preview" ? [...priorIds,...pendingIds] : pendingIds)
+      || !incomingPending.every(defect => getCheckoutPdfConfirmedFinding(room.blockCode, room.roomNo, defect))) return null;
+
+  const [rooms, batch, sources] = await Promise.all([
+    db.from("checkout_rooms").select("id,room_no,status,batch_id,ready_at,cleaner_id")
+      .eq("block_id", room.blockId).is("deleted_at", null).is("batch_archived_at", null),
+    db.from("checkout_batches").select("id").eq("id", confirmedBatchId).eq("state", "active").maybeSingle(),
+    db.from("checkout_defects").select("checkout_room_id,source,utmspace_source_id,utmspace_source_key,utmspace_pdf_source")
+      .eq("checkout_room_id", target.id),
+  ]);
+  const failure = rooms.error || batch.error || sources.error;
+  if (failure) return { error: failure.message };
+  const matches = (rooms.data || []).filter(row => canonicalCheckoutPdfRoom(row.room_no, room.blockCode) === room.roomNo);
+  const existing = matches[0];
+  if (!batch.data || matches.length !== 1 || existing?.id !== target.id || existing.batch_id !== confirmedBatchId) {
+    return { error: "The confirmed pending PM room is no longer the reviewed current-batch room." };
+  }
+  const family = (sources.data || []).filter(row => {
+    const metadata = row.utmspace_pdf_source;
+    return row.source === "utmspace" && metadata && typeof metadata === "object" && !Array.isArray(metadata)
+      && metadata.inspectionId === target.inspection && metadata.reportedDate === "2026-12-15"
+      && row.utmspace_source_key === `${room.blockCode}:${room.roomNo}:${row.utmspace_source_id}`;
+  });
+  const saved = family.map(row => row.utmspace_source_id).filter((id): id is string => typeof id === "string");
+  if (!sourceSetMatches(saved, priorIds)) {
+    if (sourceSetMatches(saved, [...priorIds,...pendingIds])) {
+      // No special preview if the complete report has already been saved;
+      // the ordinary no-write exact-source duplicate guard will take precedence.
+      return mode === "preview" ? null : { appendRoomId: target.id, alreadySavedSourceIds: saved };
+    }
+    return { error: "The earlier saved PM source family changed. Review the existing room before appending." };
+  }
+  if (!["rectification","second_inspection"].includes(existing.status) || existing.ready_at || existing.cleaner_id) {
+    return { error: "The confirmed pending PM room is no longer eligible in its reviewed pre-cleaning stage." };
+  }
+  if (mode === "preview" && priorIds.some(id => {
+    const existingSource = family.find(row => row.utmspace_source_id === id);
+    const incoming = room.defects.find(defect => defect.sourceId === id);
+    return !existingSource || !incoming || !isOriginalSourceMatch(existingSource.utmspace_pdf_source, incoming);
+  })) return { error: "The saved source findings and uploaded original PM report do not match." };
+  if (mode === "preview") {
+    const conflict = await checkCorrectionSourceConflicts(db, room);
+    if (conflict) return { error: conflict.error || conflict.blockedReason || "The uploaded correction sources conflict with saved records." };
+  }
+  return { appendRoomId: target.id, alreadySavedSourceIds: saved };
 }
 
 /** Read-only preview eligibility. The RPC rechecks the same state under its transaction lock. */
@@ -84,6 +169,8 @@ export async function getCheckoutPdfReinspectionCandidate(input: CheckoutPdfRoom
   const db = await createClient();
   const { data: block, error: blockError } = await db.from("blocks").select("id,code").eq("id", room.blockId).eq("code", room.blockCode).maybeSingle();
   if (blockError || !block) return { error: blockError?.message || "Select the matching Block A or B." };
+  const append = await findConfirmedAppendCandidate(db, room, "preview");
+  if (append) return append;
   return findReinspectionCandidate(db, room);
 }
 
@@ -109,8 +196,12 @@ export async function prepareCheckoutPdfRoom(input: CheckoutPdfRoomInput) {
         || (room.reinspectRoomId && !ids.has(room.reinspectRoomId))) {
       return { error: "Some of these UTMSPACE references were imported before. Review the existing records before adding this room." };
     }
+    const append = await findConfirmedAppendCandidate(db, room, "write");
+    if (append && "error" in append) return append;
+    if (append && imported[0].checkout_room_id !== append.appendRoomId) return { error: "The saved pending source references belong to a different room." };
     return { skipped: true as const, roomId: imported[0].checkout_room_id as string,
-      reason: "These UTMSPACE defects were already imported; the existing record was retained." };
+      reason: "These UTMSPACE defects were already imported; the existing record was retained.",
+      ...(append ? { alreadySavedSourceIds: append.alreadySavedSourceIds } : {}) };
   }
   const { data: current, error: roomError } = await db.from("checkout_rooms").select("id,room_no")
     .eq("block_id", room.blockId).is("deleted_at", null).is("batch_archived_at", null);
@@ -123,8 +214,12 @@ export async function prepareCheckoutPdfRoom(input: CheckoutPdfRoomInput) {
     if (!("roomId" in candidate) || candidate.roomId !== room.reinspectRoomId || candidate.readyAt !== room.reinspectReadyAt) {
       return { error: "The reviewed Ready room changed or is no longer eligible. Refresh and confirm reinspection again." };
     }
-  } else if (existing) return { skipped: true as const, roomId: existing.id as string,
-    reason: "This room already has a record in the current batch. Its saved defects and progress were retained." };
+  } else if (existing) {
+    const append = await findConfirmedAppendCandidate(db, room, "write");
+    if (append && "error" in append) return append;
+    if (!append) return { skipped: true as const, roomId: existing.id as string,
+      reason: "This room already has a record in the current batch. Its saved defects and progress were retained." };
+  }
 
   const importId = crypto.randomUUID();
   const photos = room.defects.flatMap(defect => defect.photos.map((photo, photoIndex) => ({ ...photo, sourceId: defect.sourceId, photoIndex })));
@@ -165,8 +260,11 @@ export async function finishCheckoutPdfRoom(input: CheckoutPdfRoomInput, importI
   const db = await createClient();
   const aliasConflict = await checkCorrectionSourceConflicts(db, validation.data);
   if (aliasConflict) return { error: aliasConflict.error || aliasConflict.blockedReason };
+  const append = await findConfirmedAppendCandidate(db, validation.data, "write");
+  if (append && "error" in append) return append;
+  const payload = append ? { ...validation.data, appendRoomId: append.appendRoomId } : validation.data;
   const { data, error } = await db.rpc("import_checkout_pdf_room", {
-    p_room: validation.data, p_import_id: importId, p_photos: paths,
+    p_room: payload, p_import_id: importId, p_photos: paths,
   });
   if (error) return { error: error.message };
   if (!data || typeof data.roomId !== "string" || typeof data.created !== "boolean") {
@@ -174,7 +272,7 @@ export async function finishCheckoutPdfRoom(input: CheckoutPdfRoomInput, importI
   }
   revalidatePath("/admin/checkouts");
   revalidatePath(`/admin/checkouts/${data.roomId}`);
-  if (data.reopened === true) {
+  if (data.reopened === true || data.appended === true) {
     revalidatePath("/admin");
     revalidatePath("/admin/checkouts/inspection");
     revalidatePath("/staff");
@@ -182,7 +280,10 @@ export async function finishCheckoutPdfRoom(input: CheckoutPdfRoomInput, importI
     revalidatePath("/utmspace");
   }
   return { created: data.created as boolean, roomId: data.roomId as string, reason: data.reason as string | undefined,
-    ...(data.reopened === true ? { reopened: true as const } : {}) };
+    ...(data.reopened === true ? { reopened: true as const } : {}),
+    ...(data.appended === true ? { appended: true as const } : {}),
+    ...(Array.isArray(data.alreadySavedSourceIds) && data.alreadySavedSourceIds.every((id: unknown) => typeof id === "string")
+      ? { alreadySavedSourceIds: data.alreadySavedSourceIds as string[] } : {}) };
 }
 
 export async function assignImportedCheckout(id: string, form: FormData) {
@@ -198,3 +299,4 @@ export async function assignImportedCheckout(id: string, form: FormData) {
   revalidatePath(`/admin/checkouts/${id}`);
   redirect(`/admin/checkouts/${id}`);
 }
+

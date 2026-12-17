@@ -152,3 +152,39 @@ describe("post-import reconciliation of the current original PDF", () => {
     expect(input.selected.size).toBe(2);
   });
 });
+
+
+describe("exact-source append reconciliation", () => {
+  it("counts appended rooms separately and only fully verifies the upload after authoritative reconciliation of prior saved sources", () => {
+    const room=sampleRoom(1,3), input=base([room]);
+    const prior=room.defects.slice(0,2).map(item=>item.sourceId);
+    const alreadySavedBefore={ [key(room)]:prior };
+    const outcome={created:true,appended:true,roomId:"existing"};
+    input.outcomes[key(room)]=outcome;
+    const unresolved=getCheckoutPdfPendingSummary({...input,alreadySavedBefore});
+    expect(unresolved.createdRooms).toEqual([]);
+    expect(unresolved.appendedRooms).toEqual([]);
+    expect(unresolved.completeRooms).toEqual([]);
+    expect(unresolved.partialItemCount).toBe(1);
+    expect(unresolved.partialRooms[0].pendingItems.map(item=>item.sourceId)).toEqual([room.defects[2].sourceId]);
+    expect(unresolved.downloadableRooms).toEqual([]);
+    input.outcomes[key(room)]={...outcome,alreadySavedSourceIds:prior};
+    const confirmed=getCheckoutPdfPendingSummary({...input,alreadySavedBefore});
+    expect(confirmed.createdRooms).toEqual([]);
+    expect(confirmed.appendedRooms).toHaveLength(1);
+    expect(confirmed.completeRooms).toHaveLength(1);
+    expect(confirmed.partialRooms).toEqual([]);
+  });
+
+  it("does not export a whole-room report or display saved findings as outstanding if exact prior sources are known but missing items are not imported", () => {
+    const room=sampleRoom(1,3), input=base([room]);
+    input.selected.delete(key(room));
+    const alreadySavedBefore={ [key(room)]:[room.defects[0].sourceId] };
+    const summary=getCheckoutPdfPendingSummary({...input,alreadySavedBefore});
+    expect(summary.pendingRooms).toEqual([]);
+    expect(summary.partialRooms).toHaveLength(1);
+    expect(summary.partialItemCount).toBe(2);
+    expect(summary.partialRooms[0].pendingItems.map(item=>item.sourceId)).toEqual(room.defects.slice(1).map(item=>item.sourceId));
+    expect(summary.downloadableRooms).toEqual([]);
+  });
+});

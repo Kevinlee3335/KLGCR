@@ -896,3 +896,98 @@ it("does not start a pending PDF download if the user leaves before local export
     expect(download).not.toHaveBeenCalled();
   } finally { download.mockRestore(); }
 });
+
+
+function approvedAppendReport(): CheckoutPdfBrowserResult {
+  const source = report();
+  source.rooms = [{ blockCode: "A", roomNo: "A714", defects: [
+    {
+      ...defect("PM-2026-0437-ITEM-1", "A714", true, true),
+      inspectionId: "PM-2026-0437", sourceStatus: "Not OK", reportedDate: "2026-12-15",
+    },
+    {
+      ...defect("PM-2026-0437-ITEM-24", "A714", true, true),
+      inspectionId: "PM-2026-0437", sourceStatus: "Not OK", reportedDate: "2026-12-15",
+      originalItem: "Rak Buku", originalFinding: "Kotor", originalAction: "Tanggungjawab (PM): UTMSPACE",
+      pmSourceResponsibility: "UTMSPACE", description: "Bookshelf dirty", title: "Bookshelf dirty A714",
+      pmCorrectionReference: { sourceId: "DF-2026-1647", reportedDate: "2026-12-15", sourceStatus: "Baru", pageNumber: 3, y: 40 },
+      conflictingDetails: [{
+        originalItem: "Rak Buku", originalFinding: "Kotor", originalAction: "Source DF: DF-2026-1647 · Baru",
+        sourceStatus: "Baru", pageNumber: 3, y: 40,
+      }],
+    },
+  ] }];
+  return source;
+}
+const priorAppendId = "PM-2026-0437-ITEM-1";
+const outstandingAppendId = "PM-2026-0437-ITEM-24";
+const appendRoomId = "12345678-1234-4234-9234-123456789abc";
+const appendCandidateResult = { appendRoomId, alreadySavedSourceIds: [priorAppendId] };
+
+async function previewAppend() {
+  state.read.mockResolvedValue(approvedAppendReport());
+  state.candidate.mockResolvedValue(appendCandidateResult);
+  render(<CheckoutPdfImport blocks={[{ id: 1, code: "A" }]} />);
+  choose();
+  await screen.findByText("Append confirmed outstanding findings · Existing room");
+  return screen.getByRole("button", { name: "Create Defect Forms (1 room)" });
+}
+
+it("shows server-confirmed existing sources separately, confirms only the outstanding wording, and uploads only its original evidence", async () => {
+  state.finish.mockResolvedValue({
+    created: true, appended: true, roomId: appendRoomId, alreadySavedSourceIds: [priorAppendId, outstandingAppendId],
+  });
+  const create = await previewAppend();
+  expect(screen.getByText("Previously saved source · Retained")).toBeVisible();
+  expect(screen.getByText("Confirmed source-specific routing:")).toBeVisible();
+  expect(screen.queryByRole("button", { name: `Delete report ${priorAppendId} in A714` })).toBeNull();
+  expect(screen.queryByLabelText(`English defect description ${priorAppendId}`)).toBeNull();
+  expect(screen.queryByText("Cleaning Only · Assign Cleaner")).toBeNull();
+  expect(screen.queryByText(/Reopen A714 for this new inspection/)).toBeNull();
+  expect(create).toBeDisabled();
+  expect(state.candidate.mock.calls[0][0].defects.map((item: {sourceId:string})=>item.sourceId)).toEqual([priorAppendId,outstandingAppendId]);
+  fireEvent.click(screen.getByLabelText("Check and confirm the English wording for this item."));
+  expect(create).toBeEnabled();
+  fireEvent.click(create);
+  await waitFor(()=>expect(state.finish).toHaveBeenCalledOnce());
+  expect(state.prepare.mock.calls[0][0].defects).toEqual([expect.objectContaining({sourceId:outstandingAppendId, work_scope:"housekeeping", originalFinding:"Kotor", pmSourceResponsibility:"UTMSPACE"})]);
+  expect(state.prepare.mock.calls[0][0]).not.toHaveProperty("appendRoomId");
+  expect(state.prepare.mock.calls[0][0]).not.toHaveProperty("reinspectRoomId");
+  expect(state.upload).toHaveBeenCalledTimes(1);
+  expect(state.finish.mock.calls[0][2]).toEqual([{path:`import/${outstandingAppendId}/0.jpg`,sourceId:outstandingAppendId,photoIndex:0}]);
+  const metrics=await screen.findByLabelText("Import verification totals");
+  expect(within(metrics).getByLabelText("Appended existing rooms")).toHaveTextContent("1Appended");
+  expect(within(metrics).getByLabelText("New rooms")).toHaveTextContent("0Created");
+  expect(within(metrics).getByLabelText("Partially imported rooms")).toHaveTextContent("0Partially imported");
+  expect(screen.getByText("1 rooms in this report · 1 fully verified for import")).toBeVisible();
+  expect(screen.getByText(/Prior work and assignments retained; cleaner handover/)).toBeVisible();
+});
+
+it("keeps a known partial source unresolved if the server does not reconfirm the prior references, then retries only the outstanding item", async () => {
+  state.finish.mockResolvedValue({created:true, appended:true, roomId:appendRoomId});
+  const create=await previewAppend();
+  fireEvent.click(screen.getByLabelText("Check and confirm the English wording for this item."));
+  fireEvent.click(create);
+  expect(await screen.findByRole("alert")).toHaveTextContent(/The retained source records could not be verified after this append/);
+  const partial=screen.getByLabelText("Partially imported rooms list");
+  expect(within(partial).getByText(outstandingAppendId,{exact:false})).toBeVisible();
+  expect(within(partial).queryByText(priorAppendId,{exact:false})).toBeNull();
+  expect(screen.queryByRole("button",{name:/Download pending rooms PDF/})).toBeNull();
+  expect(screen.getByRole("button",{name:/Download original report/})).toBeEnabled();
+  expect(state.upload).toHaveBeenCalledTimes(1);
+  state.prepare.mockResolvedValueOnce({skipped:true,roomId:appendRoomId,reason:"These UTMSPACE defects were already imported; the existing record was retained.",alreadySavedSourceIds:[priorAppendId,outstandingAppendId]});
+  fireEvent.click(create);
+  await screen.findByText("1 rooms in this report · 1 fully verified for import");
+  expect(state.finish).toHaveBeenCalledTimes(1);
+  expect(state.upload).toHaveBeenCalledTimes(1);
+});
+
+it("fails closed on a prior-source candidate not contained in the original preview", async () => {
+  state.read.mockResolvedValue(approvedAppendReport());
+  state.candidate.mockResolvedValue({appendRoomId,alreadySavedSourceIds:["PM-2026-0001-ITEM-1"]});
+  render(<CheckoutPdfImport blocks={[{id:1,code:"A"}]}/>); choose();
+  await screen.findByText(/The existing source reconciliation could not be confirmed/);
+  expect(screen.getByRole("button",{name:"Create Defect Forms (1 room)"})).toBeDisabled();
+  expect(screen.queryByText("Previously saved source · Retained")).toBeNull();
+  expect(state.prepare).not.toHaveBeenCalled();
+});

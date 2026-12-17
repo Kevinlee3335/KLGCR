@@ -521,6 +521,30 @@ describe("UTMSPACE PM checklists", () => {
     expect(parseCheckoutPdfPages(pm()).rooms[0].defects).toHaveLength(2); // marker-only Catatan is not a finding
   });
 
+  it.each([
+    ["A108", "PM-2026-0492", "Kotor", "Holder tingkap tiada", "Floor dirty", "Window handle missing"],
+    ["A430", "PM-2026-0471", "Masih kotor & ada rambut", "Lampu belajar tak menyala", "Floor dirty with hair", "Study table light not working"],
+  ])("keeps the exact 15 Dec %s approved findings separate from their original PM checklist and still explicitly reviewable", (room, ref, finding, note, floor, repair) => {
+    const lines = header.slice(0, -2).map(text => text
+      .replace("Blok B Aras 2", `Blok A Aras ${room[1]}`)
+      .replace("B204 Kapasiti", `${room} Kapasiti`)
+      .replace("PM-2026-9999", ref).replace("14/12/2026", "15/12/2026"));
+    lines.push(`K-Hotel 1 1. Kebersihan Lantai (${finding})`, "A. KEBERSIHAN",
+      "1 Kebersihan Lantai Bulanan ☐ OK ☑ Not OK Rendah K-Hotel", `Penemuan: ${finding}`,
+      "REKOD TINDAKAN PEMBETULAN", "Bil. Item / Penemuan Tindakan Pembetulan PIC Tarikh Aduan Tarikh Siap Verification", "Tiada",
+      `Catatan: [Semakan pembetulan] ${note}`);
+    const result = parseCheckoutPdfPages([page(1, lines)]);
+    expect(result.blockingErrors).toEqual([]);
+    expect(result.rooms[0].defects).toMatchObject([
+      {sourceId:`${ref}-ITEM-1`, originalFinding:finding, description:floor, needsReview:true, pmPhotoNumbers:[]},
+      {sourceId:`${ref}-NOTE-1`, originalFinding:note, description:repair, needsReview:true, pmPhotoNumbers:[]},
+    ]);
+    expect(result.rooms[0].defects.every(defect => !defect.importBlockReason)).toBe(true);
+    expect(result.warnings.join(" ")).toContain("Kevin confirmed");
+    const later = parseCheckoutPdfPages([page(1,lines.map(text=>text.replace("15/12/2026","16/12/2026")))]);
+    expect(later.rooms[0].defects[1].importBlockReason).toContain("Clarify ownership");
+  });
+
   it("exposes exact new correction-register entries as original evidence, not duplicate or completed work", () => {
     const result=parseCheckoutPdfPages(pm(lines=>lines.flatMap(text=>text==="Tiada"?[
       "1 Kebersihan Dinding K- 14/12/2026 - Baru", "kulat (DF-2026- Hotel", "3001)",

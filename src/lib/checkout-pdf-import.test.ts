@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { canonicalCheckoutPdfDescription, canonicalCheckoutPdfRoom, checkoutPdfDefectTitle, checkoutPdfGeneratedTitle, checkoutPdfPhotoCaption, checkoutPdfRoomSchema, isCheckoutPdfPlaceholderTitle } from "./checkout-pdf-import";
+import { checkoutPdfConfirmedFindingRecords, getCheckoutPdfConfirmedFinding, CHECKOUT_PDF_UNCONFIRMED_PM_NOTE } from "./checkout-pdf-confirmed-findings";
 
 const room = () => ({ blockId: 1, blockCode: "A", roomNo: "A103", filename: "report.pdf", fileHash: "a".repeat(64),
   defects: [{ sourceId: "DF-2026-0072", originalItem: "Kebersihan Dinding", originalFinding: "Cat terkopek Dinding kulat",
@@ -226,5 +227,68 @@ describe("bulk PM review boundaries", () => {
       originalItem: "Tingkap", description: "Window holder missing", title: "Window holder missing A103", importBlockReason: "Review only" };
     expect(checkoutPdfRoomSchema.safeParse({ ...value, defects: [item] }).success).toBe(false);
     expect(checkoutPdfRoomSchema.safeParse({ ...value, defects: [{ ...item, importBlockReason: undefined }] }).success).toBe(false);
+  });
+});
+
+describe("17 Dec confirmed exact outstanding PM findings", () => {
+  function approved(record: typeof checkoutPdfConfirmedFindingRecords[number]) {
+    const correction = record.correctionId ? {
+      sourceId: record.correctionId, reportedDate: "2026-12-15", sourceStatus: "Baru" as const, pageNumber: 3, y: 50,
+    } : undefined;
+    const source = {
+      sourceId: record.sourceId, inspectionId: record.sourceId.split(/-(?:ITEM|NOTE)-/)[0],
+      originalItem: record.item, originalFinding: record.finding, reportedDate: "2026-12-15",
+      originalAction: record.originalOwner ? `Tanggungjawab (PM): ${record.originalOwner}` : undefined,
+      pmSourceResponsibility: record.originalOwner ?? undefined,
+      sourceStatus: record.sourceId.includes("-NOTE-") ? "Catatan [Semakan pembetulan]" : "Not OK",
+      pmCorrectionReference: correction,
+      conflictingDetails: correction ? [{ originalItem: record.item, originalFinding: record.finding,
+        originalAction: `Source DF: ${correction.sourceId} · PIC: (blank) · Tarikh Aduan: 2026-12-15 · Tarikh Siap: -`,
+        sourceStatus: "Baru", pageNumber: 3, y: 50 }] : undefined,
+      description: record.description, title: `${record.description} ${record.roomNo}`, pageNumber: 1,
+      photos: Array.from({ length: record.expectedPhotos }, () => ({ label:"before" as const, sourcePage:4, type:"image/jpeg" as const, size:100 })),
+    };
+    return { ...room(), roomNo: record.roomNo, defects: [source] };
+  }
+  it.each(checkoutPdfConfirmedFindingRecords)("retains exact original source and derives confirmed $scope for $sourceId", record => {
+    const input = approved(record);
+    const result = checkoutPdfRoomSchema.parse(input).defects[0];
+    expect(result).toMatchObject({
+      ...input.defects[0], work_scope: record.scope,
+      confirmedResponsibility: { decision:"kevin-2026-12-17-pending-pm", scope:record.scope,
+        approvedBy:"Kevin", confirmedDate:"2026-12-17", originalResponsibility:record.originalOwner },
+    });
+    const original = input.defects[0];
+    for (const altered of [
+      { ...original, originalItem: "Different item" }, { ...original, originalFinding: original.originalFinding+" damage" },
+      { ...original, reportedDate:"2026-12-16" }, { ...original, inspectionId:"PM-2026-0001" },
+      { ...original, sourceStatus:"Done" },
+      { ...original, pmSourceResponsibility: original.pmSourceResponsibility === "UTMSPACE" ? "K-Hotel" : "UTMSPACE" },
+      { ...original, originalAction: "Tanggungjawab (PM): Mixed" },
+      { ...original, pmCorrectionReference: original.pmCorrectionReference ? { ...original.pmCorrectionReference, sourceId:"DF-2026-0001" } : { sourceId:"DF-2026-0001", reportedDate:"2026-12-15", sourceStatus:"Baru", pageNumber:3, y:50 } },
+    ]) expect(checkoutPdfRoomSchema.safeParse({ ...input, defects:[altered] }).success).toBe(false);
+    expect(checkoutPdfRoomSchema.safeParse({ ...input, roomNo:"A999" }).success).toBe(false);
+    expect(checkoutPdfRoomSchema.safeParse({ ...input, defects:[{ ...original, description:"Table dirty" }] }).success).toBe(false);
+    expect(checkoutPdfRoomSchema.safeParse({ ...input, defects:[{ ...original, importBlockReason:"Different source validation failure" }] }).success).toBe(false);
+    const wrongPhotos = original.photos.length ? [] : [{label:"before",sourcePage:1,type:"image/jpeg",size:100}];
+    expect(checkoutPdfRoomSchema.safeParse({ ...input, defects:[{ ...original, photos:wrongPhotos }] }).success).toBe(false);
+    if (original.photos.length) expect(checkoutPdfRoomSchema.safeParse({ ...input, defects:[{ ...original, photos:[{...original.photos[0],label:"after"}] }] }).success).toBe(false);
+  });
+  it("clears only the obsolete diagnostic on exact reviewed notes and keeps new notes blocked", () => {
+    for (const record of checkoutPdfConfirmedFindingRecords.filter(record => record.sourceId.includes("-NOTE-"))) {
+      const input = approved(record);
+      expect(checkoutPdfRoomSchema.safeParse({ ...input, defects:[{...input.defects[0],importBlockReason:CHECKOUT_PDF_UNCONFIRMED_PM_NOTE}] }).success).toBe(true);
+      expect(checkoutPdfRoomSchema.safeParse({ ...input, defects:[{...input.defects[0],sourceId:record.sourceId.replace("NOTE-1","NOTE-2"),importBlockReason:CHECKOUT_PDF_UNCONFIRMED_PM_NOTE}] }).success).toBe(false);
+    }
+  });
+  it("does not grant general cleaning by copying the confirmation marker to another source", () => {
+    const reference = checkoutPdfConfirmedFindingRecords.find(record => record.sourceId === "PM-2026-0491-ITEM-24")!;
+    const input = approved(reference);
+    const original = input.defects[0];
+    const confirmed = getCheckoutPdfConfirmedFinding("A", reference.roomNo, original)!;
+    const altered = { ...original, sourceId:"PM-2026-0500-ITEM-24", inspectionId:"PM-2026-0500",
+      confirmedResponsibility:confirmed.confirmedResponsibility, work_scope:"housekeeping" };
+    expect(getCheckoutPdfConfirmedFinding("A", reference.roomNo, altered)).toBeUndefined();
+    expect(checkoutPdfRoomSchema.safeParse({ ...input, defects:[altered] }).success).toBe(false);
   });
 });
