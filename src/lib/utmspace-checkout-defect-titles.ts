@@ -14,5 +14,5 @@ const titleMatchers=utmspaceCheckoutDefectTitlePatterns.map(pattern=>new RegExp(
 export function isUtmspaceCheckoutDefectTitle(value:unknown):value is string {
   return typeof value==="string" && value.length<=240
     && !/[\u0000-\u001f\u007f-\u009f]/.test(value)
-    && (value==="Defect title withheld" || titleMatchers.some(pattern=>pattern.test(value)));
+    && (value==="Defect title withheld" || /^Room still smells musty[.!]?$/i.test(value) || titleMatchers.some(pattern=>pattern.test(value)));
 }

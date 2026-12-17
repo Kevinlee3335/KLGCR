@@ -45,3 +45,16 @@ it('does not reinterpret an older snapshot from current ownership or provenance-
  expect(screen.getByText('repair rooms · 2 defects')).toBeInTheDocument();
  expect(JSON.stringify(source)).toBe(original);
 });
+
+it('keeps historical occupied-room exceptions and skipped findings distinct from actual completed cleaning',async()=>{
+ const source=snapshot(),room=source.rooms[0];
+ room.occupancy_exception="UTMSPACE placed a tenant in the room on 17/12/2026. Cleaning was not performed.";
+ source.defects.push({id:'skipped-cleaner',checkout_room_id:'r',description:'Room smelly A706',status:'open',source:'utmspace',work_scope:'housekeeping',utmspace_pdf_source:{occupancyException:true}});
+ mocks.loadCheckoutBatch.mockResolvedValue(source);
+ render(await Page({params:Promise.resolve({id:batchId}),searchParams:Promise.resolve({room:'r'})}));
+ expect(screen.getByText(room.occupancy_exception)).toBeInTheDocument();
+ expect(screen.getByText('Cleaning not performed — already occupied')).toBeInTheDocument();
+ const skipped=screen.getByText('Room smelly A706').parentElement!;
+ expect(skipped).toHaveTextContent('Not performed — already occupied');
+ expect(skipped).not.toHaveTextContent('Done by');
+});

@@ -1,7 +1,7 @@
 export const checkoutStatuses = ["second_inspection", "rectification", "cleaning", "verification", "ready_for_occupancy"] as const;
 export type CheckoutStatus = typeof checkoutStatuses[number];
 export const checkoutStatusLabel: Record<CheckoutStatus,string> = {second_inspection:"Second inspection",rectification:"Rectification",cleaning:"Cleaning",verification:"Admin verification",ready_for_occupancy:"Ready for Occupancy"};
-export type CheckoutRoom = {id:string;reference_no:string;room_no:string;utmspace_defects:string;inspection_notes:string|null;status:CheckoutStatus;assigned_to:string|null;cleaner_id:string|null;created_at:string;ready_at:string|null;reinspection_started_at?:string|null;prior_ready_at?:string|null;occupancy_pax?:number|null;block:{code:string}|null;assignee:{full_name:string}|null;cleaner:{full_name:string}|null};
+export type CheckoutRoom = {id:string;reference_no:string;room_no:string;utmspace_defects:string;inspection_notes:string|null;status:CheckoutStatus;assigned_to:string|null;cleaner_id:string|null;created_at:string;ready_at:string|null;reinspection_started_at?:string|null;prior_ready_at?:string|null;occupancy_exception?:string|null;occupancy_pax?:number|null;block:{code:string}|null;assignee:{full_name:string}|null;cleaner:{full_name:string}|null};
 export type CheckoutDefectWorkScope = "maintenance" | "housekeeping" | "utmspace_reference" | "none";
 
 /** Derived by the database; source findings and evidence are retained for Admin. */
@@ -47,16 +47,31 @@ export function checkoutCurrentRoundProgress<T extends {description:string;statu
  return checkoutProgress(checkoutCurrentRoundDefects(defects,reinspectionStartedAt));
 }
 
-/** The historical Ready timestamp proves room-level cleaning completion, never an item-specific completion time. */
-export function hasPriorCheckoutCleaningCompletion(defect: {description:string;work_scope?:unknown;created_at?:string|null}, priorReadyAt?:string|null) {
- if (isUtmspaceReferenceDefect(defect) || !isHousekeepingDefect(defect) || !defect.created_at || !priorReadyAt) return false;
+/** An approved occupancy exception closes the room, not the skipped cleaning. */
+export function isCheckoutOccupancyExceptionFinding(defect: {description:string;work_scope?:unknown;utmspace_pdf_source?:unknown}) {
+ const source=defect.utmspace_pdf_source;
+ return !isUtmspaceReferenceDefect(defect) && isHousekeepingDefect(defect)
+  && !!source && typeof source==="object" && !Array.isArray(source)
+  && (source as Record<string,unknown>).occupancyException===true;
+}
+
+/** Current-room exception is separate from durable history on individual findings. */
+export function checkoutOccupancyExceptionNote(room: {status?:string;occupancy_exception?:unknown}) {
+ return room.status==="ready_for_occupancy" && typeof room.occupancy_exception==="string"
+  ? (room.occupancy_exception.trim() || null) : null;
+}
+
+/** The historical Ready timestamp proves room-level cleaning completion, except for explicitly skipped findings. */
+export function hasPriorCheckoutCleaningCompletion(defect: {description:string;work_scope?:unknown;created_at?:string|null;utmspace_pdf_source?:unknown}, priorReadyAt?:string|null) {
+ if (isUtmspaceReferenceDefect(defect) || !isHousekeepingDefect(defect) || isCheckoutOccupancyExceptionFinding(defect) || !defect.created_at || !priorReadyAt) return false;
  const created = Date.parse(defect.created_at), ready = Date.parse(priorReadyAt);
  return Number.isFinite(created) && Number.isFinite(ready) && created <= ready;
 }
 
 /** Presentation only: keep stored status, work scope and completion evidence unchanged. */
-export function checkoutDefectStatusLabel(defect: {status:string;description:string;work_scope?:unknown;created_at?:string|null}, roomStatus?:string, priorReadyAt?:string|null) {
- if (defect.status === "rectified" || (roomStatus === "ready_for_occupancy" && isHousekeepingDefect(defect)) || hasPriorCheckoutCleaningCompletion(defect,priorReadyAt)) return "Done";
+export function checkoutDefectStatusLabel(defect: {status:string;description:string;work_scope?:unknown;created_at?:string|null;utmspace_pdf_source?:unknown}, roomStatus?:string, priorReadyAt?:string|null, occupancyException?:string|null) {
+ if (isCheckoutOccupancyExceptionFinding(defect)) return "Not performed — already occupied";
+ if (defect.status === "rectified" || (roomStatus === "ready_for_occupancy" && !checkoutOccupancyExceptionNote({status:roomStatus,occupancy_exception:occupancyException}) && isHousekeepingDefect(defect)) || hasPriorCheckoutCleaningCompletion(defect,priorReadyAt)) return "Done";
  if (defect.status === "open") return isHousekeepingDefect(defect) ? "Pending Cleaning" : "Pending Repair";
  return defect.status;
 }

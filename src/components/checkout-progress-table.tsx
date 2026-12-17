@@ -8,6 +8,7 @@ import { useRouter } from "next/navigation";
 import { ClipboardList, Search, X } from "lucide-react";
 import { bulkAssignCheckouts } from "@/app/(dashboard)/admin/checkouts/actions";
 import { assignPainting } from "@/app/(dashboard)/admin/checkouts/painting/actions";
+import { CHECKOUT_OCCUPANCY_EXCEPTION_CLEANING_STATUS, checkedCheckoutOccupancyException } from "@/lib/checkout-occupancy-exception";
 import { checkoutStatusLabel, isHousekeepingDefect, isRepairDefect } from "@/lib/checkouts";
 import { checkoutProgressHref, checkoutProgressStatuses, type CheckoutProgressFilters, type CheckoutProgressPagination, type CheckoutProgressRow, type LegacyCheckoutProgressRow } from "@/lib/checkout-progress";
 import { isPaintingDefect } from "@/lib/painting-eligibility";
@@ -544,6 +545,7 @@ export function CheckoutProgressTable({
                   </td>
                   <td>
                     {row.cleaner?.full_name || "—"}
+                    {row.status === "ready_for_occupancy" && checkedCheckoutOccupancyException(row.occupancy_exception) && <p className="subtle">{CHECKOUT_OCCUPANCY_EXCEPTION_CLEANING_STATUS}</p>}
                     {isAdmin && row.status === "cleaning" && row.cleaner_id && (
                       <Link prefetch={false} className={styles.textLink} href={`/admin/checkouts/${row.id}#transfer-cleaner-task`}>Transfer task →</Link>
                     )}
@@ -576,3 +578,4 @@ export function CheckoutProgressTable({
     </section>
   );
 }
+

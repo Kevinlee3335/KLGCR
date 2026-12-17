@@ -36,3 +36,15 @@ describe('check-out dashboard counts',()=>{
   expect(details.queryByRole('cell',{name:'Maintenance'})).not.toBeInTheDocument();
  });
 });
+
+
+it('counts the occupied Ready exception as neither active nor completed cleaning',async()=>{
+ const {CHECKOUT_OCCUPANCY_EXCEPTION_CLEANING_STATUS,A706_OCCUPANCY_EXCEPTION_REMARK}=await import('@/lib/checkout-occupancy-exception');
+ const occupied=room('A706',{status:'ready_for_occupancy',cleaner_id:'cleaner',cleaner:'Ariffin',repair_percent:100,cleaner_status:CHECKOUT_OCCUPANCY_EXCEPTION_CLEANING_STATUS,cleaner_today:false,occupancy_exception:A706_OCCUPANCY_EXCEPTION_REMARK});
+ const counts=getCheckoutDashboardCounts({rooms:[occupied]} as CheckoutStatusReport,[source('A706')]);
+ expect(counts.cleaningTotal).toBe(1);
+ expect(counts.cleaningActive).toBe(0);
+ expect(counts.cleaningCompleted).toBe(0);
+ expect(counts.cleaningNotPerformed).toBe(1);
+ expect(counts.cleaners.get('cleaner')).toMatchObject({total:1,completed:0,today:0,active:0,notPerformed:1});
+});

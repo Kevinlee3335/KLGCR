@@ -3,7 +3,7 @@ import type { PostgrestError, SupabaseClient } from "@supabase/supabase-js";
 import type { CheckoutProgressFilters, CheckoutProgressRow, LegacyCheckoutProgressRow } from "./checkout-progress";
 
 const PAGE_SIZE = 50;
-const LEGACY_COLUMNS = "id,reference_no,room_no,utmspace_defects,inspection_notes,status,assigned_to,cleaner_id,created_at,ready_at,reinspection_started_at,block:blocks!block_id(code),assignee:profiles!assigned_to(full_name),cleaner:profiles!cleaner_id(full_name),defects:checkout_defects(description,status,work_scope,created_at),painting:checkout_paint_tasks(status,created_at)";
+const LEGACY_COLUMNS = "id,reference_no,room_no,utmspace_defects,inspection_notes,status,assigned_to,cleaner_id,created_at,ready_at,reinspection_started_at,occupancy_exception,block:blocks!block_id(code),assignee:profiles!assigned_to(full_name),cleaner:profiles!cleaner_id(full_name),defects:checkout_defects(description,status,work_scope,created_at),painting:checkout_paint_tasks(status,created_at)";
 
 function viewUnavailable(error: PostgrestError | null) {
   return error?.code === "42P01" || error?.code === "PGRST205";
@@ -16,7 +16,7 @@ export function checkoutProgressPageNumber(value: string | string[] | undefined)
 
 export async function loadCheckoutProgressPage(db: SupabaseClient, filters: CheckoutProgressFilters, page: number) {
   const offset = (page - 1) * PAGE_SIZE;
-  let query = db.from("checkout_room_progress").select("id,reference_no,room_no,status,assigned_to,cleaner_id,created_at,block_code,maintenance_name,cleaner_name,defect_count,remaining_count,painting_status,progress_status,can_assign_cleaner,can_assign_maintenance,can_assign_painting");
+  let query = db.from("checkout_room_progress").select("id,reference_no,room_no,status,assigned_to,cleaner_id,created_at,occupancy_exception,block_code,maintenance_name,cleaner_name,defect_count,remaining_count,painting_status,progress_status,can_assign_cleaner,can_assign_maintenance,can_assign_painting");
   if (filters.block !== "all") query = query.eq("block_code", filters.block);
   if (filters.status) query = query.eq("progress_status", filters.status);
   const search = filters.room.toUpperCase().replace(/[^A-Z0-9]/g, "");
@@ -72,3 +72,4 @@ async function loadLegacyCheckoutOverviewRooms(db: SupabaseClient) {
     error,
   };
 }
+

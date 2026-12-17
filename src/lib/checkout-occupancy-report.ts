@@ -1,5 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
-export type OccupancyRow = {id:string;room_no:string;ready_at:string|null;occupancy_pax:number|null;block:{code:string}|null};
+export type OccupancyRow = {id:string;room_no:string;ready_at:string|null;occupancy_pax:number|null;occupancy_exception?:string|null;block:{code:string}|null};
 export function malaysiaDate(now=new Date()) {return new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Kuala_Lumpur',year:'numeric',month:'2-digit',day:'2-digit'}).format(now);}
 export function reportDate(value:string) {if(!/^\d{4}-\d{2}-\d{2}$/.test(value))return null;const d=new Date(`${value}T00:00:00Z`);return Number.isFinite(d.getTime())&&d.toISOString().slice(0,10)===value?value:null;}
 export function reportBounds(date:string){if(!reportDate(date))throw new Error('Invalid report date');const start=new Date(`${date}T00:00:00+08:00`);return {start:start.toISOString(),end:new Date(start.getTime()+86400000).toISOString()};}
@@ -30,7 +30,7 @@ export async function loadOccupancyReport(db: SupabaseClient, date?: string, end
  const bounds = occupancyBounds(date, endDate);
  const rows: OccupancyRow[] = [];
  for (let offset = 0; ; offset += 1000) {
-  const {data, error} = await readyRoomsQuery(db, 'id,room_no,ready_at,occupancy_pax,block:blocks!block_id(code)', bounds)
+  const {data, error} = await readyRoomsQuery(db, 'id,room_no,ready_at,occupancy_pax,occupancy_exception,block:blocks!block_id(code)', bounds)
    .order('id').range(offset, offset + 999);
   if (error) throw new Error('Unable to load occupancy report. Please try again.');
   rows.push(...data as unknown as OccupancyRow[]);
@@ -38,3 +38,4 @@ export async function loadOccupancyReport(db: SupabaseClient, date?: string, end
  }
  return rows.sort((a, b) => occupancyRoom(a).localeCompare(occupancyRoom(b), undefined, {numeric: true}));
 }
+

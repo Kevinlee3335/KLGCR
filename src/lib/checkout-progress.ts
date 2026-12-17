@@ -37,6 +37,7 @@ export type CheckoutProgressRow = {
   assigned_to: string | null;
   cleaner_id: string | null;
   created_at: string;
+  occupancy_exception?: string | null;
   block_code: string;
   maintenance_name: string | null;
   cleaner_name: string | null;
@@ -103,3 +104,4 @@ export function legacyCheckoutProgress(room: LegacyCheckoutProgressRow) {
       (room.status === "second_inspection" && progress.total === 0 && hasOnlyNonRepairCheckoutNotes(notes, defects)));
   return { defects, progress, painting, canAssignMaintenance, canAssignCleaner };
 }
+

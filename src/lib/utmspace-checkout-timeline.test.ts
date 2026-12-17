@@ -2,6 +2,7 @@ import {readFileSync} from "node:fs";
 import {resolve} from "node:path";
 import {describe,it,expect,vi} from "vitest";
 import {checkedUtmspaceCheckoutTimeline,loadUtmspaceCheckoutTimeline,utmspaceCheckoutTimelineHref} from "./utmspace-checkout-timeline";
+import {A706_OCCUPANCY_EXCEPTION_REFERENCE,A706_OCCUPANCY_EXCEPTION_REMARK,CHECKOUT_OCCUPANCY_EXCEPTION_CLEANING_STATUS,CHECKOUT_OCCUPANCY_EXCEPTION_EVENT} from "./checkout-occupancy-exception";
 import {isUtmspaceCheckoutDefectTitle,utmspaceCheckoutDefectTitlePatterns} from "./utmspace-checkout-defect-titles";
 const reference="KLGCR-COR-0123ABCD";
 const completedAt="2026-12-13T02:00:00Z";
@@ -115,4 +116,39 @@ it("keeps historical room cleaning and repairs visible without inflating a new P
   expect(checkedUtmspaceCheckoutTimeline({...data,events:[previousReady]},reference)).toBeNull();
   expect(checkedUtmspaceCheckoutTimeline({...data,defects:[historicalRepair,{...historicCleaning,current_round:true},currentRepair,currentCleaning]},reference)).toBeNull();
   expect(checkedUtmspaceCheckoutTimeline({...data,defects:[historicalRepair,historicCleaning,{...currentRepair,current_round:false},currentCleaning]},reference)).toBeNull();
+});
+
+describe("A706 occupied-room exception",()=>{
+  const previousReady={label:"Ready for Occupancy",at:completedAt};
+  const imported={label:"PM reinspection imported",at:"2026-12-16T09:32:58Z"};
+  const closedAt="2026-12-17T07:32:00Z";
+  const closure={label:CHECKOUT_OCCUPANCY_EXCEPTION_EVENT,at:closedAt};
+  const historical={...cleaning,current_round:false,completion_basis:"prior_room_cleaning"};
+  const skipped={description:"Room still smells musty",work_scope:"housekeeping",status:"pending",completed_at:null,completion_basis:null,current_round:true,occupancy_exception:true};
+  const data={...fixture,reference:A706_OCCUPANCY_EXCEPTION_REFERENCE,room:"A706",repair_count:0,remaining_count:0,maintenance_status:"No repair defects recorded",
+    occupancy_exception:A706_OCCUPANCY_EXCEPTION_REMARK,cleaning_status:CHECKOUT_OCCUPANCY_EXCEPTION_CLEANING_STATUS,ready_at:closedAt,
+    events:[previousReady,imported,closure],defects:[historical,skipped]};
+  it("keeps administrative readiness distinct from actual cleaning and exposes only the approved remark",()=>{
+    const actual=checkedUtmspaceCheckoutTimeline({...data,notes:"PRIVATE",defects:[historical,{...skipped,notes:"PRIVATE"}]},A706_OCCUPANCY_EXCEPTION_REFERENCE);
+    expect(actual).toEqual(data);
+    expect(JSON.stringify(actual)).not.toContain("PRIVATE");
+    expect(actual?.defects[1].status).toBe("pending");
+  });
+  it("rejects unapproved remarks, wrong rooms, missing pending findings and false cleaning completion",()=>{
+    for (const bad of [
+      {...data,occupancy_exception:"Private tenant contact"},{...data,room:"A707"},
+      {...data,occupancy_exception:null},{...data,cleaning_status:"Completed"},
+      {...data,defects:[historical]},{...data,defects:[historical,{...skipped,status:"completed",completion_basis:"room_cleaning"}]},
+      {...data,defects:[historical,{...skipped,occupancy_exception:undefined,status:"completed",completion_basis:"room_cleaning"}]},
+      {...data,ready:false,ready_at:null,current_status:"cleaning"},
+    ]) expect(checkedUtmspaceCheckoutTimeline(bad,A706_OCCUPANCY_EXCEPTION_REFERENCE)).toBeNull();
+    expect(checkedUtmspaceCheckoutTimeline({...data,reference},reference)).toBeNull();
+  });
+  it("preserves the skipped historical finding when a later inspection reopens the room",()=>{
+    const next={...data,occupancy_exception:null,current_status:"cleaning",ready:false,ready_at:null,cleaning_status:"In Progress",events:[...data.events,{label:"PM reinspection imported",at:"2026-12-18T02:00:00Z"}],defects:[historical,{...skipped,current_round:false}]};
+    expect(checkedUtmspaceCheckoutTimeline(next,A706_OCCUPANCY_EXCEPTION_REFERENCE)).toEqual(next);
+    const repairedLater={...next,defects:[historical,{...skipped,current_round:false,status:"completed",completion_basis:"defect_record",completed_at:"2026-12-18T04:00:00Z"}]};
+    expect(checkedUtmspaceCheckoutTimeline(repairedLater,A706_OCCUPANCY_EXCEPTION_REFERENCE)).toBeNull();
+    expect(checkedUtmspaceCheckoutTimeline({...next,defects:[historical,{...skipped,current_round:false,status:"completed",completion_basis:"prior_room_cleaning"}]},A706_OCCUPANCY_EXCEPTION_REFERENCE)).toBeNull();
+  });
 });

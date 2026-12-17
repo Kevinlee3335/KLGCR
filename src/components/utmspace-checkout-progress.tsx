@@ -3,6 +3,7 @@
 import {useMemo, useState} from "react";
 import {ClipboardList, Search} from "lucide-react";
 import {DirectPageLink} from "./direct-page-link";
+import {CHECKOUT_OCCUPANCY_EXCEPTION_CLEANING_STATUS,checkedCheckoutOccupancyException} from "@/lib/checkout-occupancy-exception";
 import {utmspaceCheckoutTimelineHref} from "@/lib/utmspace-checkout-timeline";
 import {checkoutProgressStatuses, type CheckoutProgressStatus} from "@/lib/checkout-progress";
 import {filterUTMCheckoutProgress, utmspaceProgressStatus, type UTMCheckoutProgressRow} from "@/lib/utmspace-checkout";
@@ -60,12 +61,13 @@ export function UTMCheckoutProgress({rows, pendingReferences}: {rows: UTMCheckou
           const display = utmspaceProgressStatus(row, pending);
           const painting = row.painting_status ? paintingBadges[row.painting_status] : null;
           const timelineHref=utmspaceCheckoutTimelineHref(row.reference_no);
+          const occupancyException=checkedCheckoutOccupancyException(row.occupancy_exception);
           return <tr key={row.reference_no}>
             <td><span className={`${followUp.block} ${styles.block}`}>BLOCK {row.block_code}</span>{timelineHref?<DirectPageLink href={timelineHref} className={styles.textLink} aria-label={`View timeline for ${row.room_no} · ${row.reference_no}`}><strong className={followUp.room}>{row.room_no}</strong><small>{row.reference_no}</small></DirectPageLink>:<><strong className={followUp.room}>{row.room_no}</strong><small>{row.reference_no}</small></>}</td>
             <td><span className={`${followUp.status} ${styles.badge} ${styles[display.tone]}`}><i aria-hidden="true"/>{display.label}</span></td>
             <td><div className={styles.progressValue}><progress max="100" value={percent} aria-label={`Room ${row.room_no} repair completion`}/><strong>{percent}%</strong></div><small>{done}/{row.defect_count} defects</small></td>
             <td>{row.maintenance_name || "—"}</td>
-            <td>{row.cleaner_name || "—"}</td>
+            <td>{occupancyException ? <><span>{CHECKOUT_OCCUPANCY_EXCEPTION_CLEANING_STATUS}</span>{row.cleaner_name&&<small>{row.cleaner_name}</small>}</> : row.cleaner_name || "—"}</td>
             <td>{painting ? <span className={`${followUp.status} ${styles.badge} ${styles[painting.tone]}`}><i aria-hidden="true"/>{painting.label}</span> : "—"}</td>
             <td><time dateTime={row.created_at}>{createdDateFormat.format(new Date(row.created_at))}</time></td>
           </tr>;

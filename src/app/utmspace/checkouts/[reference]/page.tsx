@@ -38,6 +38,10 @@ export default async function Page({params}:{params:Promise<{reference:string}>}
             <div><dt>Cleaning</dt><dd>{data.cleaning_status}</dd></div>
             <div><dt>Ready for Occupancy</dt><dd>{data.ready?"Ready":"Not ready yet"}</dd>{data.ready&&<small>{data.ready_at ? formatDate(data.ready_at) : "Date not recorded"}</small>}</div>
           </dl>
+          {data.occupancy_exception&&<section className="panel" aria-labelledby="utmspace-occupied-exception-title">
+            <h4 id="utmspace-occupied-exception-title">Remark — already occupied</h4>
+            <p>{data.occupancy_exception}</p>
+          </section>}
           {data.ready&&(data.remaining_count>0||data.painting_status==="assigned"||data.painting_status==="in_progress")&&<p className="subtle" role="status">The recorded room status is Ready, but some linked work is still unfinished. The progress above shows the actual saved work status.</p>}
         </section>
       </div>

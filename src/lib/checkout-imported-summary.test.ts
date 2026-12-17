@@ -94,3 +94,25 @@ it("shows old cleaning as completed after a PM reinspection, and separately coun
  expect(source).toEqual(before);
  expect(importedCheckoutReport({...source,status:"ready_for_occupancy"})?.defects.map(d=>d.completed)).toEqual([true,true,true,true,false]);
 });
+
+
+it("retains prior actual cleaning but never counts the skipped occupied-room finding as completed, including a later round",async()=>{
+ const {A706_OCCUPANCY_EXCEPTION_REMARK}=await import("./checkout-occupancy-exception");
+ const {checkoutReportProgress}=await import("./checkout-imported-summary");
+ const source=row();source.status="ready_for_occupancy";source.occupancy_exception=A706_OCCUPANCY_EXCEPTION_REMARK;
+ source.prior_ready_at="2026-12-10T05:09:50Z";
+ source.checkout_defects=[
+  {id:"prior-clean",description:"Floor dirty",status:"open",work_scope:"housekeeping",created_at:source.created_at},
+  {id:"prior-repair",description:"Wall stain",status:"rectified",work_scope:"maintenance",created_at:source.created_at},
+  {id:"new-smell",description:"Room still smells musty",status:"open",work_scope:"housekeeping",created_at:"2026-12-16T09:32:58Z",utmspace_pdf_source:{occupancyException:true}},
+  {id:"ref",description:"Wardrobe",status:"open",work_scope:"utmspace_reference",created_at:source.created_at},
+ ];
+ const before=structuredClone(source),report=importedCheckoutReport(source)!;
+ expect(report.occupancyException).toBe(A706_OCCUPANCY_EXCEPTION_REMARK);
+ expect(report.defects.map(d=>d.completed)).toEqual([true,true,false,false]);
+ expect(report.defects[2].occupancyException).toBe(true);
+ expect(checkoutReportProgress(report)).toEqual({total:3,completed:2,percent:67});
+ expect(source).toEqual(before);
+ const later=importedCheckoutReport({...source,occupancy_exception:null,prior_ready_at:"2026-12-17T07:32:00Z"})!;
+ expect(later.defects[2].completed).toBe(false);
+});
