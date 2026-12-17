@@ -33,6 +33,15 @@ describe("check-out staff visibility", () => {
     expect(checkoutStaffHistoryNotes("rectification_completed", "Fan dirty\nReplaced leaking tap", "maintenance_staff")).toBe("Replaced leaking tap");
     expect(checkoutStaffHistoryNotes("rectification_completed", "Replaced leaking tap", "maintenance_staff")).toBe("Replaced leaking tap");
   });
+  it("hides structured audit data for all staff actions without widening access or dropping operational notes", () => {
+    const audit = JSON.stringify({ reason: "Maintenance accepted; pending cleaning.", beforeRoom: { id: "private" }, afterRoom: { id: "private" } });
+    for (const role of ["maintenance_staff", "cleaner"] as const) {
+      expect(checkoutStaffHistoryNotes("maintenance_accepted_pending_cleaner", audit, role)).toBeNull();
+      expect(checkoutStaffHistoryNotes("unknown_action", '{"beforeRoom": {', role)).toBeNull();
+      expect(checkoutStaffHistoryNotes("unknown_action", '[1e3,{"private":"old room"}]', role)).toBeNull();
+      expect(checkoutStaffHistoryNotes("rectification_completed", "[Inspection] Replaced leaking tap", role)).toBe("[Inspection] Replaced leaking tap");
+    }
+  });
   it("keeps assigned Cleaner evidence whole but signs only attributable repair or generic completion evidence for Maintenance", () => {
     const photos = [
       ...cleanerDescriptions.map((_, i) => ({ id: `hidden-${i}`, kind: "inspection", defect_id: `clean-${i}` })),

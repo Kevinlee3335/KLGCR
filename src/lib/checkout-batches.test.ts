@@ -75,3 +75,34 @@ it('produces one A4 summary with 33 distinct materials and a complete paginated 
  await expect(checkoutBatchPdf(s,'details')).rejects.toThrow('photo loader is required');
  if(process.env.CHECKOUT_PDF_QA==='1'){mkdirSync('/tmp/checkout-batch-qa',{recursive:true});writeFileSync('/tmp/checkout-batch-qa/summary.pdf',summary);writeFileSync('/tmp/checkout-batch-qa/details.pdf',details);if(existsSync('/tmp/checkout-batch-qa/live-materials.json')){const live=empty();live.issues=JSON.parse(readFileSync('/tmp/checkout-batch-qa/live-materials.json','utf8')).map((m:Record<string,unknown>,i:number)=>({...m,id:i+1}));writeFileSync('/tmp/checkout-batch-qa/live-summary.pdf',await checkoutBatchPdf(live,'summary'));if(existsSync('/tmp/checkout-batch-qa/live-snapshot.json')){const real=JSON.parse(readFileSync('/tmp/checkout-batch-qa/live-snapshot.json','utf8')) as BatchSnapshot;real.batch.closed_at='2026-11-23T08:00:00Z';real.batch.closed_by_name='QA PREVIEW';writeFileSync('/tmp/checkout-batch-qa/real-data-summary.pdf',await checkoutBatchPdf(real,'summary'));writeFileSync('/tmp/checkout-batch-qa/real-data-layout.pdf',await checkoutBatchPdf(real,'details',async()=>jpg));}}}
 },process.env.CHECKOUT_PDF_QA==='1'?180_000:30_000);
+
+it('keeps archived audit snapshots intact while printing readable operational history and ordinary notes',async()=>{
+ const s=empty();
+ s.rooms=[{id:'r',reference_no:'COR-HISTORY-QA',room_no:'706',block:'A',status:'second_inspection',deleted_at:null,created_at:s.batch.started_at,ready_at:null,maintenance_name:null,cleaner_name:null,inspection_checklist:null}];
+ const audit=JSON.stringify({reason:'Kevin confirmed cleaning only. Awaiting Cleaner assignment.',beforeRoom:{id:'internal-room-id',fileHash:'private-source-hash'},afterRoom:{snapshot:'UNRENDERABLE_AUDIT_SNAPSHOT'.repeat(500)},beforeDefect:{work_scope:'maintenance'},afterDefect:{work_scope:'housekeeping'}});
+ s.history=[
+  {id:'scope',checkout_room_id:'r',action:'odour_reclassified_to_housekeeping',actor_name:'KEVIN LEE',created_at:s.batch.started_at,notes:audit},
+  {id:'repair',checkout_room_id:'r',action:'rectification_completed',actor_name:'Test Maintenance',created_at:s.batch.started_at,notes:'Replaced faulty tap. Checked for leaks.'},
+  {id:'empty',checkout_room_id:'r',action:'record_created',actor_name:'Test Admin',created_at:s.batch.started_at,notes:null}
+ ];
+ const original=JSON.stringify(s);
+ const bytes=await checkoutBatchPdf(s,'details');
+ if(process.env.CHECKOUT_PDF_QA==='1'){mkdirSync('/tmp/checkout-batch-qa',{recursive:true});writeFileSync('/tmp/checkout-batch-qa/history.pdf',bytes);}
+ const {getDocument}=await import('pdfjs-dist/legacy/build/pdf.mjs');
+ const task=getDocument({data:new Uint8Array(bytes),isEvalSupported:false,useSystemFonts:true});
+ try{
+  const doc=await task.promise;let content='';
+  for(let page=1;page<=doc.numPages;page++)content+=' '+(await (await doc.getPage(page)).getTextContent()).items.flatMap(item=>'str' in item?[item.str]:[]).join(' ');
+  content=content.replace(/\s+/g,' ');
+  expect(content).toContain('Complete work history');
+  expect(content).toContain('odour reclassified to housekeeping');
+  expect(content).toContain('Kevin confirmed cleaning only. Awaiting Cleaner assignment.');
+  expect(content).toContain('KEVIN LEE');
+  expect(content).toContain('Replaced faulty tap. Checked for leaks.');
+  expect(content).toContain('Test Maintenance');
+  expect(content).toContain('No note recorded');
+  expect(content).not.toMatch(/beforeRoom|afterRoom|internal-room-id|private-source-hash|UNRENDERABLE_AUDIT_SNAPSHOT/);
+  expect(doc.numPages).toBeLessThan(10);
+ }finally{await task.destroy();}
+ expect(JSON.stringify(s)).toBe(original);
+},30_000);

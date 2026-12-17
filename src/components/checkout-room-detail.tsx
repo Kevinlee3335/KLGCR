@@ -1,6 +1,7 @@
 import {History} from "lucide-react";
 import followUp from "@/components/monitoring-follow-up.module.css";
 import statusTable from "@/components/checkout-status-table.module.css";
+import {checkoutHistoryDisplayNote} from "@/lib/checkout-history";
 
 type HeroProps = {
   reference:string;
@@ -32,8 +33,9 @@ export type CheckoutRoomHistoryRow = {
 };
 
 /** Display only. Each route supplies the history rows it is authorized to read.
- * Admin retains its full audit notes; UTMSPACE must supply approved projected
- * operational history, never raw audit notes or arbitrary record metadata. */
+ * Original audit notes remain intact in storage; Admin displays readable notes.
+ * UTMSPACE must supply approved projected operational history, never raw audit
+ * notes or arbitrary record metadata. */
 export function CheckoutRoomHistory({rows}:{rows:readonly CheckoutRoomHistoryRow[]}) {
   return <section className={followUp.panel} aria-labelledby="checkout-history-title">
     <header className={followUp.header}>
@@ -53,7 +55,7 @@ export function CheckoutRoomHistory({rows}:{rows:readonly CheckoutRoomHistoryRow
           <td><strong>{row.activity}</strong></td>
           <td>{row.staff || "—"}</td>
           <td>{row.at ? <time dateTime={row.at}>{new Date(row.at).toLocaleString("en-MY",{timeZone:"Asia/Kuala_Lumpur"})}</time> : "Date not recorded"}</td>
-          <td style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{row.notes || "—"}</td>
+          <td style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{checkoutHistoryDisplayNote(row.activity,row.notes) || "—"}</td>
         </tr>)}</tbody>
       </table>
     </div> : <p className={followUp.empty}>No history recorded yet.</p>}

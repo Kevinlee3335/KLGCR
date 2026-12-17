@@ -1,5 +1,6 @@
 import { isHousekeepingDefect, isRepairDefect, isUtmspaceReferenceDefect } from "./checkouts";
 import { checkoutOperationalNotes, checkoutNoteDescription, checkoutNoteNeedsRepair } from "./checkout-work-scope";
+import { isCheckoutHistoryStructuredNote } from "./checkout-history";
 
 type StaffRole = "maintenance_staff" | "cleaner";
 type Defect = { id?: string; description: string; utmspace_pdf_source?: unknown; work_scope?: string | null };
@@ -28,6 +29,7 @@ export function checkoutStaffNotes(notes: string | null | undefined, role: Staff
 /** Audit snapshots contain whole-room source data. Keep the event, actor and date. */
 export function checkoutStaffHistoryNotes(action: string, notes: string | null, role: StaffRole, defects: Defect[] = []) {
   if (!notes) return notes;
+  if (isCheckoutHistoryStructuredNote(notes)) return null;
   if (["pdf_english_title_synchronized", "pdf_wording_corrected", "confirmed_wording_and_cleaner_scope"].includes(action)) return null;
   const snapshotAction = /translation|reclassif|responsibility|work_scope/i.test(action);
   if (snapshotAction && (role === "maintenance_staff" || /^[\s]*[\[{]/.test(notes))) return null;
