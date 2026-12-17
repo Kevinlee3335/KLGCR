@@ -39,3 +39,28 @@ describe("PM reinspection presentation",()=>{
   expect(checkoutCurrentRoundProgress([...rows,oldUnfinished],start)).toMatchObject({total:2,remaining:2});
  });
 });
+
+import {checkoutOccupancyExceptionNote,isCheckoutOccupancyExceptionFinding} from "./checkouts";
+describe("UTMSPACE occupancy exception",()=>{
+ const remark="UTMSPACE already placed a resident in this room on 17/12/2026. Cleaning was not performed.";
+ const prior="2026-12-10T05:30:00Z",old="2026-12-09T04:00:00Z",current="2026-12-16T04:00:00Z";
+ const housekeeping={description:"Room smelly A706",work_scope:"housekeeping",status:"open",created_at:current};
+ const skipped={...housekeeping,utmspace_pdf_source:{sourceId:"DF-test",occupancyException:true}};
+ it("keeps a skipped finding visibly not performed in all later room states",()=>{
+  expect(isCheckoutOccupancyExceptionFinding(skipped)).toBe(true);
+  for(const status of checkoutStatuses) expect(checkoutDefectStatusLabel(skipped,status,"2026-12-17T08:00:00Z",remark)).toBe("Not performed — already occupied");
+  expect(hasPriorCheckoutCleaningCompletion(skipped,"2026-12-17T08:00:00Z")).toBe(false);
+  expect(isCheckoutOccupancyExceptionFinding({...skipped,work_scope:"utmspace_reference"})).toBe(false);
+  expect(isCheckoutOccupancyExceptionFinding({...housekeeping,utmspace_pdf_source:{occupancyException:"true"}})).toBe(false);
+  expect(isCheckoutOccupancyExceptionFinding({...housekeeping,description:"Tap leaking",work_scope:"maintenance",utmspace_pdf_source:{occupancyException:true}})).toBe(false);
+ });
+ it("does not imply room-level cleaning completion in a skipped round; retains actual repair and earlier cleaning",()=>{
+  expect(checkoutOccupancyExceptionNote({status:"ready_for_occupancy",occupancy_exception:remark})).toBe(remark);
+  expect(checkoutOccupancyExceptionNote({status:"cleaning",occupancy_exception:remark})).toBe(null);
+  expect(checkoutOccupancyExceptionNote({status:"ready_for_occupancy",occupancy_exception:"  "})).toBe(null);
+  expect(checkoutDefectStatusLabel(housekeeping,"ready_for_occupancy",prior,remark)).toBe("Pending Cleaning");
+  expect(checkoutDefectStatusLabel({...housekeeping,created_at:old},"ready_for_occupancy",prior,remark)).toBe("Done");
+  expect(checkoutDefectStatusLabel({...housekeeping,status:"rectified"},"ready_for_occupancy",prior,remark)).toBe("Done");
+  expect(checkoutDefectStatusLabel(housekeeping,"ready_for_occupancy",prior)).toBe("Done");
+ });
+});

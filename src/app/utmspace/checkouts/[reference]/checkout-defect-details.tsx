@@ -10,6 +10,7 @@ const scopeLabels:Record<UtmspaceCheckoutDefect["work_scope"],string>={
   none:"No work required",
 };
 function statusLabel(item:UtmspaceCheckoutDefect) {
+  if(item.occupancy_exception===true) return "Not performed — already occupied";
   if(item.status==="completed") return item.completion_basis==="prior_room_cleaning" ? "Completed — previous room cleaning" : item.completion_basis==="room_cleaning" ? "Completed — room cleaning" : "Completed";
   if(item.status==="reference_only") return "Reference only";
   if(item.status==="not_required") return "Not required";

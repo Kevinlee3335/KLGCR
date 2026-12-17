@@ -1,4 +1,5 @@
-import {hasPriorCheckoutCleaningCompletion} from "./checkouts";
+import {hasPriorCheckoutCleaningCompletion,isCheckoutOccupancyExceptionFinding} from "./checkouts";
+import {checkedCheckoutOccupancyException} from "./checkout-occupancy-exception";
 
 /** A display projection of reported defects, never a completed local checklist. */
 export type ImportedCheckoutReport = {
@@ -7,6 +8,7 @@ export type ImportedCheckoutReport = {
   block: "A" | "B" | "C" | "D";
   createdAt: string;
   roomStatus?: string;
+  occupancyException?: string;
   reportedDate: string | null;
   filename: string | null;
   defects: {
@@ -16,6 +18,7 @@ export type ImportedCheckoutReport = {
     originalItem: string | null;
     status: string;
     completed?: boolean;
+    occupancyException?: boolean;
     work_scope?: string | null;
   }[];
 };
@@ -26,6 +29,7 @@ export type CheckoutSummarySourceRow = {
   status?: string;
   created_at: string;
   prior_ready_at?: string | null;
+  occupancy_exception?: string | null;
   inspection_checklist: unknown;
   utmspace_pdf_source: unknown;
   blocks: { code: string } | { code: string }[] | null;
@@ -67,6 +71,7 @@ export function importedCheckoutReport(row: CheckoutSummarySourceRow): ImportedC
   const number = row.room_no.toUpperCase().replace(/[\s-]/g, "");
   if (!new RegExp(`^(?:${block})?\\d{3,4}$`).test(number)) return null;
   const roomNo = number.startsWith(block) ? number : block + number;
+  const occupancyException = row.status === "ready_for_occupancy" ? checkedCheckoutOccupancyException(row.occupancy_exception) : null;
   const reportedDates = new Set<string>();
   const defects = (row.checkout_defects ?? []).map(defect => {
     const finding = object(defect.utmspace_pdf_source);
@@ -81,25 +86,30 @@ export function importedCheckoutReport(row: CheckoutSummarySourceRow): ImportedC
       sourceId: text(defect.utmspace_source_id) ?? text(finding?.sourceId),
       originalItem: text(finding?.originalItem),
       status: defect.status,
-      completed: checkoutFindingComplete(row.status, defect, row.prior_ready_at),
+      completed: checkoutFindingComplete(row.status, defect, row.prior_ready_at, occupancyException),
+      ...(isCheckoutOccupancyExceptionFinding(defect) ? {occupancyException: true} : {}),
       ...(defect.work_scope ? {work_scope: defect.work_scope} : {}),
     };
   });
   return {
     checkoutId: row.id, roomStatus: row.status, roomNo, block: block as ImportedCheckoutReport["block"], createdAt: row.created_at,
+    ...(occupancyException ? {occupancyException} : {}),
     reportedDate: reportedDates.size === 1 ? [...reportedDates][0] : null,
     filename: text(source.filename), defects,
   };
 }
 
 /** Display only: retain source states, real earlier room-level cleaning, and audit. */
-export function checkoutFindingComplete(roomStatus: string | undefined, defect: {status: string; description?: string; work_scope?: string | null; created_at?: string | null}, priorReadyAt?: string | null) {
+export function checkoutFindingComplete(roomStatus: string | undefined, defect: {status: string; description?: string; work_scope?: string | null; created_at?: string | null; utmspace_pdf_source?: unknown; occupancyException?: boolean}, priorReadyAt?: string | null, occupancyException?: string | null) {
   if (defect.work_scope === "utmspace_reference") return false;
-  return roomStatus === "ready_for_occupancy" || defect.status === "rectified" || hasPriorCheckoutCleaningCompletion({...defect,description:defect.description??""},priorReadyAt);
+  const finding={...defect,description:defect.description??""};
+  if (defect.occupancyException || isCheckoutOccupancyExceptionFinding(finding)) return false;
+  return defect.status === "rectified" || hasPriorCheckoutCleaningCompletion(finding,priorReadyAt) || (roomStatus === "ready_for_occupancy" && !occupancyException);
 }
 
 export function checkoutReportProgress(report: ImportedCheckoutReport) {
   const work = report.defects.filter(d => d.work_scope !== "utmspace_reference");
-  const completed = work.filter(d => d.completed ?? checkoutFindingComplete(report.roomStatus, d)).length;
+  const completed = work.filter(d => !d.occupancyException && (d.completed ?? checkoutFindingComplete(report.roomStatus, d, undefined, report.occupancyException))).length;
   return {total: work.length, completed, percent: work.length ? Math.round(completed / work.length * 100) : report.roomStatus === "ready_for_occupancy" ? 100 : null};
 }
+

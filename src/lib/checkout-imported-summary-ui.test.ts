@@ -229,3 +229,23 @@ it("opts into the wide AB read-only matrix without changing the normal summary, 
     } finally { dom.window.close(); }
   }
 }, 15000);
+
+
+it("shows the occupied-room remark and keeps the unperformed finding pending before and after a future round",async()=>{
+ const {A706_OCCUPANCY_EXCEPTION_REMARK}=await import("./checkout-occupancy-exception");
+ const {dom,w}=setup('AB');
+ try{
+  const imported={...source('A706'),roomStatus:'ready_for_occupancy',occupancyException:A706_OCCUPANCY_EXCEPTION_REMARK,defects:[
+   {id:'repair',description:'Fan noisy',originalItem:'Kipas',status:'rectified',work_scope:'maintenance',completed:true},
+   {id:'clean',description:'Room still smells musty',originalItem:'Bau Pengudaraan',status:'open',work_scope:'housekeeping',completed:false,occupancyException:true},
+  ]};
+  render(w,'AB',[],[imported],'A706'); w.eval("block='A';render()");
+  expect(w.KLGImportedReports.progress(w.eval('importedReports'))).toEqual({done:1,total:2,pct:50});
+  const panel=w.document.querySelector('.imported-reports').textContent;
+  expect(panel).toContain(A706_OCCUPANCY_EXCEPTION_REMARK);
+  expect(panel).toContain('Not performed — already occupied');
+  expect(panel).not.toContain('✅ Cleaned');
+  render(w,'AB',[],[{...imported,occupancyException:undefined}],'A706');
+  expect(w.KLGImportedReports.progress(w.eval('importedReports')).pct).toBe(50);
+ }finally{dom.window.close();}
+});

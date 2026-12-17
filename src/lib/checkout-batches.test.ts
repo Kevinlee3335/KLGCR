@@ -106,3 +106,12 @@ it('keeps archived audit snapshots intact while printing readable operational hi
  }finally{await task.destroy();}
  expect(JSON.stringify(s)).toBe(original);
 },30_000);
+
+
+it('counts an occupied-room administrative Ready closure without claiming actual cleaner completion',async()=>{
+ const {A706_OCCUPANCY_EXCEPTION_REMARK}=await import('./checkout-occupancy-exception');
+ const s=empty();
+ const room={reference_no:'COR',room_no:'A706',block:'A',status:'ready_for_occupancy',deleted_at:null,created_at:s.batch.started_at,ready_at:s.batch.closed_at,maintenance_name:null,cleaner_name:'Ariffin',inspection_checklist:null};
+ s.rooms=[{...room,id:'occupied',occupancy_exception:A706_OCCUPANCY_EXCEPTION_REMARK},{...room,id:'actual',room_no:'A707'}];
+ expect(batchSummary(s)).toMatchObject({total:2,ready:2,cleaned:1});
+});

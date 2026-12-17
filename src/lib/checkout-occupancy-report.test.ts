@@ -64,3 +64,10 @@ describe('occupancy queries', () => {
   expect(fetch).not.toHaveBeenCalled();
  });
 });
+
+
+it('renders an occupied-room row separately from a genuine Ready room in a readable PDF',async()=>{
+ const {A706_OCCUPANCY_EXCEPTION_REMARK}=await import('./checkout-occupancy-exception');
+ const rows=[{id:'one',room_no:'A706',ready_at:'2026-12-17T07:30:00Z',occupancy_pax:2,block:{code:'A'},occupancy_exception:A706_OCCUPANCY_EXCEPTION_REMARK}];
+ expect((await PDFDocument.load(await occupancyPdf('2026-12-17',rows))).getPageCount()).toBe(1);
+});

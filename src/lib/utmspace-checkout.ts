@@ -1,3 +1,4 @@
+import {A706_OCCUPANCY_EXCEPTION_REFERENCE,CHECKOUT_OCCUPANCY_EXCEPTION_CLEANING_STATUS,checkedCheckoutOccupancyException} from "./checkout-occupancy-exception";
 import type {CheckoutStatusReport} from "@/components/checkout-status-dashboard";
 import {checkoutProgressStatuses, type CheckoutProgressStatus, type CheckoutProgressRow} from "./checkout-progress";
 
@@ -5,7 +6,7 @@ import {checkoutProgressStatuses, type CheckoutProgressStatus, type CheckoutProg
 export type UTMCheckoutProgressRow = Pick<CheckoutProgressRow,
   "reference_no" | "room_no" | "status" | "created_at" | "maintenance_name" | "cleaner_name" |
   "defect_count" | "remaining_count" | "painting_status" | "progress_status" | "can_assign_cleaner"
-> & {block_code: "A" | "B"};
+> & {block_code: "A" | "B"; occupancy_exception?: string|null};
 
 export type UTMCheckoutSnapshot = {report: CheckoutStatusReport; progress: UTMCheckoutProgressRow[]};
 
@@ -16,6 +17,14 @@ export function checkedUTMCheckoutSnapshot(data: unknown): UTMCheckoutSnapshot |
   if (result.report.rooms.some(room => !room || !["A", "B"].includes(room.block))) return null;
   if (result.progress.some(room => !room || !["A", "B"].includes(room.block_code)
     || !Object.hasOwn(checkoutProgressStatuses, room.progress_status))) return null;
+  const allowedException=(row:{reference_no:string; room_no:string; status:unknown; occupancy_exception?:unknown})=>
+    row.occupancy_exception==null ||
+    (row.reference_no===A706_OCCUPANCY_EXCEPTION_REFERENCE && row.room_no==="A706"
+      && row.status==="ready_for_occupancy" && checkedCheckoutOccupancyException(row.occupancy_exception)!==null);
+  if (result.report.rooms.some(room=>!allowedException(room)
+    || (room.cleaner_status===CHECKOUT_OCCUPANCY_EXCEPTION_CLEANING_STATUS)!==!!room.occupancy_exception)) return null;
+  if (result.progress.some(room=>!allowedException(room)
+    || (!!room.occupancy_exception && room.progress_status!=="ready_for_occupancy"))) return null;
   // Do not serialize unexpected DB columns in a client component, even if the
   // RPC contract is changed accidentally. The report is rendered server-side.
   return {
@@ -25,6 +34,7 @@ export function checkedUTMCheckoutSnapshot(data: unknown): UTMCheckoutSnapshot |
       created_at: row.created_at, block_code: row.block_code, maintenance_name: row.maintenance_name,
       cleaner_name: row.cleaner_name, defect_count: row.defect_count, remaining_count: row.remaining_count,
       painting_status: row.painting_status, progress_status: row.progress_status, can_assign_cleaner: row.can_assign_cleaner,
+      ...(row.occupancy_exception!==undefined?{occupancy_exception:checkedCheckoutOccupancyException(row.occupancy_exception)}:{}),
     })),
   };
 }

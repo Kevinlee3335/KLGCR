@@ -258,3 +258,97 @@ it("projects scoped timeline and all defect register rows, preserves actual stat
 
   } finally { await db.close(); }
 },180_000);
+
+
+it("records A706 Ready without falsely completing the skipped cleaner finding, including future rounds",async()=>{
+  const db=new PGlite();
+  const a706="a9920ef3-9477-414c-b59b-bb3df0628475";
+  const a706Ref="KLGCR-COR-A6DA7C28";
+  const skipped="464ef5a7-8cca-4609-8c1f-195915c0e8d9";
+  const note="The second inspection report was received on 16 December 2026. On 17 December 2026, UTMSPACE had already placed a tenant in Room A706 when the cleaner attended. The cleaner could not enter the occupied room to address the reported musty smell. No further room entry or odour treatment was carried out. Room status was administratively set to Ready for Occupancy because it was already occupied; cleaning was not performed.";
+  try{
+    await db.exec(checkoutResponsibilityFixture);
+    await db.exec("create role service_role bypassrls; set time zone 'UTC';");
+    for(const name of install) await db.exec(migration(name));
+    const views=migration("20261215070002_utmspace_operational_views");
+    await db.exec(views.slice(views.indexOf("create function public.utmspace_room_number"),views.indexOf("create function public.utmspace_operational_metrics")));
+    await db.exec(`
+      set app.uid='${uid(1)}';
+      create table app_notifications(recipient_id uuid,type text,title text,entity_id uuid,created_at timestamptz);
+      insert into profiles(id,full_name,role,username,is_active) values ('${uid(11)}','UTMSPACE01','utmspace_viewer','utmspace01',true);
+      create function public.is_utmspace_viewer() returns boolean language sql stable security definer set search_path='' as $$
+        select exists (select 1 from public.profiles where id=auth.uid() and role='utmspace_viewer' and is_active and deleted_at is null)
+      $$;
+      grant usage on schema public,auth to authenticated;
+      grant select,update on all tables in schema public to authenticated;
+      alter table checkout_defects add column utmspace_source_id text, add column utmspace_source_key text;
+    `);
+    for(const name of ["20261215070003_utmspace_checkout_snapshot","20261215090001_utmspace_checkout_timeline","20261215090003_utmspace_checkout_defect_register","20261216035001_utmspace_timeline_staff_name","20261216035003_utmspace_checkout_timeline_staff"]) await db.exec(migration(name));
+    await db.exec("alter table public.checkout_rooms add column reinspection_started_at timestamptz, add column prior_ready_at timestamptz");
+    await db.exec(migration("20261216045942_checkout_pm_reinspection_projections"));
+    await db.exec(migration("20261217033123_checkout_confirmed_pending_pm_findings"));
+    await db.exec(`
+      insert into checkout_rooms(id,reference_no,block_id,room_no,status,utmspace_defects,inspection_notes,cleaner_id,created_at,ready_at,reinspection_started_at,prior_ready_at) values
+        ('${a706}','${a706Ref}',1,'A706','cleaning','Room still smells musty','Private admin details','${uid(3)}',now()-interval '3 days',null,now()-interval '1 day',now()-interval '2 days'),
+        ('${room(1)}','${ref(1)}',1,'A101','ready_for_occupancy','Floor dirty',null,'${uid(3)}',now()-interval '3 days',now()-interval '2 days',null,null);
+      insert into checkout_defects(checkout_room_id,description,source,status,created_at) values
+        ('${a706}','Floor dirty','utmspace','open',now()-interval '3 days'),
+        ('${room(1)}','Floor dirty','utmspace','open',now()-interval '3 days');
+      insert into checkout_defects(id,checkout_room_id,description,source,status,created_at,utmspace_source_id,utmspace_source_key,utmspace_pdf_source)
+      values ('${skipped}','${a706}','Room still smells musty','utmspace','open',now()-interval '1 day'+interval '1 hour','PM-2026-0436-ITEM-4','A:A706:PM-2026-0436-ITEM-4','{"originalItem":"Bau Pengudaraan","sourceId":"PM-2026-0436-ITEM-4","inspectionId":"PM-2026-0436","reportedDate":"2026-12-15","sourceStatus":"Not OK","pmSourceResponsibility":"K-Hotel","originalFinding":"masih hapak"}');
+      update checkout_defects set utmspace_pdf_source=utmspace_pdf_source||'{"cleanerHandover":{"decision":"kevin-2026-12-17-a706-odour-cleaning","approvedBy":"Kevin","confirmedDate":"2026-12-17"}}'::jsonb where id='${skipped}';
+    `);
+    type ReportRoom={reference_no:string};
+    type ExceptionReport={ready:number;cleaner_completed:number;cleaner_today:number;rooms:ReportRoom[]};
+    type ExceptionTimeline={ready:boolean;occupancy_exception?:string;events:{label:string}[];defects:unknown[]};
+    type ExceptionSnapshot={report:{rooms:ReportRoom[]};progress:ReportRoom[]};
+    const report=async()=>(await db.query<{result:ExceptionReport}>("select checkout_status_report((now() at time zone 'Asia/Kuala_Lumpur')::date,'AB') result")).rows[0].result;
+    const oldReport=await report();
+    await db.exec(migration("20261217074000_checkout_a706_occupancy_exception"));
+    // Schema install alone does not change data or existing room JSON.
+    expect(await report()).toEqual(oldReport);
+    await expect(db.query("update checkout_rooms set occupancy_exception=$1 where id=$2",[note,room(1)])).rejects.toThrow();
+    await expect(db.query("update checkout_rooms set status='ready_for_occupancy',ready_at=now(),occupancy_exception=$1 where id=$2",[note,a706])).rejects.toThrow(/exact skipped finding/);
+    await db.exec(`set app.uid='${uid(2)}';`);
+    await expect(db.query("update checkout_defects set utmspace_pdf_source=utmspace_pdf_source||'{\"occupancyException\":true}'::jsonb where id=$1",[skipped])).rejects.toThrow(/Super Admin/);
+    await db.exec(`set app.uid='${uid(1)}';`);
+    await db.query("update checkout_defects set utmspace_pdf_source=utmspace_pdf_source||'{\"occupancyException\":true}'::jsonb where id=$1",[skipped]);
+    await db.query("update checkout_rooms set status='ready_for_occupancy',ready_at=now(),occupancy_exception=$1 where id=$2",[note,a706]);
+    await db.query("insert into checkout_history(checkout_room_id,actor_id,action,notes,from_status,to_status,created_at) select id,$1,'occupancy_exception_ready','Private operational history','cleaning','ready_for_occupancy',ready_at from checkout_rooms where id=$2",[uid(1),a706]);
+    const current=await report();
+    expect(current).toMatchObject({ready:oldReport.ready+1,cleaner_completed:oldReport.cleaner_completed,cleaner_today:oldReport.cleaner_today,cleaner_not_performed:1});
+    expect(current.rooms.find(r=>r.reference_no===a706Ref)).toMatchObject({status:"ready_for_occupancy",cleaner_status:"Not performed — already occupied",cleaned_at:null,occupancy_exception:note});
+    expect(current.rooms.find(r=>r.reference_no===ref(1))).toEqual(oldReport.rooms.find(r=>r.reference_no===ref(1)));
+    expect((await db.query<{result:string}>("select checkout_report_text((now() at time zone 'Asia/Kuala_Lumpur')::date,'AB') result")).rows[0].result).toContain(note);
+    const progress=(await db.query("select status,progress_status,occupancy_exception,can_assign_cleaner from checkout_room_progress where id=$1",[a706])).rows[0];
+    expect(progress).toEqual({status:"ready_for_occupancy",progress_status:"ready_for_occupancy",occupancy_exception:note,can_assign_cleaner:false});
+    await expect(db.query("update checkout_defects set status='rectified' where id=$1",[skipped])).rejects.toThrow(/historical skipped finding/);
+    await expect(db.query("update checkout_defects set utmspace_pdf_source=utmspace_pdf_source-'occupancyException' where id=$1",[skipped])).rejects.toThrow(/must be retained/);
+    await db.exec(`set app.uid='${uid(11)}';set role authenticated;`);
+    const timeline=async()=>(await db.query<{result:ExceptionTimeline}>("select utmspace_checkout_timeline($1) result",[a706Ref])).rows[0].result;
+    const snapshot=async()=>(await db.query<{result:ExceptionSnapshot}>("select utmspace_checkout_snapshot() result")).rows[0].result;
+    const t=await timeline();
+    expect(t).toMatchObject({ready:true,current_status:"ready_for_occupancy",cleaning_status:"Not performed — already occupied",occupancy_exception:note});
+    expect(t.events).toContainEqual(expect.objectContaining({label:"Ready — already occupied; cleaning not performed"}));
+    expect(t.events.filter(e=>e.label==="Cleaning completed")).toHaveLength(0);
+    expect(t.defects).toContainEqual(expect.objectContaining({description:"Floor dirty",status:"completed",current_round:false,completion_basis:"prior_room_cleaning"}));
+    expect(t.defects).toContainEqual(expect.objectContaining({description:"Room still smells musty",status:"pending",current_round:true,completion_basis:null,completed_at:null,occupancy_exception:true}));
+    expect(JSON.stringify(t)).not.toMatch(/Private admin details|Private operational history|a9920ef3|464ef5a7/);
+    expect((await snapshot()).report.rooms.find(r=>r.reference_no===a706Ref)).toMatchObject({cleaner_status:"Not performed — already occupied",occupancy_exception:note});
+    expect((await snapshot()).progress.find(r=>r.reference_no===a706Ref)).toMatchObject({status:"ready_for_occupancy",occupancy_exception:note});
+    // Reinspection uses saved Ready time for the next round, but must never
+    // infer that skipped historical work was physically cleaned.
+    await db.exec(`reset role;set app.uid='${uid(1)}';
+      update checkout_rooms set status='second_inspection',prior_ready_at=ready_at,ready_at=null,reinspection_started_at=now()+interval '1 hour',cleaner_id=null where id='${a706}';
+      insert into checkout_defects(checkout_room_id,description,source,status,created_at) values ('${a706}','Fan dirty','utmspace','open',now()+interval '1 hour');
+      set app.uid='${uid(11)}';set role authenticated;
+    `);
+    const next=await timeline();
+    expect(next.occupancy_exception).toBeUndefined();
+    expect(next.ready).toBe(false);
+    expect(next.defects).toContainEqual(expect.objectContaining({description:"Room still smells musty",status:"pending",current_round:false,occupancy_exception:true,completion_basis:null}));
+    expect(next.events.filter(e=>e.label==="Ready — already occupied; cleaning not performed")).toHaveLength(1);
+    expect(next.events.filter(e=>e.label==="Ready for Occupancy")).toHaveLength(0);
+  }finally{await db.close()}
+},180_000);
+

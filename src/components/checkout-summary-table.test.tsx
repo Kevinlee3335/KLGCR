@@ -18,3 +18,16 @@ it('limits external navigation to exact Summary, password, login and logout path
  for(const path of ['/checkout-summary','/account','/login','/auth/logout'])expect(checkoutSummaryRouteAllowed(path)).toBe(true);
  for(const path of ['/admin','/admin/checkouts','/staff','/documents','/api/checkouts','/checkout-summary/edit','/auth/callback','/account/other'])expect(checkoutSummaryRouteAllowed(path)).toBe(false);
 });
+
+
+it('does not tick the cleaner or the skipped finding in an already occupied ready room',async()=>{
+ const {A706_OCCUPANCY_EXCEPTION_REMARK,CHECKOUT_OCCUPANCY_EXCEPTION_CLEANING_STATUS}=await import('@/lib/checkout-occupancy-exception');
+ const report=row('A706','ready_for_occupancy');
+ report.occupancyException=A706_OCCUPANCY_EXCEPTION_REMARK;
+ report.defects[1].occupancyException=true;
+ report.defects[1].completed=false;
+ render(<CheckoutSummaryTable reports={[report]}/>);
+ expect(screen.getByText(A706_OCCUPANCY_EXCEPTION_REMARK)).toBeInTheDocument();
+ expect(screen.getAllByText(CHECKOUT_OCCUPANCY_EXCEPTION_CLEANING_STATUS,{exact:false})).toHaveLength(2);
+ expect(screen.getByText('50%')).toBeInTheDocument();
+});

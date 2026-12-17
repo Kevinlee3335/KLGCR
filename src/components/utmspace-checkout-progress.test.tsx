@@ -2,7 +2,8 @@ import {describe, expect, it} from "vitest";
 import {fireEvent, render, screen, within} from "@testing-library/react";
 import {UTMCheckoutProgress} from "./utmspace-checkout-progress";
 import {CheckoutStatusDashboard, type CheckoutStatusReport} from "./checkout-status-dashboard";
-import {filterUTMCheckoutProgress} from "@/lib/utmspace-checkout";
+import {A706_OCCUPANCY_EXCEPTION_REFERENCE,A706_OCCUPANCY_EXCEPTION_REMARK,CHECKOUT_OCCUPANCY_EXCEPTION_CLEANING_STATUS} from "@/lib/checkout-occupancy-exception";
+import {checkedUTMCheckoutSnapshot,filterUTMCheckoutProgress} from "@/lib/utmspace-checkout";
 import type {UTMCheckoutProgressRow} from "@/lib/utmspace-checkout";
 import type {CheckoutProgressStatus} from "@/lib/checkout-progress";
 const row = (room_no:string,block_code:"A"|"B",changes:Partial<UTMCheckoutProgressRow>={}):UTMCheckoutProgressRow=>({
@@ -71,6 +72,18 @@ describe("UTMSPACE checkout viewer",()=>{
     expect(screen.getByRole("link",{name:`View timeline for A109 · ${reference_no}`})).toHaveAttribute("href",`/utmspace/checkouts/${reference_no}`);
     expect(screen.getAllByRole("link")).toHaveLength(1);
     expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
+  });
+  it("shows A706 Ready with explicit not-performed cleaning and only the approved remark in the read-only snapshot",()=>{
+    const room=row("A706","A",{reference_no:A706_OCCUPANCY_EXCEPTION_REFERENCE,status:"ready_for_occupancy",progress_status:"ready_for_occupancy",cleaner_name:"Ariffin",defect_count:0,remaining_count:0,occupancy_exception:A706_OCCUPANCY_EXCEPTION_REMARK});
+    const reportRoom={reference_no:room.reference_no,room_no:room.room_no,block:"A",status:room.status,cleaner_status:CHECKOUT_OCCUPANCY_EXCEPTION_CLEANING_STATUS,occupancy_exception:A706_OCCUPANCY_EXCEPTION_REMARK};
+    const data={progress:[room],report:{rooms:[reportRoom]}};
+    expect(checkedUTMCheckoutSnapshot(data)?.progress[0].occupancy_exception).toBe(A706_OCCUPANCY_EXCEPTION_REMARK);
+    expect(checkedUTMCheckoutSnapshot({...data,progress:[{...room,occupancy_exception:"PRIVATE"}]})).toBeNull();
+    expect(checkedUTMCheckoutSnapshot({...data,report:{rooms:[{...reportRoom,occupancy_exception:"PRIVATE"}]}})).toBeNull();
+    expect(checkedUTMCheckoutSnapshot({...data,report:{rooms:[{...reportRoom,cleaner_status:"Completed"}]}})).toBeNull();
+    render(<UTMCheckoutProgress rows={[room]} pendingReferences={[]}/>);
+    expect(screen.getByText("Ready for Occupancy",{selector:"span"})).toBeInTheDocument();
+    expect(screen.getByText(CHECKOUT_OCCUPANCY_EXCEPTION_CLEANING_STATUS)).toBeInTheDocument();
   });
   it("only shows approved dashboard cards and no internal destinations, even if pending material is nonzero",()=>{
     const report:CheckoutStatusReport={date:"2026-12-15",total:3,ready:1,ready_today:0,maintenance_completed:1,maintenance_today:0,pending_material:1,cleaner_completed:1,cleaner_today:0,cleaner_in_progress:0,rooms:[]};
