@@ -241,7 +241,7 @@ it("shows the occupied-room remark and keeps the unperformed finding pending bef
   ]};
   render(w,'AB',[],[imported],'A706'); w.eval("block='A';render()");
   expect(w.KLGImportedReports.progress(w.eval('importedReports'))).toEqual({done:1,total:2,pct:50});
-  let panel=w.document.querySelector('.imported-reports').textContent;
+  const panel=w.document.querySelector('.imported-reports').textContent;
   expect(panel).toContain(A706_OCCUPANCY_EXCEPTION_REMARK);
   expect(panel).toContain('Not performed — already occupied');
   expect(panel).not.toContain('✅ Cleaned');

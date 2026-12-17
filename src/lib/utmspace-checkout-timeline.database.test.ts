@@ -298,7 +298,11 @@ it("records A706 Ready without falsely completing the skipped cleaner finding, i
       values ('${skipped}','${a706}','Room still smells musty','utmspace','open',now()-interval '1 day'+interval '1 hour','PM-2026-0436-ITEM-4','A:A706:PM-2026-0436-ITEM-4','{"originalItem":"Bau Pengudaraan","sourceId":"PM-2026-0436-ITEM-4","inspectionId":"PM-2026-0436","reportedDate":"2026-12-15","sourceStatus":"Not OK","pmSourceResponsibility":"K-Hotel","originalFinding":"masih hapak"}');
       update checkout_defects set utmspace_pdf_source=utmspace_pdf_source||'{"cleanerHandover":{"decision":"kevin-2026-12-17-a706-odour-cleaning","approvedBy":"Kevin","confirmedDate":"2026-12-17"}}'::jsonb where id='${skipped}';
     `);
-    const report=async()=>(await db.query<{result:any}>("select checkout_status_report((now() at time zone 'Asia/Kuala_Lumpur')::date,'AB') result")).rows[0].result;
+    type ReportRoom={reference_no:string};
+    type ExceptionReport={ready:number;cleaner_completed:number;cleaner_today:number;rooms:ReportRoom[]};
+    type ExceptionTimeline={ready:boolean;occupancy_exception?:string;events:{label:string}[];defects:unknown[]};
+    type ExceptionSnapshot={report:{rooms:ReportRoom[]};progress:ReportRoom[]};
+    const report=async()=>(await db.query<{result:ExceptionReport}>("select checkout_status_report((now() at time zone 'Asia/Kuala_Lumpur')::date,'AB') result")).rows[0].result;
     const oldReport=await report();
     await db.exec(migration("20261217074000_checkout_a706_occupancy_exception"));
     // Schema install alone does not change data or existing room JSON.
@@ -313,25 +317,25 @@ it("records A706 Ready without falsely completing the skipped cleaner finding, i
     await db.query("insert into checkout_history(checkout_room_id,actor_id,action,notes,from_status,to_status,created_at) select id,$1,'occupancy_exception_ready','Private operational history','cleaning','ready_for_occupancy',ready_at from checkout_rooms where id=$2",[uid(1),a706]);
     const current=await report();
     expect(current).toMatchObject({ready:oldReport.ready+1,cleaner_completed:oldReport.cleaner_completed,cleaner_today:oldReport.cleaner_today,cleaner_not_performed:1});
-    expect(current.rooms.find((r:any)=>r.reference_no===a706Ref)).toMatchObject({status:"ready_for_occupancy",cleaner_status:"Not performed — already occupied",cleaned_at:null,occupancy_exception:note});
-    expect(current.rooms.find((r:any)=>r.reference_no===ref(1))).toEqual(oldReport.rooms.find((r:any)=>r.reference_no===ref(1)));
+    expect(current.rooms.find(r=>r.reference_no===a706Ref)).toMatchObject({status:"ready_for_occupancy",cleaner_status:"Not performed — already occupied",cleaned_at:null,occupancy_exception:note});
+    expect(current.rooms.find(r=>r.reference_no===ref(1))).toEqual(oldReport.rooms.find(r=>r.reference_no===ref(1)));
     expect((await db.query<{result:string}>("select checkout_report_text((now() at time zone 'Asia/Kuala_Lumpur')::date,'AB') result")).rows[0].result).toContain(note);
     const progress=(await db.query("select status,progress_status,occupancy_exception,can_assign_cleaner from checkout_room_progress where id=$1",[a706])).rows[0];
     expect(progress).toEqual({status:"ready_for_occupancy",progress_status:"ready_for_occupancy",occupancy_exception:note,can_assign_cleaner:false});
     await expect(db.query("update checkout_defects set status='rectified' where id=$1",[skipped])).rejects.toThrow(/historical skipped finding/);
     await expect(db.query("update checkout_defects set utmspace_pdf_source=utmspace_pdf_source-'occupancyException' where id=$1",[skipped])).rejects.toThrow(/must be retained/);
     await db.exec(`set app.uid='${uid(11)}';set role authenticated;`);
-    const timeline=async()=>(await db.query<{result:any}>("select utmspace_checkout_timeline($1) result",[a706Ref])).rows[0].result;
-    const snapshot=async()=>(await db.query<{result:any}>("select utmspace_checkout_snapshot() result")).rows[0].result;
+    const timeline=async()=>(await db.query<{result:ExceptionTimeline}>("select utmspace_checkout_timeline($1) result",[a706Ref])).rows[0].result;
+    const snapshot=async()=>(await db.query<{result:ExceptionSnapshot}>("select utmspace_checkout_snapshot() result")).rows[0].result;
     const t=await timeline();
     expect(t).toMatchObject({ready:true,current_status:"ready_for_occupancy",cleaning_status:"Not performed — already occupied",occupancy_exception:note});
     expect(t.events).toContainEqual(expect.objectContaining({label:"Ready — already occupied; cleaning not performed"}));
-    expect(t.events.filter((e:any)=>e.label==="Cleaning completed")).toHaveLength(0);
+    expect(t.events.filter(e=>e.label==="Cleaning completed")).toHaveLength(0);
     expect(t.defects).toContainEqual(expect.objectContaining({description:"Floor dirty",status:"completed",current_round:false,completion_basis:"prior_room_cleaning"}));
     expect(t.defects).toContainEqual(expect.objectContaining({description:"Room still smells musty",status:"pending",current_round:true,completion_basis:null,completed_at:null,occupancy_exception:true}));
     expect(JSON.stringify(t)).not.toMatch(/Private admin details|Private operational history|a9920ef3|464ef5a7/);
-    expect((await snapshot()).report.rooms.find((r:any)=>r.reference_no===a706Ref)).toMatchObject({cleaner_status:"Not performed — already occupied",occupancy_exception:note});
-    expect((await snapshot()).progress.find((r:any)=>r.reference_no===a706Ref)).toMatchObject({status:"ready_for_occupancy",occupancy_exception:note});
+    expect((await snapshot()).report.rooms.find(r=>r.reference_no===a706Ref)).toMatchObject({cleaner_status:"Not performed — already occupied",occupancy_exception:note});
+    expect((await snapshot()).progress.find(r=>r.reference_no===a706Ref)).toMatchObject({status:"ready_for_occupancy",occupancy_exception:note});
     // Reinspection uses saved Ready time for the next round, but must never
     // infer that skipped historical work was physically cleaned.
     await db.exec(`reset role;set app.uid='${uid(1)}';
@@ -343,8 +347,8 @@ it("records A706 Ready without falsely completing the skipped cleaner finding, i
     expect(next.occupancy_exception).toBeUndefined();
     expect(next.ready).toBe(false);
     expect(next.defects).toContainEqual(expect.objectContaining({description:"Room still smells musty",status:"pending",current_round:false,occupancy_exception:true,completion_basis:null}));
-    expect(next.events.filter((e:any)=>e.label==="Ready — already occupied; cleaning not performed")).toHaveLength(1);
-    expect(next.events.filter((e:any)=>e.label==="Ready for Occupancy")).toHaveLength(0);
+    expect(next.events.filter(e=>e.label==="Ready — already occupied; cleaning not performed")).toHaveLength(1);
+    expect(next.events.filter(e=>e.label==="Ready for Occupancy")).toHaveLength(0);
   }finally{await db.close()}
 },180_000);
 
