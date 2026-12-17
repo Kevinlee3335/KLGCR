@@ -4,6 +4,7 @@
 import type {
   CheckoutPdfDefect, CheckoutPdfLine, CheckoutPdfPage, CheckoutPdfParseResult, CheckoutPdfTranslation,
 } from "./checkout-pdf-parser";
+import { getCheckoutPdfConfirmedFinding, CHECKOUT_PDF_UNCONFIRMED_PM_NOTE } from "./checkout-pdf-confirmed-findings";
 
 export type CheckoutPmPosition = CheckoutPdfLine & { width?: number };
 export type CheckoutPmPhotoCard = {
@@ -388,7 +389,7 @@ function parseCheckoutPmRoom(pages: CheckoutPdfPage[], header: CheckoutPmHeader,
       // in the preview only. It must never silently become a new KLG task.
       const known=normalized(detail)==="holder tingkap tiada"?{item:"Tingkap",description:"Window holder missing"}
         : normalized(detail)==="lampu belajar tak menyala"?{item:"Lampu belajar",description:"Study light not working"}:undefined;
-      const block="This separate PM inspection note has no confirmed item responsibility. Clarify ownership before importing it.";
+      const block=CHECKOUT_PDF_UNCONFIRMED_PM_NOTE;
       defects.push({
         sourceId:`${header.inspectionId}-NOTE-${index+1}`,inspectionId:header.inspectionId,
         originalItem:known?.item||"Catatan",originalFinding:detail,description:known?.description||"",
@@ -409,5 +410,24 @@ function parseCheckoutPmRoom(pages: CheckoutPdfPage[], header: CheckoutPmHeader,
     }
   }
   for(const number of expectedPhotos.keys()) if(!seenCards.has(number)) errors.add(`${room}: Gambar ${number} is referenced but its matching appendix card is missing.`);
+  // These explicit decisions affect only their exact original source fields.
+  // Do not clear report-level structural errors or skip the Admin review.
+  for (const defect of defects) {
+    const confirmed = getCheckoutPdfConfirmedFinding(header.blockCode, room, defect);
+    if (!confirmed || (defect.importBlockReason && defect.importBlockReason !== CHECKOUT_PDF_UNCONFIRMED_PM_NOTE)) continue;
+    defect.description = confirmed.description;
+    defect.title = `${confirmed.description} ${room}`;
+    defect.needsReview = true;
+    defect.reviewReason = [confirmed.approvedReason, defect.pmCorrectionReference
+      ? `Source action register: ${defect.pmCorrectionReference.sourceId} (Baru, no completion). Confirm it is not duplicate existing work.`
+      : undefined].filter(Boolean).join(" ");
+    if (defect.importBlockReason === CHECKOUT_PDF_UNCONFIRMED_PM_NOTE) {
+      delete defect.importBlockReason;
+      const warning = `${room}: an unconfirmed inspection note is displayed for review only, outside the checklist total.`;
+      const index = warnings.indexOf(warning);
+      if (index >= 0) warnings.splice(index, 1);
+      warnings.push(`${room}: Kevin confirmed the separate inspection note for this finding; review it before creating work. It is outside the original checklist total.`);
+    }
+  }
   return result(defects.length?[{blockCode:header.blockCode as "A"|"B",roomNo:room,level:header.level,defects}]:[]);
 }

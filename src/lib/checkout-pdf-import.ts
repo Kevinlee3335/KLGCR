@@ -2,6 +2,10 @@ import { z } from "zod";
 import { getCheckoutDefectResponsibility } from "./checkout-defect-responsibility";
 import { translateCheckoutPdfFinding } from "./checkout-pdf-parser";
 import { isHousekeepingDefect } from "./checkouts";
+import {
+  getCheckoutPdfConfirmedFinding, isCheckoutPdfConfirmedSourceId, checkoutPdfConfirmedDescriptionMatches,
+  CHECKOUT_PDF_UNCONFIRMED_PM_NOTE, type ConfirmedCheckoutPdfSource,
+} from "./checkout-pdf-confirmed-findings";
 
 export const checkoutPdfPhotoSchema = z.object({
   label: z.enum(["before", "after", "recheck"]),
@@ -26,12 +30,20 @@ export function checkoutPdfReinspectionReport(defects: {
 
 /** Used by the preview and both write actions. An English edit cannot prove
  * an item's previously unknown ownership or turn an unsupported note into work. */
-export function checkoutPdfSourceBlockReason(blockCode: string, roomNo: string, defect: {
+export function checkoutPdfSourceBlockReason(blockCode: string, roomNo: string, defect: ConfirmedCheckoutPdfSource & {
   sourceId: string; originalItem: string; originalFinding: string; originalAction?: string;
   description: string; pmSourceResponsibility?: "K-Hotel" | "UTMSPACE"; importBlockReason?: string;
   conflictingDetails?: { originalItem: string }[];
 }): string | undefined {
+  const confirmed = getCheckoutPdfConfirmedFinding(blockCode, roomNo, defect);
+  // The old parser left this one specific diagnostic reason on the two notes;
+  // no unrelated parser diagnostic or malformed evidence is overridden.
+  if (confirmed && (!defect.importBlockReason ||
+      (defect.sourceId.includes("-NOTE-") && defect.importBlockReason === CHECKOUT_PDF_UNCONFIRMED_PM_NOTE))) return;
   if (defect.importBlockReason) return defect.importBlockReason;
+  if (isCheckoutPdfConfirmedSourceId(defect.sourceId)) {
+    return "This confirmed PM source does not match the reviewed original room, finding, date or responsibility. Review the original report before importing it.";
+  }
   if (!defect.sourceId.startsWith("PM-")) return;
   if (/-NOTE-/.test(defect.sourceId) && !/^almari berkulat$/i.test(defect.originalFinding.trim().replace(/\s+/g, " "))) {
     return "This separate PM inspection note has no confirmed item responsibility. Clarify ownership before importing it.";
@@ -146,22 +158,33 @@ export const checkoutPdfRoomSchema = checkoutPdfRoomPreviewSchema.superRefine((r
     if (!defect.description.trim() || !defect.title.trim()) {
       context.addIssue({ code: "custom", path: ["defects", index, "description"], message: "Every selected defect needs an English title and description." });
     }
+    const confirmed = getCheckoutPdfConfirmedFinding(room.blockCode, room.roomNo, defect);
+    if (confirmed) {
+      if (!checkoutPdfConfirmedDescriptionMatches(defect.description, confirmed)) {
+        context.addIssue({ code: "custom", path: ["defects", index, "description"], message: `Keep the confirmed wording: ${confirmed.description}.` });
+      }
+      if (defect.photos.length !== confirmed.expectedPhotos || defect.photos.some(photo => photo.label !== "before")) {
+        context.addIssue({ code: "custom", path: ["defects", index, "photos"], message: "Keep the exact original evidence photos for this confirmed PM finding." });
+      }
+    }
   });
 }).transform(room => ({
   ...room,
   // Also cover old browser tabs and direct JSON submissions at the server boundary.
   defects: room.defects.map(defect => {
     const roomNo = canonicalCheckoutPdfRoom(room.roomNo, room.blockCode);
-    const description = canonicalCheckoutPdfDescription(defect.description);
+    const confirmed = getCheckoutPdfConfirmedFinding(room.blockCode, roomNo, defect);
+    const description = confirmed?.description ?? canonicalCheckoutPdfDescription(defect.description);
     const originalAutoTitle = checkoutPdfGeneratedTitle(defect.description, roomNo);
     const sameTitle = (value: string) => value.trim().replace(/\s+/g, " ").toLowerCase();
     const regenerateTitle = isCheckoutPdfPlaceholderTitle(defect.title)
       || (description !== defect.description && sameTitle(defect.title) === sameTitle(originalAutoTitle));
     const responsibility = getCheckoutDefectResponsibility(room.blockCode, roomNo, { ...defect, description });
     return { ...defect, description,
-      title: regenerateTitle ? checkoutPdfGeneratedTitle(description, roomNo) : defect.title,
+      title: confirmed || regenerateTitle ? checkoutPdfGeneratedTitle(description, roomNo) : defect.title,
       work_scope: responsibility.scope,
       ownership_snapshot: responsibility.ownership,
+      ...(confirmed ? { confirmedResponsibility: confirmed.confirmedResponsibility } : {}),
     };
   }),
 }));

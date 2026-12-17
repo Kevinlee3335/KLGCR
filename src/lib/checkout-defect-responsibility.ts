@@ -1,5 +1,6 @@
 import { getCheckoutFurnitureOwnership, type CheckoutFurnitureOwnership } from "./checkout-furniture-ownership";
 import { isHousekeepingDefect, isRepairDefect, type CheckoutDefectWorkScope } from "./checkouts";
+import { getCheckoutPdfConfirmedFinding, type ConfirmedCheckoutPdfSource } from "./checkout-pdf-confirmed-findings";
 
 export type CheckoutDefectResponsibility = {
   scope: CheckoutDefectWorkScope;
@@ -9,12 +10,14 @@ export type CheckoutDefectResponsibility = {
 };
 
 /** PDF source item + room reference decide ownership, never the edited English title. */
-export function getCheckoutDefectResponsibility(blockCode: string, roomNo: string, defect: {
+export function getCheckoutDefectResponsibility(blockCode: string, roomNo: string, defect: ConfirmedCheckoutPdfSource & {
   description: string;
   originalItem: string;
   conflictingDetails?: { originalItem: string }[];
 }): CheckoutDefectResponsibility {
   const ownership = getCheckoutFurnitureOwnership(blockCode, roomNo, defect.originalItem);
+  const confirmed = getCheckoutPdfConfirmedFinding(blockCode, roomNo, defect);
+  if (confirmed) return { scope: confirmed.scope, ownership, needsOwnershipReview: false, reason: confirmed.approvedReason };
   // Cleaning remains KLG housekeeping even when UTM SPACE owns the furniture.
   if (isHousekeepingDefect(defect)) return { scope: "housekeeping", ownership, needsOwnershipReview: false };
   // Ignore any incoming work_scope when deriving the trusted decision.

@@ -4,8 +4,8 @@ import { checkoutPdfSourceBlockReason } from "./checkout-pdf-import";
 type Room = CheckoutPdfBrowserResult["rooms"][number];
 type Defect = Room["defects"][number];
 
-export type CheckoutPdfImportOutcome = { created: boolean; roomId?: string; reason?: string; reopened?: boolean };
-export type CheckoutPdfPendingStatus = "created" | "reopened" | "already_saved" | "pending" | "skipped" | "partial";
+export type CheckoutPdfImportOutcome = { created: boolean; roomId?: string; reason?: string; reopened?: boolean; appended?: boolean; alreadySavedSourceIds?: readonly string[] };
+export type CheckoutPdfPendingStatus = "created" | "reopened" | "appended" | "already_saved" | "pending" | "skipped" | "partial";
 export type CheckoutPdfPendingItem = { sourceId: string; title: string; reason: string };
 export type CheckoutPdfPendingRoom = {
   key: string;
@@ -18,6 +18,8 @@ export type CheckoutPdfPendingRoom = {
    * they contain already-saved references, nor an unresolved source ambiguity. */
   exportSafe: boolean;
   outcome?: CheckoutPdfImportOutcome;
+  /** Current submission, including any previously-saved references, reconciled by the server. */
+  saveConfirmed: boolean;
 };
 
 type SummaryInput = {
@@ -34,6 +36,8 @@ type SummaryInput = {
   sourceRoomNeedsConfirmation?: boolean;
   failedByRoom?: Readonly<Record<string, string>>;
   uncertainSaveRooms?: ReadonlySet<string>;
+  /** Exact prior source IDs from the read-only server’s scoped append check. */
+  alreadySavedBefore?: Readonly<Record<string, readonly string[]>>;
 };
 
 // Both currently installed protections are deliberately preserved: an exact
@@ -77,10 +81,13 @@ export function getCheckoutPdfPendingSummary(input: SummaryInput) {
     const outcome = input.outcomes[key];
     const confirmed = hasConfirmedOutcome(outcome);
     const created = confirmed && outcome.created === true;
-    const included = room.defects.filter(defect => !input.excludedDefects.has(keyForDefect(room, defect)));
-    const excluded = room.defects.filter(defect => input.excludedDefects.has(keyForDefect(room, defect)));
+    const priorIds = new Set(input.alreadySavedBefore?.[key] || []);
+    const priorSaved = room.defects.filter(defect => priorIds.has(defect.sourceId));
+    const outstanding = room.defects.filter(defect => !priorIds.has(defect.sourceId));
+    const included = outstanding.filter(defect => !input.excludedDefects.has(keyForDefect(room, defect)));
+    const excluded = outstanding.filter(defect => input.excludedDefects.has(keyForDefect(room, defect)));
     const blocks = new Map(room.defects.map(defect => [defect.sourceId, checkoutPdfSourceBlockReason(room.blockCode, room.roomNo, defect)]));
-    const sourceReviewCount = room.defects.filter(defect => blocks.get(defect.sourceId)).length;
+    const sourceReviewCount = outstanding.filter(defect => blocks.get(defect.sourceId)).length;
     const wordingCount = included.filter(defect => defect.needsReview && !input.checkedEnglish.has(keyForDefect(room, defect))).length;
     const missingDescriptionCount = included.filter(defect => !defect.description.trim() || !defect.title.trim()).length;
     const priorSourceConflict = input.existingSourceConflicts[key];
@@ -88,12 +95,13 @@ export function getCheckoutPdfPendingSummary(input: SummaryInput) {
     const needsReinspection = Boolean(input.reinspectionCandidates[key]);
     const selected = input.selected.has(key);
     const uncertainSave = input.uncertainSaveRooms?.has(key) === true;
-    const provenSaved = isCheckoutPdfConfirmedSavedOutcome(outcome) && included.length > 0;
+    const reconciledPrior = priorSaved.every(defect => outcome?.alreadySavedSourceIds?.includes(defect.sourceId));
+    const provenSaved = isCheckoutPdfConfirmedSavedOutcome(outcome) && included.length > 0 && reconciledPrior;
     const status: CheckoutPdfPendingStatus = provenSaved
-      ? excluded.length ? "partial" : created ? outcome.reopened ? "reopened" : "created" : "already_saved"
-      : outcome ? "skipped" : "pending";
+      ? excluded.length ? "partial" : created ? outcome.reopened ? "reopened" : outcome.appended ? "appended" : "created" : "already_saved"
+      : priorSaved.length ? "partial" : outcome ? "skipped" : "pending";
 
-    const pendingItems: CheckoutPdfPendingItem[] = (provenSaved ? excluded : room.defects).map(defect => {
+    const pendingItems: CheckoutPdfPendingItem[] = (provenSaved ? excluded : outstanding).map(defect => {
       const sourceReason = blocks.get(defect.sourceId);
       const removed = input.excludedDefects.has(keyForDefect(room, defect));
       let reason = "No successful source save confirmed in this upload.";
@@ -106,10 +114,14 @@ export function getCheckoutPdfPendingSummary(input: SummaryInput) {
     });
 
     const reasons: string[] = [];
-    if (status === "partial") {
+    if (status === "partial" && provenSaved) {
       reasons.push(`${excluded.length} source item${excluded.length === 1 ? " was" : "s were"} excluded; the included findings are confirmed saved.`);
       reasons.push("Review the remaining findings separately. The complete original room may contain saved references.");
     } else if (!provenSaved) {
+      if (priorSaved.length) {
+        reasons.push(`${priorSaved.length} exact source item${priorSaved.length === 1 ? " is" : "s are"} previously saved; remaining findings are not yet confirmed saved.`);
+        reasons.push("The complete original room contains previously saved references. Review only the outstanding findings.");
+      }
       if (!selected && !outcome) reasons.push("Room not selected for creation.");
       if (excluded.length) reasons.push(`${excluded.length} source item${excluded.length === 1 ? "" : "s"} excluded from import.`);
       if (sourceReviewCount) reasons.push(`${sourceReviewCount} source item${sourceReviewCount === 1 ? " requires" : "s require"} source or responsibility review.`);
@@ -134,29 +146,31 @@ export function getCheckoutPdfPendingSummary(input: SummaryInput) {
     // already saved even though the room has no successful result this session.
     // A physical-room-only skip is known to follow the all-included-source-key
     // lookup, but if exclusions were present that lookup did not check them.
-    const sourceOverlap = Boolean(priorSourceConflict) || Boolean(priorFailure && knownOverlapReasons.some(reason => priorFailure.includes(reason)));
+    const sourceOverlap = priorSaved.length > 0 || Boolean(priorSourceConflict) || Boolean(priorFailure && knownOverlapReasons.some(reason => priorFailure.includes(reason)));
     const safeKnownRoomSkip = confirmed && outcome.created === false && existingRoomReasons.has(outcome.reason || "") && !excluded.length;
     const exportSafe = !provenSaved && (!outcome || safeKnownRoomSkip) && !sourceOverlap && !uncertainSave
       && !input.blockingErrors?.length && !input.sourceRoomNeedsConfirmation && !input.reinspectionError;
 
-    return { key, blockCode: room.blockCode, roomNo: room.roomNo, status, reasons: [...new Set(reasons)], pendingItems, exportSafe, outcome };
+    return { key, blockCode: room.blockCode, roomNo: room.roomNo, status, reasons: [...new Set(reasons)], pendingItems, exportSafe, outcome, saveConfirmed: provenSaved };
   });
 
-  const successful = (row: CheckoutPdfPendingRoom) => row.status === "created" || row.status === "reopened" || row.status === "already_saved" || row.status === "partial";
+  const successful = (row: CheckoutPdfPendingRoom) => row.status === "created" || row.status === "reopened" || row.status === "appended" || row.status === "already_saved" || row.status === "partial";
   // Created/reopened/alreadySaved are disjoint success categories, including
   // partial items saved. Partial rooms are shown separately, not counted complete.
-  const createdRooms = rows.filter(row => successful(row) && row.outcome?.created === true && !row.outcome.reopened);
-  const reopenedRooms = rows.filter(row => successful(row) && row.outcome?.created === true && row.outcome.reopened === true);
-  const alreadySavedRooms = rows.filter(row => successful(row) && row.outcome?.created === false);
+  const createdRooms = rows.filter(row => row.saveConfirmed && row.outcome?.created === true && !row.outcome.reopened && !row.outcome.appended);
+  const reopenedRooms = rows.filter(row => row.saveConfirmed && row.outcome?.created === true && row.outcome.reopened === true);
+  const appendedRooms = rows.filter(row => row.saveConfirmed && row.outcome?.created === true && row.outcome.appended === true);
+  const alreadySavedRooms = rows.filter(row => row.saveConfirmed && row.outcome?.created === false);
   const pendingRooms = rows.filter(row => row.status === "pending" || row.status === "skipped");
   const partialRooms = rows.filter(row => row.status === "partial");
   const completeRooms = rows.filter(row => successful(row) && row.status !== "partial");
   const downloadableRooms = pendingRooms.filter(row => row.exportSafe);
   const skippedRooms = pendingRooms.filter(row => row.status === "skipped");
   return {
-    totalRooms: rows.length, rows, createdRooms, reopenedRooms, alreadySavedRooms,
+    totalRooms: rows.length, rows, createdRooms, reopenedRooms, appendedRooms, alreadySavedRooms,
     pendingRooms, partialRooms, completeRooms, downloadableRooms, skippedRooms,
     pendingItemCount: pendingRooms.reduce((total, row) => total + row.pendingItems.length, 0),
     partialItemCount: partialRooms.reduce((total, row) => total + row.pendingItems.length, 0),
   };
 }
+

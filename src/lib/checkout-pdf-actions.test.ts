@@ -203,3 +203,66 @@ it("blocks a legacy DF whose genuine source reference was already kept in an imp
   expect(state.sign).not.toHaveBeenCalled();
   expect(state.rpc).not.toHaveBeenCalled();
 });
+
+
+describe("Kevin-confirmed pending PM append", () => {
+  const target = "e006c29b-c3ba-4e9a-8172-85097b6c9f48";
+  const batch = "0df540af-aa11-4e3d-bc56-3ff55b2327aa";
+  const pm = "PM-2026-0491";
+  const oldIds = [1,5,6,14,15].map(item => `${pm}-ITEM-${item}`);
+  const pending = `${pm}-ITEM-24`;
+  const original = (sourceId: string) => ({ sourceId, inspectionId: pm,
+    originalItem: "Kebersihan Lantai", originalFinding: "Kotor", originalAction: "Tanggungjawab (PM): K-Hotel",
+    pmSourceResponsibility: "K-Hotel" as const, sourceStatus: "Not OK", description: "Floor dirty",
+    title: "Floor dirty A220", reportedDate: "2026-12-15", pageNumber: 2, photos: [] });
+  const pendingInput = (): CheckoutPdfRoomInput => {
+    const d = original(pending);
+    return {blockId:1,blockCode:"A",roomNo:"A220",filename:"pending.pdf",fileHash:"a".repeat(64),
+      defects:[{...d, originalItem:"Rak Buku",originalFinding:"Berhabuk",originalAction:"Tanggungjawab (PM): UTMSPACE",
+        pmSourceResponsibility:"UTMSPACE",description:"Bookshelf dusty",title:"Bookshelf dusty A220",
+        pmCorrectionReference:{sourceId:"DF-2026-1667",reportedDate:"2026-12-15",sourceStatus:"Baru",pageNumber:3,y:200},
+        conflictingDetails:[{originalItem:"Rak Buku",originalFinding:"Berhabuk",originalAction:"Source DF: DF-2026-1667 · Baru",sourceStatus:"Baru",pageNumber:3}]}]};
+  };
+  const fullInput = (): CheckoutPdfRoomInput => ({...pendingInput(),defects:[...oldIds.map(original),...pendingInput().defects]});
+  const saved = (d: CheckoutPdfRoomInput["defects"][number]) => ({source:"utmspace",checkout_room_id:target,
+    utmspace_source_id:d.sourceId,utmspace_source_key:`A:A220:${d.sourceId}`,utmspace_pdf_source:d});
+  function current() {
+    state.tables.checkout_batches = [{id:batch,state:"active"}];
+    state.tables.checkout_rooms = [{id:target,block_id:1,room_no:"A220",batch_id:batch,status:"rectification",ready_at:null,cleaner_id:null}];
+    state.tables.checkout_defects = oldIds.map(id => saved(original(id)));
+  }
+  it("finds only exact prior saved original sources in full report; appends no room reset",async()=>{
+    current();
+    expect(await getCheckoutPdfReinspectionCandidate(fullInput())).toEqual({appendRoomId:target,alreadySavedSourceIds:oldIds});
+    expect(state.rpc).not.toHaveBeenCalled();
+    expect(await prepareCheckoutPdfRoom(pendingInput())).toMatchObject({uploads:[]});
+    state.rpc.mockResolvedValue({data:{created:true,roomId:target,appended:true,alreadySavedSourceIds:[...oldIds,pending]},error:null});
+    expect(await finishCheckoutPdfRoom(pendingInput(),importId,[])).toMatchObject({created:true,roomId:target,appended:true,alreadySavedSourceIds:[...oldIds,pending]});
+    expect(state.rpc).toHaveBeenCalledWith("import_checkout_pdf_room",expect.objectContaining({
+      p_room:expect.objectContaining({appendRoomId:target,defects:[expect.objectContaining({sourceId:pending,
+        confirmedResponsibility:{decision:"kevin-2026-12-17-pending-pm",scope:"housekeeping",approvedBy:"Kevin",confirmedDate:"2026-12-17",originalResponsibility:"UTMSPACE"}})]})}));
+  });
+  it("refuses mismatch in earlier saved source provenance before signed staging",async()=>{
+    current();
+    const full=fullInput();full.defects[0].originalFinding="Unrelated source";
+    expect(await getCheckoutPdfReinspectionCandidate(full)).toMatchObject({error:expect.stringContaining("do not match")});
+    expect(state.rpc).not.toHaveBeenCalled();
+    state.tables.checkout_defects.pop();
+    expect(await prepareCheckoutPdfRoom(pendingInput())).toMatchObject({error:expect.stringContaining("family changed")});
+    expect(state.sign).not.toHaveBeenCalled();
+  });
+  it("replays exact saved references even after handover without another write",async()=>{
+    current();state.tables.checkout_rooms[0].status="cleaning";state.tables.checkout_rooms[0].cleaner_id="assigned-cleaner";
+    state.tables.checkout_defects.push(saved(pendingInput().defects[0]));
+    expect(await prepareCheckoutPdfRoom(pendingInput())).toMatchObject({skipped:true,roomId:target,alreadySavedSourceIds:[...oldIds,pending]});
+    expect(state.rpc).not.toHaveBeenCalled();
+    expect(state.sign).not.toHaveBeenCalled();
+  });
+  it("blocks a pending append into a cleaning room or other batch", async()=>{
+    current();state.tables.checkout_rooms[0].status="cleaning";
+    expect(await prepareCheckoutPdfRoom(pendingInput())).toMatchObject({error:expect.stringContaining("pre-cleaning")});
+    current();state.tables.checkout_rooms[0].batch_id="wrong";
+    expect(await prepareCheckoutPdfRoom(pendingInput())).toMatchObject({error:expect.stringContaining("current-batch")});
+    expect(state.sign).not.toHaveBeenCalled();
+  });
+});
