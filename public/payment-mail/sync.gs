@@ -42,7 +42,16 @@ function paymentMailPost_(config, data) {
 
 function syncPaymentMail() {
   var lock = LockService.getScriptLock();
-  if (!lock.tryLock(1000)) return;
+  // Retry transient Google LockService failures without bypassing the script lock.
+  for (var lockAttempt = 0; ; lockAttempt++) {
+    try {
+      if (!lock.tryLock(1000)) return;
+      break;
+    } catch (lockError) {
+      if (lockAttempt >= 2 || !/server error occurred/i.test(String(lockError))) throw lockError;
+      Utilities.sleep(500 * Math.pow(2, lockAttempt));
+    }
+  }
   var config;
   try {
     checkPaymentMailbox_();
