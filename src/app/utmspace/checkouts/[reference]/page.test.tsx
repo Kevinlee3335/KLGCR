@@ -179,7 +179,7 @@ describe("Read-only check-out timeline page",()=>{
     render(<><CheckoutRoomHero reference="KLGCR-COR-ADMIN" block="D" room="D123" status="ready_for_occupancy" statusLabel="Ready for Occupancy" description="This record is independent of maintenance complaints and jobs."/><CheckoutRoomHistory rows={[{id:"a",activity:"cleaning completed",staff:"Example Cleaner",at:"2026-12-08T04:05:20Z",notes:"Existing Admin-authorized note"}]}/></>);
     const history=screen.getByRole("region",{name:"History"});
     const row=within(history).getAllByRole("row")[1];
-    expect(within(row).getAllByRole("cell").map(cell=>cell.textContent)).toEqual(["cleaning completed","Example Cleaner","08/12/2026, 12:05:20 pm","Existing Admin-authorized note"]);
+    expect(within(row).getAllByRole("cell").map(cell=>cell.textContent)).toEqual(["Cleaning completed","Example Cleaner","08/12/2026, 12:05:20 pm","Existing Admin-authorized note"]);
     expect(screen.getByRole("heading",{name:"Block D · Room D123"})).toBeVisible();
     expect(screen.getByText("This record is independent of maintenance complaints and jobs.")).toBeVisible();
     expect(screen.getByRole("region",{name:"Check-out room history table"})).toHaveAttribute("tabIndex","0");

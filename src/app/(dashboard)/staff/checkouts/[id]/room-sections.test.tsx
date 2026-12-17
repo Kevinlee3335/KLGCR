@@ -46,7 +46,7 @@ describe("staff room evidence and history", () => {
     ];
     for (const role of ["maintenance_staff", "cleaner"] as const) {
       const html = renderToStaticMarkup(await RoomHistory({ db: database(events), id: "room", role }));
-      expect(html).toContain("confirmed wording and cleaner scope");
+      expect(html).toContain("Wording and cleaner scope confirmed");
       expect(html).toContain("Admin");
       expect(html).toContain("2026");
       expect(html).toContain("Replaced leaking tap");
