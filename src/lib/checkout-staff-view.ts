@@ -1,6 +1,6 @@
 import { isHousekeepingDefect, isRepairDefect, isUtmspaceReferenceDefect } from "./checkouts";
 import { checkoutOperationalNotes, checkoutNoteDescription, checkoutNoteNeedsRepair } from "./checkout-work-scope";
-import { isCheckoutHistoryStructuredNote } from "./checkout-history";
+import { checkoutHistoryDisplayNote, isCheckoutHistoryStructuredNote } from "./checkout-history";
 
 type StaffRole = "maintenance_staff" | "cleaner";
 type Defect = { id?: string; description: string; utmspace_pdf_source?: unknown; work_scope?: string | null };
@@ -34,7 +34,7 @@ export function checkoutStaffHistoryNotes(action: string, notes: string | null, 
   const snapshotAction = /translation|reclassif|responsibility|work_scope/i.test(action);
   if (snapshotAction && (role === "maintenance_staff" || /^[\s]*[\[{]/.test(notes))) return null;
   if (action === "record_created" && /UTMSPACE.*(?:PDF|import)/i.test(notes)) return "UTMSPACE report imported.";
-  return checkoutStaffNotes(notes, role, defects);
+  return checkoutHistoryDisplayNote(action, checkoutStaffNotes(notes, role, defects));
 }
 
 /** Apply this before storage signing so hidden evidence never receives a staff URL. */

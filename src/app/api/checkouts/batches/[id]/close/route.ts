@@ -8,6 +8,7 @@ import {isUUID} from '@/lib/checkout-inspection';
 import {checkoutBatchPdf} from '@/lib/checkout-batch-pdf';
 import {batchSummary,type BatchSnapshot} from '@/lib/checkout-batches';
 import {loadCheckoutBatch} from '@/lib/checkout-batches.server';
+import {loadCheckoutHistoryStaffNames} from '@/lib/checkout-history-staff.server';
 export const runtime='nodejs';
 export const maxDuration=300;
 export async function GET(_req:Request,{params}:{params:Promise<{id:string}>}){
@@ -37,8 +38,8 @@ export async function POST(req:Request,{params}:{params:Promise<{id:string}>}){
    if(imageBytes()<=42*1024*1024)break;
    let cursor=0;await Promise.all(Array.from({length:Math.min(4,paths.length)},async()=>{while(cursor<paths.length){const path=paths[cursor++],original=images.get(path)!;const smaller=await sharp(original).resize({width:edge,height:edge,fit:'inside',withoutEnlargement:true}).jpeg({quality}).toBuffer();if(smaller.byteLength<original.byteLength)images.set(path,smaller);}}));
   }
-  const summary=await checkoutBatchPdf(snapshot,'summary');
-  const details=await checkoutBatchPdf(snapshot,'details',async p=>{const bytes=images.get(String(p.storage_path));if(!bytes)throw new Error('Missing photo; full report cannot be completed');return bytes;});
+  const [summary,historyStaffNames]=await Promise.all([checkoutBatchPdf(snapshot,'summary'),loadCheckoutHistoryStaffNames(db,snapshot.history)]);
+  const details=await checkoutBatchPdf(snapshot,'details',async p=>{const bytes=images.get(String(p.storage_path));if(!bytes)throw new Error('Missing photo; full report cannot be completed');return bytes;},historyStaffNames);
   if(details.length>50*1024*1024)throw new Error('The full report exceeds the Documents 50 MB limit. The batch is preserved; please contact Admin to split its photo appendix.');
   const run=randomUUID(),summaryPath=`${profile.id}/${snapshot.batch.summary_document_id}/summary-${run}.pdf`,detailsPath=`${profile.id}/${snapshot.batch.details_document_id}/details-${run}.pdf`;
   for(const [path,bytes]of [[summaryPath,summary],[detailsPath,details]] as const){const upload=await db.storage.from('system-documents').upload(path,bytes,{contentType:'application/pdf',upsert:false});if(upload.error)throw new Error('Report upload failed. Retry End Batch; your records are preserved.');}

@@ -14,7 +14,7 @@ describe("check-out room History", () => {
     ];
     const {container} = render(<CheckoutRoomHistory rows={rows}/>);
     expect(screen.getByText(reason)).toBeVisible();
-    expect(screen.getByText("odour reclassified to housekeeping")).toBeVisible();
+    expect(screen.getByText("Odour moved to housekeeping")).toBeVisible();
     expect(screen.getByText("Window handle replaced.")).toBeVisible();
     expect(screen.getByText("Audit update recorded.")).toBeVisible();
     expect(screen.getByText("Maintenance")).toBeVisible();
@@ -23,5 +23,26 @@ describe("check-out room History", () => {
     expect(container.textContent).not.toContain("beforeRoom");
     expect(container.textContent).not.toContain(privateId);
     expect(rows[0].notes).toBe(audit);
+  });
+});
+
+describe("check-out room History across generated actions", () => {
+  it("shows human activity names, the historical assignee not actor, and readable title/painting notes while keeping ordinary notes", () => {
+    const uuid = "53c17bf5-6dc4-4324-a549-9336050300ed";
+    const rows = [
+      {id:"row-1",activity:"bulk_assigned",staff:"Admin",at:null,notes:"maintenance assigned to " + uuid},
+      {id:"row-2",activity:"painting_defects_rectified",staff:"Admin",at:null,notes:"Painting task " + uuid + " (GW): 4 matching defects rectified."},
+      {id:"row-3",activity:"pdf_english_title_synchronized",staff:"Admin",at:null,notes:"English titles synchronized to the saved defect wording requested by Kevin. Descriptions and source findings unchanged. " + JSON.stringify([{title:"Door handle loose",defectId:uuid,sourceId:"DF-2026-1234"}])},
+      {id:"row-4",activity:"cleaning_completed",staff:"Cleaner",at:null,notes:"B108 sudah kemas"},
+    ];
+    const {container} = render(<CheckoutRoomHistory rows={rows} staffNames={new Map([[uuid,"Abdullah"]])}/>);
+    expect(screen.getByText("Maintenance assigned")).toBeVisible();
+    expect(screen.getByText("Maintenance assigned to Abdullah.")).toBeVisible();
+    expect(screen.getByText("4 matching defects rectified (Painting / General Worker).")).toBeVisible();
+    expect(screen.getByText(/Door handle loose \(DF-2026-1234\)/)).toBeVisible();
+    expect(screen.getByText("B108 sudah kemas")).toBeVisible();
+    expect(screen.getAllByText("Admin")).toHaveLength(3);
+    expect(container.textContent).not.toContain(uuid);
+    expect(container.textContent).not.toContain("defectId");
   });
 });

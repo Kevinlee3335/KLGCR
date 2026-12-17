@@ -1,4 +1,4 @@
-import {checkoutHistoryDisplayNote} from "./checkout-history";
+import {checkoutHistoryDisplayActivity,checkoutHistoryDisplayNote} from "./checkout-history";
 import {checkoutDefectStatusLabel} from "./checkouts";
 import { checkoutPdfDefectTitle } from "./checkout-pdf-import";
 import {PDFDocument,rgb,type PDFFont,type PDFPage} from 'pdf-lib';
@@ -12,7 +12,7 @@ const ink=rgb(.10,.11,.12),gold=rgb(.66,.47,.13),gray=rgb(.38,.40,.42),line=rgb(
 const s=(v:unknown)=>v==null?'Not recorded':typeof v==='object'?JSON.stringify(v):String(v);
 const clean=(v:unknown)=>s(v).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g,'');
 export type BatchPhotoLoader=(photo:SnapshotRow)=>Promise<Uint8Array>;
-export async function checkoutBatchPdf(snapshot:BatchSnapshot,kind:'summary'|'details',loadPhoto?:BatchPhotoLoader){
+export async function checkoutBatchPdf(snapshot:BatchSnapshot,kind:'summary'|'details',loadPhoto?:BatchPhotoLoader,historyStaffNames?:ReadonlyMap<string,string>){
  const pdf=await PDFDocument.create();pdf.registerFontkit(fontkit);
  const [regular,strong,logoBytes]=await Promise.all([readFile(join(process.cwd(),'src/lib/finance-fonts/regular.ttf')),readFile(join(process.cwd(),'src/lib/finance-fonts/bold.ttf')),readFile(join(process.cwd(),'public/klg-campus-residence-logo.png'))]);
  const font=await pdf.embedFont(regular,{subset:true}),bold=await pdf.embedFont(strong,{subset:true}),logo=await pdf.embedPng(logoBytes);
@@ -91,7 +91,7 @@ export async function checkoutBatchPdf(snapshot:BatchSnapshot,kind:'summary'|'de
     table(['Original finding / source','Original status','Source reference'],findings.utmspaceReference.map(d=>{const source=d.utmspace_pdf_source&&typeof d.utmspace_pdf_source==='object'?d.utmspace_pdf_source as Record<string,unknown>:{};return [checkoutPdfDefectTitle({description:d.description,utmspace_pdf_source:d.utmspace_pdf_source})+'\n'+s(source.originalItem||d.source)+'\n'+s(source.originalFinding||''),s(d.status),s(source.sourceId||'Not recorded')+'\nPDF page '+s(source.pageNumber||'Not recorded')];}),[width-220,80,140]);
    }
    if(room.utmspace_defects){section('Original UTMSPACE source notes');paragraph(room.utmspace_defects);}
-   section('Complete work history');table(['Date / person','Action / status change','Notes / action taken'],snapshot.history.filter(h=>h.checkout_room_id===room.id).map(h=>[batchDate(h.created_at)+'\n'+s(h.actor_name),s(h.action).replaceAll('_',' ')+'\n'+s(h.from_status||'')+' > '+s(h.to_status||''),checkoutHistoryDisplayNote(h.action,h.notes)||'No note recorded']),[125,140,width-265]);
+   section('Complete work history');table(['Date / person','Action / status change','Notes / action taken'],snapshot.history.filter(h=>h.checkout_room_id===room.id).map(h=>[batchDate(h.created_at)+'\n'+s(h.actor_name),checkoutHistoryDisplayActivity(h.action,h.notes)+'\n'+s(h.from_status||'')+' > '+s(h.to_status||''),checkoutHistoryDisplayNote(h.action,h.notes,historyStaffNames)||'No note recorded']),[125,140,width-265]);
    const tasks=snapshot.painting.filter(p=>p.checkout_room_id===room.id);if(tasks.length){section('General worker / painting');table(['Worker / dates','Area / reason','Status / notes'],tasks.map(t=>[s(t.worker_name)+'\n'+s(t.work_date)+'\nCompleted: '+batchDate(t.completed_at),s(t.area)+'\n'+s(t.reasons),s(t.status)+'\n'+s(t.notes||'')]),[150,150,width-300]);}
    section('Materials issued for this room');const rm=moves.filter(m=>m.roomId===room.id);table(['Material','Issued / returned / net','Recipient / date'],rm.map(m=>[m.code+' | '+m.name,batchQuantity(m.quantity)+' / '+batchQuantity(m.returned)+' / '+batchQuantity(m.net)+' '+m.unit,m.recipient+'\n'+batchDate(m.date)]),[200,150,width-350]);
    paragraph('Batch stock-outs are listed in the material movement ledger. No room allocation is inferred when the original issue did not specify a room.');
