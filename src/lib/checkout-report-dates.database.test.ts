@@ -4,7 +4,7 @@ import { PGlite } from "@electric-sql/pglite";
 import { expect, it } from "vitest";
 import { checkoutResponsibilityFixture } from "@/test/checkout-responsibility-fixture";
 
-const migration = readFileSync("supabase/migrations/20261218035300_checkout_report_round_dates.sql", "utf8");
+const migration = readFileSync("supabase/migrations/20261218040540_checkout_report_round_dates.sql", "utf8");
 const uid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const roomId = (n: number) => `10000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 type ReportRound = { report_at: string; previous_ready_at: string | null };
