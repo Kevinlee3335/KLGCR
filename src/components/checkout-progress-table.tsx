@@ -555,7 +555,7 @@ export function CheckoutProgressTable({
                       </Link>
                     ) : "—"}
                   </td>
-                  <td><CheckoutReportDates createdAt={row.created_at} reports={row.reinspection_reports}/></td>
+                  <td><CheckoutReportDates createdAt={row.created_at} reports={row.reinspection_reports} currentRoundCompletedAt={row.status === "ready_for_occupancy" && !row.occupancy_exception ? row.current_round_completed_at : null}/></td>
                 </tr>
               ))}
             </tbody>

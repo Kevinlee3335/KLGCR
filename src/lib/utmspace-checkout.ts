@@ -1,11 +1,11 @@
 import {A706_OCCUPANCY_EXCEPTION_REFERENCE,CHECKOUT_OCCUPANCY_EXCEPTION_CLEANING_STATUS,checkedCheckoutOccupancyException} from "./checkout-occupancy-exception";
 import type {CheckoutStatusReport} from "@/components/checkout-status-dashboard";
-import {checkedCheckoutReinspectionReports} from "./checkout-report-dates";
+import {checkedCheckoutCurrentRoundCompletedAt,checkedCheckoutReinspectionReports} from "./checkout-report-dates";
 import {checkoutProgressStatuses, type CheckoutProgressStatus, type CheckoutProgressRow} from "./checkout-progress";
 
 /** Only the operational columns allowed by the dedicated AB projection. */
 export type UTMCheckoutProgressRow = Pick<CheckoutProgressRow,
-  "reference_no" | "room_no" | "status" | "created_at" | "reinspection_reports" | "maintenance_name" | "cleaner_name" |
+  "reference_no" | "room_no" | "status" | "created_at" | "reinspection_reports" | "current_round_completed_at" | "maintenance_name" | "cleaner_name" |
   "defect_count" | "remaining_count" | "painting_status" | "progress_status" | "can_assign_cleaner"
 > & {block_code: "A" | "B"; occupancy_exception?: string|null};
 
@@ -33,7 +33,8 @@ export function checkedUTMCheckoutSnapshot(data: unknown): UTMCheckoutSnapshot |
     progress: result.progress.map(row => ({
       reference_no: row.reference_no, room_no: row.room_no, status: row.status,
       created_at: row.created_at, block_code: row.block_code, maintenance_name: row.maintenance_name,
-      ...(row.reinspection_reports!==undefined?{reinspection_reports:checkedCheckoutReinspectionReports(row.reinspection_reports)}:{}),
+      ...(row.reinspection_reports!==undefined?{reinspection_reports:checkedCheckoutReinspectionReports(row.reinspection_reports,row.created_at)}:{}),
+      ...(row.current_round_completed_at!==undefined?{current_round_completed_at:row.status!=="ready_for_occupancy" || row.occupancy_exception ? null : checkedCheckoutCurrentRoundCompletedAt(row.current_round_completed_at,row.created_at,checkedCheckoutReinspectionReports(row.reinspection_reports,row.created_at))}:{}),
       cleaner_name: row.cleaner_name, defect_count: row.defect_count, remaining_count: row.remaining_count,
       painting_status: row.painting_status, progress_status: row.progress_status, can_assign_cleaner: row.can_assign_cleaner,
       ...(row.occupancy_exception!==undefined?{occupancy_exception:checkedCheckoutOccupancyException(row.occupancy_exception)}:{}),

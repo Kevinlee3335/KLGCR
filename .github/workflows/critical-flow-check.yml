@@ -184,6 +184,7 @@ jobs:
             src/components/checkout-report-dates-tables.test.tsx \
             src/components/checkout-progress-table.test.tsx \
             src/lib/checkout-report-dates.database.test.ts \
+            src/lib/checkout-completion-dates.database.test.ts \
             'src/app/(dashboard)/staff/checkouts/page.test.tsx' \
             'src/app/(dashboard)/staff/checkouts/[id]/page.test.tsx' \
             'src/app/(dashboard)/staff/checkouts/[id]/room-sections.test.tsx'
