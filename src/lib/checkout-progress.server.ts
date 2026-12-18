@@ -6,6 +6,10 @@ const PAGE_SIZE = 50;
 const PROGRESS_COLUMNS = "id,reference_no,room_no,status,assigned_to,cleaner_id,created_at,occupancy_exception,block_code,maintenance_name,cleaner_name,defect_count,remaining_count,painting_status,progress_status,can_assign_cleaner,can_assign_maintenance,can_assign_painting";
 const LEGACY_COLUMNS = "id,reference_no,room_no,utmspace_defects,inspection_notes,status,assigned_to,cleaner_id,created_at,ready_at,reinspection_started_at,occupancy_exception,block:blocks!block_id(code),assignee:profiles!assigned_to(full_name),cleaner:profiles!cleaner_id(full_name),defects:checkout_defects(description,status,work_scope,created_at),painting:checkout_paint_tasks(status,created_at)";
 
+function missingProgressColumn(error: PostgrestError | null, column: string) {
+  return (error?.code === "42703" || error?.code === "PGRST204") && error.message.includes(column);
+}
+
 function viewUnavailable(error: PostgrestError | null) {
   return error?.code === "42P01" || error?.code === "PGRST205";
 }
@@ -26,11 +30,15 @@ export async function loadCheckoutProgressPage(db: SupabaseClient, filters: Chec
     else if (search) query = query.or(`search_room.like.%${search}%,search_room_number.like.%${search}%`);
     return query.order("status_rank").order("block_code").order("sort_room_prefix").order("sort_room_number").order("reference_no").order("id").range(offset, offset + PAGE_SIZE);
   };
-  let result = await loadPage(PROGRESS_COLUMNS + ",reinspection_reports");
-  // During schema rollout only, retain the old table on an older projection.
-  // Never invent report dates from ready_at, updated_at, or defect timestamps.
-  if ((result.error?.code === "42703" || result.error?.code === "PGRST204") &&
-      result.error.message.includes("reinspection_reports")) {
+  const REPORT_COLUMNS = PROGRESS_COLUMNS + ",reinspection_reports";
+  let result = await loadPage(REPORT_COLUMNS + ",current_round_completed_at");
+  // During schema rollout retain the previously approved report chronology.
+  // Fall back again only on projections predating the report history itself.
+  // Never invent dates from ready_at, updated_at, or defect timestamps.
+  if (missingProgressColumn(result.error, "current_round_completed_at")) {
+    result = await loadPage(REPORT_COLUMNS);
+  }
+  if (missingProgressColumn(result.error, "reinspection_reports")) {
     result = await loadPage(PROGRESS_COLUMNS);
   }
   if (viewUnavailable(result.error)) {

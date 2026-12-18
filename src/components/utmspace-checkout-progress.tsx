@@ -69,7 +69,7 @@ export function UTMCheckoutProgress({rows, pendingReferences}: {rows: UTMCheckou
             <td>{row.maintenance_name || "—"}</td>
             <td>{occupancyException ? <><span>{CHECKOUT_OCCUPANCY_EXCEPTION_CLEANING_STATUS}</span>{row.cleaner_name&&<small>{row.cleaner_name}</small>}</> : row.cleaner_name || "—"}</td>
             <td>{painting ? <span className={`${followUp.status} ${styles.badge} ${styles[painting.tone]}`}><i aria-hidden="true"/>{painting.label}</span> : "—"}</td>
-            <td><CheckoutReportDates createdAt={row.created_at} reports={row.reinspection_reports}/></td>
+            <td><CheckoutReportDates createdAt={row.created_at} reports={row.reinspection_reports} currentRoundCompletedAt={row.status === "ready_for_occupancy" && !row.occupancy_exception ? row.current_round_completed_at : null}/></td>
           </tr>;
         })}</tbody>
       </table></div> : <p className={followUp.empty}>{rows.length ? "No rooms match your search or filters." : "No check-out rooms in the current batch."}</p>}

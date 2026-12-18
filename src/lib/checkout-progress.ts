@@ -27,6 +27,7 @@ export type CheckoutProgressPagination = {
 
 export type LegacyCheckoutProgressRow = CheckoutRoom & {
   reinspection_reports?: CheckoutReinspectionReport[] | null;
+  current_round_completed_at?: string | null;
   defects: { description: string; status: string; work_scope?: string | null; created_at?: string | null }[];
   painting: { status: string; created_at?: string | null }[];
 };
@@ -40,6 +41,7 @@ export type CheckoutProgressRow = {
   cleaner_id: string | null;
   created_at: string;
   reinspection_reports?: CheckoutReinspectionReport[] | null;
+  current_round_completed_at?: string | null;
   occupancy_exception?: string | null;
   block_code: string;
   maintenance_name: string | null;
