@@ -3,6 +3,7 @@
 import {useMemo, useState} from "react";
 import {ClipboardList, Search} from "lucide-react";
 import {DirectPageLink} from "./direct-page-link";
+import {CheckoutReportDates} from "./checkout-report-dates";
 import {CHECKOUT_OCCUPANCY_EXCEPTION_CLEANING_STATUS,checkedCheckoutOccupancyException} from "@/lib/checkout-occupancy-exception";
 import {utmspaceCheckoutTimelineHref} from "@/lib/utmspace-checkout-timeline";
 import {checkoutProgressStatuses, type CheckoutProgressStatus} from "@/lib/checkout-progress";
@@ -10,7 +11,6 @@ import {filterUTMCheckoutProgress, utmspaceProgressStatus, type UTMCheckoutProgr
 import styles from "./checkout-progress-controls.module.css";
 import followUp from "./monitoring-follow-up.module.css";
 
-const createdDateFormat = new Intl.DateTimeFormat("en-GB", {timeZone: "Asia/Kuala_Lumpur"});
 const paintingBadges = {
   assigned: {label: "Assigned", tone: "repairComplete"},
   in_progress: {label: "In Progress", tone: "painting"},
@@ -69,7 +69,7 @@ export function UTMCheckoutProgress({rows, pendingReferences}: {rows: UTMCheckou
             <td>{row.maintenance_name || "—"}</td>
             <td>{occupancyException ? <><span>{CHECKOUT_OCCUPANCY_EXCEPTION_CLEANING_STATUS}</span>{row.cleaner_name&&<small>{row.cleaner_name}</small>}</> : row.cleaner_name || "—"}</td>
             <td>{painting ? <span className={`${followUp.status} ${styles.badge} ${styles[painting.tone]}`}><i aria-hidden="true"/>{painting.label}</span> : "—"}</td>
-            <td><time dateTime={row.created_at}>{createdDateFormat.format(new Date(row.created_at))}</time></td>
+            <td><CheckoutReportDates createdAt={row.created_at} reports={row.reinspection_reports}/></td>
           </tr>;
         })}</tbody>
       </table></div> : <p className={followUp.empty}>{rows.length ? "No rooms match your search or filters." : "No check-out rooms in the current batch."}</p>}

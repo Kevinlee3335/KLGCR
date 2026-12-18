@@ -3,6 +3,7 @@ import type { PostgrestError, SupabaseClient } from "@supabase/supabase-js";
 import type { CheckoutProgressFilters, CheckoutProgressRow, LegacyCheckoutProgressRow } from "./checkout-progress";
 
 const PAGE_SIZE = 50;
+const PROGRESS_COLUMNS = "id,reference_no,room_no,status,assigned_to,cleaner_id,created_at,occupancy_exception,block_code,maintenance_name,cleaner_name,defect_count,remaining_count,painting_status,progress_status,can_assign_cleaner,can_assign_maintenance,can_assign_painting";
 const LEGACY_COLUMNS = "id,reference_no,room_no,utmspace_defects,inspection_notes,status,assigned_to,cleaner_id,created_at,ready_at,reinspection_started_at,occupancy_exception,block:blocks!block_id(code),assignee:profiles!assigned_to(full_name),cleaner:profiles!cleaner_id(full_name),defects:checkout_defects(description,status,work_scope,created_at),painting:checkout_paint_tasks(status,created_at)";
 
 function viewUnavailable(error: PostgrestError | null) {
@@ -16,18 +17,27 @@ export function checkoutProgressPageNumber(value: string | string[] | undefined)
 
 export async function loadCheckoutProgressPage(db: SupabaseClient, filters: CheckoutProgressFilters, page: number) {
   const offset = (page - 1) * PAGE_SIZE;
-  let query = db.from("checkout_room_progress").select("id,reference_no,room_no,status,assigned_to,cleaner_id,created_at,occupancy_exception,block_code,maintenance_name,cleaner_name,defect_count,remaining_count,painting_status,progress_status,can_assign_cleaner,can_assign_maintenance,can_assign_painting");
-  if (filters.block !== "all") query = query.eq("block_code", filters.block);
-  if (filters.status) query = query.eq("progress_status", filters.status);
-  const search = filters.room.toUpperCase().replace(/[^A-Z0-9]/g, "");
-  if (/^[A-D]/.test(search)) query = query.like("search_room", `%${search}%`);
-  else if (search) query = query.or(`search_room.like.%${search}%,search_room_number.like.%${search}%`);
-  const result = await query.order("status_rank").order("block_code").order("sort_room_prefix").order("sort_room_number").order("reference_no").order("id").range(offset, offset + PAGE_SIZE);
+  const loadPage = (columns: string) => {
+    let query = db.from("checkout_room_progress").select(columns);
+    if (filters.block !== "all") query = query.eq("block_code", filters.block);
+    if (filters.status) query = query.eq("progress_status", filters.status);
+    const search = filters.room.toUpperCase().replace(/[^A-Z0-9]/g, "");
+    if (/^[A-D]/.test(search)) query = query.like("search_room", `%${search}%`);
+    else if (search) query = query.or(`search_room.like.%${search}%,search_room_number.like.%${search}%`);
+    return query.order("status_rank").order("block_code").order("sort_room_prefix").order("sort_room_number").order("reference_no").order("id").range(offset, offset + PAGE_SIZE);
+  };
+  let result = await loadPage(PROGRESS_COLUMNS + ",reinspection_reports");
+  // During schema rollout only, retain the old table on an older projection.
+  // Never invent report dates from ready_at, updated_at, or defect timestamps.
+  if ((result.error?.code === "42703" || result.error?.code === "PGRST204") &&
+      result.error.message.includes("reinspection_reports")) {
+    result = await loadPage(PROGRESS_COLUMNS);
+  }
   if (viewUnavailable(result.error)) {
     const legacy = await db.from("checkout_rooms").select(LEGACY_COLUMNS).is("deleted_at", null).is("batch_archived_at", null).order("updated_at", { ascending: false });
     return { rows: (legacy.data || []) as unknown as LegacyCheckoutProgressRow[], error: legacy.error, paginated: false, hasNext: false };
   }
-  const rows = (result.data || []) as CheckoutProgressRow[];
+  const rows = (result.data || []) as unknown as CheckoutProgressRow[];
   return { rows: rows.slice(0, PAGE_SIZE), error: result.error, paginated: true, hasNext: rows.length > PAGE_SIZE };
 }
 

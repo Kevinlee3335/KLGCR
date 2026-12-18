@@ -1,5 +1,6 @@
 "use client";
 import { hasUnfinishedPainting, legacyCheckoutProgress } from "@/lib/checkout-progress";
+import { CheckoutReportDates } from "./checkout-report-dates";
 
 import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { useFormStatus } from "react-dom";
@@ -24,7 +25,6 @@ const paintingStatus = checkoutProgressStatuses.painting_only.label;
 const statusOptions = Object.entries(checkoutProgressStatuses).map(([value, { label }]) => ({ value, label }));
 const statusOrder = statusOptions.map(({ label }) => label);
 const compareText = new Intl.Collator("en-MY", { numeric: true, sensitivity: "base" }).compare;
-const createdDateFormat = new Intl.DateTimeFormat("en-MY", { timeZone: "Asia/Kuala_Lumpur" });
 const workDateFormat = new Intl.DateTimeFormat("en-CA", {
   timeZone: "Asia/Kuala_Lumpur",
   year: "numeric",
@@ -56,7 +56,6 @@ function prepareRoom(row: Row) {
       display: checkoutProgressStatuses[row.progress_status],
       rank: 0,
       painting: paintingBadge(row.painting_status),
-      createdDate: createdDateFormat.format(new Date(row.created_at)),
     };
   }
 
@@ -89,7 +88,6 @@ function prepareRoom(row: Row) {
     display,
     rank: rank < 0 ? statusOrder.length : rank,
     painting,
-    createdDate: createdDateFormat.format(new Date(row.created_at)),
   };
 }
 
@@ -472,7 +470,7 @@ export function CheckoutProgressTable({
             </thead>
             <tbody>
               {visibleRooms.map(({
-                row, progress, canAssignCleaner: cleanerEligible, canAssignMaintenance, canAssignPainting, display, painting, createdDate,
+                row, progress, canAssignCleaner: cleanerEligible, canAssignMaintenance, canAssignPainting, display, painting,
               }) => (
                 <tr key={row.id}>
                   {isAdmin && (
@@ -557,7 +555,7 @@ export function CheckoutProgressTable({
                       </Link>
                     ) : "—"}
                   </td>
-                  <td><time dateTime={row.created_at}>{createdDate}</time></td>
+                  <td><CheckoutReportDates createdAt={row.created_at} reports={row.reinspection_reports}/></td>
                 </tr>
               ))}
             </tbody>

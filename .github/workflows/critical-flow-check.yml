@@ -178,6 +178,12 @@ jobs:
             src/lib/checkout-responsibility-workflow.database.test.ts \
             src/lib/checkout-staff-view.test.ts \
             src/lib/checkout-progress.test.ts \
+            src/lib/checkout-report-dates.test.ts \
+            src/lib/checkout-report-dates-loader.test.ts \
+            src/components/checkout-report-dates.test.tsx \
+            src/components/checkout-report-dates-tables.test.tsx \
+            src/components/checkout-progress-table.test.tsx \
+            src/lib/checkout-report-dates.database.test.ts \
             'src/app/(dashboard)/staff/checkouts/page.test.tsx' \
             'src/app/(dashboard)/staff/checkouts/[id]/page.test.tsx' \
             'src/app/(dashboard)/staff/checkouts/[id]/room-sections.test.tsx'
