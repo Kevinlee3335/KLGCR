@@ -1,5 +1,6 @@
 import { checkoutCurrentRoundDefects, checkoutProgress, type CheckoutRoom, type CheckoutStatus } from "./checkouts";
 import { hasOnlyNonRepairCheckoutNotes } from "./checkout-work-scope";
+import type { CheckoutReinspectionReport } from "./checkout-report-dates";
 
 export const checkoutProgressStatuses = {
   painting_only: { label: "Awaiting Maintenance · Painting Work Only", tone: "painting" },
@@ -25,6 +26,7 @@ export type CheckoutProgressPagination = {
 };
 
 export type LegacyCheckoutProgressRow = CheckoutRoom & {
+  reinspection_reports?: CheckoutReinspectionReport[] | null;
   defects: { description: string; status: string; work_scope?: string | null; created_at?: string | null }[];
   painting: { status: string; created_at?: string | null }[];
 };
@@ -37,6 +39,7 @@ export type CheckoutProgressRow = {
   assigned_to: string | null;
   cleaner_id: string | null;
   created_at: string;
+  reinspection_reports?: CheckoutReinspectionReport[] | null;
   occupancy_exception?: string | null;
   block_code: string;
   maintenance_name: string | null;

@@ -278,6 +278,23 @@
 .awaiting { background: #fef3c7; color: #92400e; }
 .neutral { background: #f3f4f6; color: #374151; }
 
+.reportDates {
+  display: grid;
+  gap: 3px;
+  width: max-content;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.reportDates .completedDate,
+.reportDates .reportDate {
+  font-size: 0.8em;
+  font-weight: 650;
+}
+
+.completedDate { color: #14532d; }
+.reportDate { color: #1e40af; }
+
 .pagination {
   padding: 0 16px 16px;
 }
