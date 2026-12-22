@@ -6,6 +6,7 @@ import { AppShell } from '@/components/app-shell';
 import { SupplierDocumentButton } from '@/components/supplier-document-button';
 import { SupplierComplianceLinks, supplierComplianceLinks } from '@/components/supplier-compliance-links';
 import { SupplierEmailRead } from '@/components/supplier-email-read';
+import { AcknowledgeIncomingEmail } from '@/components/acknowledge-incoming-email';
 import { requireRole } from '@/lib/auth';
 import { getSupplierCompany } from '@/lib/supplier-mail/queries';
 import { createClient } from '@/lib/supabase/server';
@@ -32,6 +33,7 @@ export default async function SupplierEmail({params}:{params:Promise<{company:st
         <p>From: {email.sender}<br/>{new Date(email.received_at).toLocaleString('en-MY',{timeZone:'Asia/Kuala_Lumpur'})}</p>
         <a className="supplier-small-action" href={`https://mail.google.com/mail/u/?authuser=${encodeURIComponent(mailbox)}#all/${id}`} target="_blank" rel="noreferrer">Open original in Gmail</a>
         <div style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere',marginTop:24}}>{email.body_text || 'Open the original email to view formatted content.'}</div>
+        {profile.role==='admin' && <AcknowledgeIncomingEmail sourceKind="supplier" sourceId={id}/>}
       </section>
       <section className="supplier-records supplier-message">
         <h2>PDF attachments</h2>

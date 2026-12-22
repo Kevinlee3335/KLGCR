@@ -5,6 +5,11 @@ import type { OfficialReceipt } from '@/lib/official-receipt';
 import { PaymentMailVerification, type PaymentInboxSnapshot } from './payment-mail-verification';
 
 vi.mock('./payment-mail-connection', () => ({ PaymentMailConnection: () => null }));
+const acknowledgements = vi.hoisted(() => vi.fn());
+vi.mock('@/components/acknowledge-incoming-email', () => ({
+  AcknowledgeIncomingEmail: ({sourceKind,sourceId}:{sourceKind:string;sourceId:string}) =>
+    <button type="button" onClick={() => acknowledgements(sourceKind,sourceId)}>Acknowledge</button>,
+}));
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 const item: PaymentMailItem = {
@@ -80,6 +85,20 @@ it('requires explicit bank and company confirmation, supports cross-month partia
   expect(verify).toBeDisabled();
   expect(screen.getByRole('checkbox', { name: /I checked the bank account/ })).not.toBeChecked();
   expect(screen.getByText('The invoice allocations must equal the amount received.')).toBeInTheDocument();
+});
+
+it('acknowledges the selected source email without changing verification or entered allocation values', async () => {
+  acknowledgements.mockClear();
+  const {actions} = mockApi();
+  await preparePayment();
+  fireEvent.click(screen.getByRole('button',{name:'Acknowledge'}));
+  expect(acknowledgements).toHaveBeenCalledTimes(1);
+  expect(acknowledgements).toHaveBeenCalledWith('payment',item.id);
+  expect(screen.getByRole('spinbutton',{name:'Actual amount received (RM)'})).toHaveValue(150);
+  expect(screen.getByRole('spinbutton',{name:'Allocation for RENT-SEP'})).toHaveValue(100);
+  expect(screen.getByRole('spinbutton',{name:'Allocation for UTIL-OCT'})).toHaveValue(50);
+  expect(screen.getByRole('button',{name:'Verify & Email Receipt'})).toBeDisabled();
+  expect(actions).toEqual([]);
 });
 
 it('submits the trusted contact and exact allocations, then shows the existing Receipt when the pending email leaves the list', async () => {

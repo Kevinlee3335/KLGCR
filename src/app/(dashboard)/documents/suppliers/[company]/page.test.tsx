@@ -11,6 +11,10 @@ vi.mock("@/lib/supabase/server", () => ({ createClient: mocks.db }));
 vi.mock("@/lib/auth", () => ({ requireRole: mocks.role }));
 vi.mock("next/navigation", () => ({ notFound: () => { throw Error("Not found"); }, useRouter: () => ({ refresh: vi.fn() }) }));
 vi.mock("@/components/app-shell", () => ({ AppShell: ({ children }: { children: React.ReactNode }) => <main>{children}</main> }));
+vi.mock("@/components/acknowledge-incoming-email", () => ({
+  AcknowledgeIncomingEmail: ({sourceKind,sourceId}:{sourceKind:string;sourceId:string}) =>
+    <button type="button" data-source-kind={sourceKind} data-source-id={sourceId}>Acknowledge</button>,
+}));
 
 const company = "sigma";
 const id = "1234567890abcdef";
@@ -87,6 +91,19 @@ it("shows email content first and lets readers open a PDF before its cert links 
   expect(await done).toContain("Lift verification");
   expect(reads("supplier_mail_attachments")[0].searchParams.get("message_id")).toBe("eq." + id);
   expect(mocks.role).toHaveBeenCalledWith(["admin", "management_viewer"]);
+});
+
+it("offers exact-email acknowledgement to Admins only while preserving the original message", async () => {
+  const page=()=>SupplierEmail({params:Promise.resolve({company,id})});
+  const admin=await stream(page(),()=>{});
+  expect(admin).toContain('data-source-kind="supplier"');
+  expect(admin).toContain('data-source-id="'+id+'"');
+  expect(admin).toContain('>Acknowledge</button>');
+  expect(admin).toContain(email.body_text);
+  mocks.role.mockResolvedValue({role:"management_viewer"});
+  const viewer=await stream(page(),()=>{});
+  expect(viewer).not.toContain('>Acknowledge</button>');
+  expect(viewer).toContain(email.body_text);
 });
 
 it("rejects a valid message id owned by another company before reading its attachments", async () => {

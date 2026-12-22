@@ -9,6 +9,7 @@ import type { OfficialReceipt } from '@/lib/official-receipt';
 import type { PaymentMailDetail, PaymentMailItem, PaymentMailList } from '@/lib/payment-mail/types';
 import { PaymentMailConnection } from './payment-mail-connection';
 import { PaymentReceiptList } from './payment-receipt-list';
+import { AcknowledgeIncomingEmail } from '@/components/acknowledge-incoming-email';
 import styles from './payment-mail.module.css';
 
 const money = new Intl.NumberFormat('en-MY', { style: 'currency', currency: 'MYR' });
@@ -348,7 +349,7 @@ function PaymentReview({ id, onChanged, onOpen }: { id: string; onChanged: () =>
       <div className={styles.column}>
         <section className={styles.card} aria-labelledby="payment-source-title">
           <header className={styles.cardHead}><h3 id="payment-source-title">Original email</h3><Mail size={17} aria-hidden="true" /></header>
-          <div className={styles.cardBody}><dl className={styles.metadata}><div><dt>From</dt><dd>{item.sender_email}</dd></div><div><dt>Subject</dt><dd>{item.subject || '(No subject)'}</dd></div><div><dt>Received</dt><dd>{received(item.received_at)} MYT</dd></div></dl><div className={styles.emailBody}>{item.body_text || 'No readable email body was supplied. Review the attachments below.'}</div></div>
+          <div className={styles.cardBody}><dl className={styles.metadata}><div><dt>From</dt><dd>{item.sender_email}</dd></div><div><dt>Subject</dt><dd>{item.subject || '(No subject)'}</dd></div><div><dt>Received</dt><dd>{received(item.received_at)} MYT</dd></div></dl><div className={styles.emailBody}>{item.body_text || 'No readable email body was supplied. Review the attachments below.'}</div><AcknowledgeIncomingEmail sourceKind="payment" sourceId={item.id}/></div>
         </section>
         <section className={styles.card} aria-labelledby="payment-proof-title">
           <header className={styles.cardHead}><div><h3 id="payment-proof-title">Payment proof</h3><p>Choose the attachment that supports this bank payment.</p></div><FileText size={17} aria-hidden="true" /></header>
