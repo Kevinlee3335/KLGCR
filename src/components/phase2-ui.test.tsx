@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { JobList } from "@/components/phase2-ui";
+import { JobList, StatusBadge } from "@/components/phase2-ui";
 
 describe("admin Maintenance Jobs timeline columns", () => {
   it("shows only the requested timeline timestamps on the compact admin list", () => {
@@ -26,4 +26,20 @@ describe("admin Maintenance Jobs timeline columns", () => {
     expect(html).not.toContain("Appointment");
     expect(html).not.toContain("Updated");
   });
+});
+
+describe("complaint completion display", () => {
+  it("displays closed complaints as Complete with the existing green completion style", () => {
+    expect(renderToStaticMarkup(<StatusBadge value="closed"/>)).toBe(
+      '<span class="status-badge status-completed">Complete</span>'
+    );
+  });
+
+  it.each([["new", "New"], ["assigned", "Assigned"], ["rejected", "Rejected"], ["kiv", "KIV"], ["completed", "Completed"], ["cancelled", "Cancelled"]])(
+    "preserves the other status %s", (value, label) => {
+      expect(renderToStaticMarkup(<StatusBadge value={value}/>)).toBe(
+        `<span class="status-badge status-${value}">${label}</span>`
+      );
+    }
+  );
 });

@@ -185,3 +185,30 @@ it.each([
     } finally { page.close(); }
   } finally { vi.useRealTimers(); }
 });
+
+it.each(["admin", "management_viewer"])("displays Complete in both layouts and filters, while preserving the closed query for %s", async (role) => {
+  requireRole.mockResolvedValue({ role });
+  let rowQuery: URL | undefined;
+  createClient.mockResolvedValue(database(async (input, init) => {
+    const url = new URL(String(input));
+    if (init?.method === "HEAD") return new Response(null, { headers: { "content-range": "*/0" } });
+    if (url.searchParams.get("select")?.startsWith("id,complaint_no,")) {
+      rowQuery = url;
+      return Response.json([{ ...example, status: "closed" }]);
+    }
+    if (url.pathname.endsWith("/complaint_intake_counts")) return Response.json({new: 0, under_review: 0, kiv: 0, assigned_today: 0, urgent: 0});
+    return Response.json([]);
+  }));
+  const page = await streamPage({ status: "closed" });
+  try {
+    await vi.waitFor(() => {
+      const html = page.html();
+      expect(html.match(/class="status-badge status-completed">Complete<\/span>/g)).toHaveLength(2);
+      expect(html).toContain('<option value="closed" selected="">Complete</option>');
+      expect(html).toMatch(/name="status_closed"[^>]*value="closed"[^>]*>Complete<\/label>/);
+      expect(html).not.toContain(">Closed<");
+    });
+    expect(rowQuery?.searchParams.get("status")).toBe("in.(closed)");
+    expect(page.errors).toEqual([]);
+  } finally { page.close(); }
+});

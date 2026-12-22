@@ -3,8 +3,8 @@ import { checkoutDateLabel } from "@/lib/job-checkout";
 import type { ReactNode } from "react";
 import { DeleteComplaintButton } from "@/components/delete-complaint-button";
 import { googleFormResponseUrl } from "@/lib/google-form-response-link";
-import { formatDate, titleCase, type ComplaintRow, type JobRow } from "@/lib/phase2";
-export function StatusBadge({value}:{value:string}){return <span className={`status-badge status-${value}`}>{titleCase(value)}</span>}
+import { complaintStatusLabel, formatDate, titleCase, type ComplaintRow, type JobRow } from "@/lib/phase2";
+export function StatusBadge({value}:{value:string}){return <span className={`status-badge status-${value === "closed" ? "completed" : value}`}>{complaintStatusLabel(value)}</span>}
 function JobStatus({job}:{job:JobRow}){return <span className="job-status-info"><StatusBadge value={job.status}/>{job.status==="waiting_checkout"&&job.checkout_date&&<small className="job-checkout-date">Check-out: {checkoutDateLabel(job.checkout_date)}</small>}</span>}
 export function PriorityBadge({value}:{value:string}){return <span className={`priority-badge priority-${value}`}>{titleCase(value)}</span>}
 function ComplaintName({complaint,href}:{complaint:{complainant_name?:string|null;source?:string|null;source_reference?:string|null}|null|undefined;href:string}){const name=complaint?.complainant_name?.trim()||"No complainant name";const responseUrl=googleFormResponseUrl(complaint?.source,complaint?.source_reference);return <span className="complainant-link"><DirectPageLink className="text-link" href={href}>{name}</DirectPageLink>{responseUrl&&<a href={responseUrl} target="_blank" rel="noreferrer" aria-label={`Open Google Form response for ${name}`}> ↗</a>}</span>}
