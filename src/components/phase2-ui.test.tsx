@@ -29,9 +29,9 @@ describe("admin Maintenance Jobs timeline columns", () => {
 });
 
 describe("complaint completion display", () => {
-  it("displays closed complaints as Complete with the existing green completion style", () => {
+  it("displays closed complaints as Completed with the existing green completion style", () => {
     expect(renderToStaticMarkup(<StatusBadge value="closed"/>)).toBe(
-      '<span class="status-badge status-completed">Complete</span>'
+      '<span class="status-badge status-completed">Completed</span>'
     );
   });
 
