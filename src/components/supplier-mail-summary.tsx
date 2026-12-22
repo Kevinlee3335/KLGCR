@@ -6,13 +6,24 @@ import { createClient } from "@/lib/supabase/server";
 import styles from "./monitoring-follow-up.module.css";
 
 export async function SupplierMailSummary() {
-  const result = await recentSupplierEmails();
-  if (result.error || !result.data?.length) return null;
-  const received = result.data;
+  // Refill the original five-row card after acknowledgement. Filtering only
+  // the latest five would hide older unacknowledged messages from the same day.
+  const pageSize = 20;
+  const displayLimit = 5;
+  const first = await recentSupplierEmails(pageSize);
+  if (first.error || !first.data?.length) return null;
   const db = await createClient();
-  const reads = await db.from("supplier_email_reads").select("message_id,acknowledged_at").in("message_id", received.map(row => row.id));
-  const acknowledged = new Set((reads.data || []).filter(row => row.acknowledged_at).map(row => row.message_id));
-  const rows = received.filter(row => !acknowledged.has(row.id));
+  const rows: NonNullable<typeof first.data> = [];
+  let result = first;
+  for (let offset = 0; ; offset += pageSize) {
+    const received = result.data ?? [];
+    if (result.error || !received.length) break;
+    const reads = await db.from("supplier_email_reads").select("message_id,acknowledged_at").in("message_id", received.map(row => row.id));
+    const acknowledged = new Set((reads.error ? [] : reads.data || []).filter(row => row.acknowledged_at).map(row => row.message_id));
+    rows.push(...received.filter(row => !acknowledged.has(row.id)).slice(0, displayLimit - rows.length));
+    if (rows.length >= displayLimit || received.length < pageSize) break;
+    result = await recentSupplierEmails(pageSize, offset + pageSize);
+  }
   if (!rows.length) return null;
 
   return <section className={styles.panel} aria-labelledby="supplier-mail-title">
@@ -21,7 +32,7 @@ export async function SupplierMailSummary() {
         <span className={styles.icon}><Mail size={20}/></span>
         <div><span className={styles.eyebrow}>SUPPLIER CORRESPONDENCE</span><h2 id="supplier-mail-title">Supplier emails today</h2><p>Open and acknowledge supplier emails.</p></div>
       </div>
-      <div className={styles.counts}><span><b>{rows.length}</b> To acknowledge</span></div>
+      <div className={styles.counts}><span><b>{rows.length}</b> Shown · To acknowledge</span></div>
     </header>
     <div className={styles.scroll}>
       <table className={styles.table}>

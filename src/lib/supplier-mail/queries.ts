@@ -37,17 +37,17 @@ export function supplierMailDayWindow(now = new Date()) {
   const start = new Date(localDay + 'T00:00:00+08:00');
   return { start: start.toISOString(), end: new Date(start.getTime() + 24 * 60 * 60 * 1000).toISOString() };
 }
-export async function recentSupplierEmails(limit = 5) {
+export async function recentSupplierEmails(limit = 5, offset = 0) {
   const {start,end}=supplierMailDayWindow();
   const db = await createClient();
   const result = await db.from('supplier_emails').select('id,company,sender,subject,received_at,supplier_mail_suppliers(name)')
-    .gte('received_at',start).lt('received_at',end).order('received_at',{ascending:false}).order('id').limit(limit);
+    .gte('received_at',start).lt('received_at',end).order('received_at',{ascending:false}).order('id').range(offset, offset + limit - 1);
   if (!result.error) {
     return { error: null, data: result.data.map(({supplier_mail_suppliers: supplier, ...row}) => ({
       ...row, supplierName: (Array.isArray(supplier) ? supplier[0] : supplier)?.name ?? row.company,
     })) };
   }
   const legacy = await db.from('supplier_emails').select('id,company,sender,subject,received_at')
-    .gte('received_at',start).lt('received_at',end).order('received_at',{ascending:false}).order('id').limit(limit);
+    .gte('received_at',start).lt('received_at',end).order('received_at',{ascending:false}).order('id').range(offset, offset + limit - 1);
   return { error: legacy.error, data: legacy.data?.map(row => ({...row, supplierName: suppliers[row.company as Supplier]?.name ?? row.company})) ?? null };
 }

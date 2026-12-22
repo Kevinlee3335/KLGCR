@@ -35,3 +35,14 @@ it('hides the panel entirely after all todays mail is acknowledged',async()=>{
  mocks.client.mockResolvedValue({from:()=>({select:()=>({in:async()=>({data:[{message_id:a.id,acknowledged_at:'2026-10-28T04:00:00Z'}],error:null})})})});
  expect(await SupplierMailSummary()).toBeNull();
 });
+
+it('refills from older same-day mail instead of hiding the card when the newest page is acknowledged',async()=>{
+ const base={company:'lab-testing',supplierName:'Lab Testing',subject:'Acknowledged',received_at:'2026-10-28T03:00:00Z'};
+ const recent=Array.from({length:20},(_,i)=>({...base,id:String(1000000000+i)}));
+ const older={...base,id:'9999999999',subject:'Still to acknowledge'};
+ mocks.emails.mockResolvedValueOnce({data:recent,error:null}).mockResolvedValueOnce({data:[older],error:null});
+ mocks.client.mockResolvedValue({from:()=>({select:()=>({in:async(_key:string,ids:string[])=>({data:ids.filter(id=>id!==older.id).map(message_id=>({message_id,acknowledged_at:'2026-10-28T04:00:00Z'})),error:null})})})});
+ render(await SupplierMailSummary());
+ expect(screen.getByText(older.subject)).toBeInTheDocument();
+ expect(mocks.emails.mock.calls).toEqual([[20],[20,20]]);
+});

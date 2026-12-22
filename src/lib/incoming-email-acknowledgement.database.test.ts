@@ -62,6 +62,8 @@ it('acknowledges exact arrivals per active Admin, keeps historical mail and all 
     await db.query("insert into app_notifications(id,recipient_id,type,title,body,href,entity_id) values($1,$2,'document_verification','Review','Pending','/admin/document-review/test',$3)",[uuid(90),uuid(1),uuid(11)]);
     // A phone push already accepted by the provider must remain an accepted event.
     await db.query("update incoming_mail_push_outbox set push_accepted_at='2026-12-22T03:00:00Z' where source_kind='unifi_receipt' and source_id=$1 and recipient_id=$2",[uuid(21),uuid(1)]);
+    // A historical bell read must not have its timestamp rewritten by the new action.
+    await db.query("update app_notifications set read_at='2026-12-22T03:10:00Z' where type='incoming_email' and entity_id=$1 and recipient_id=$2",[uuid(21),uuid(1)]);
     await db.exec('reset role');
     const supplierBefore=await rows('supplier',newSupplier);
     const paymentBefore=await rows('payment',uuid(11));
@@ -93,7 +95,7 @@ it('acknowledges exact arrivals per active Admin, keeps historical mail and all 
     expect(supplierAfter[0].cancelled_at).not.toBeNull();
     expect(paymentAfter[0].read_at).not.toBeNull();
     expect(paymentAfter[0].cancelled_at).not.toBeNull();
-    expect(receiptAfter[0].read_at).not.toBeNull();
+    expect(receiptAfter[0].read_at).toBe(receiptBefore[0].read_at);
     expect(receiptAfter[0].push_accepted_at).toBe(receiptBefore[0].push_accepted_at);
     expect(receiptAfter[0].cancelled_at).toBeNull();
     expect(supplierAfter[1]).toEqual(supplierBefore[1]);
