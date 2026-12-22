@@ -65,6 +65,13 @@ jobs:
         run: |
           npm test -- --maxWorkers=2 --testTimeout=15000 \
             src/lib/incoming-mail-notifications.database.test.ts \
+            src/lib/incoming-email-acknowledgement.database.test.ts \
+            src/components/acknowledge-incoming-email.test.tsx \
+            src/components/supplier-mail-summary.test.tsx \
+            src/components/supplier-email-read.test.tsx \
+            'src/app/(dashboard)/admin/acknowledge-incoming-email.test.ts' \
+            'src/app/(dashboard)/documents/suppliers/[company]/page.test.tsx' \
+            'src/app/(dashboard)/documents/unifi-receipts/page.test.tsx' \
             src/lib/scheduled-mail-checks.database.test.ts \
             src/lib/mail-check-schedules.test.ts \
             src/lib/supplier-mail/script.test.ts \

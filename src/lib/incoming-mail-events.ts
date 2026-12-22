@@ -32,3 +32,12 @@ export function affectedMailCards(area: MailArea): readonly MailCardKey[] {
     case 'all': return mailCardKeys;
   }
 }
+
+// Receipt alerts used to have a shared destination; open only the exact receipt.
+export function incomingMailNoticeHref(item: {type?: string;href:string;entity_id?:string|null}) {
+  if (item.type === 'incoming_email' && item.href === '/documents/unifi-receipts' &&
+      item.entity_id && /^[0-9a-f-]{36}$/i.test(item.entity_id)) {
+    return `${item.href}?receipt=${encodeURIComponent(item.entity_id)}`;
+  }
+  return item.href;
+}

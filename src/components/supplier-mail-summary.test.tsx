@@ -18,3 +18,20 @@ it('shows today mail with its original email link',async()=>{
  expect(screen.getByText('Lab Testing')).toBeTruthy();
  expect(screen.getByRole('link',{name:/New quotation/}).getAttribute('href')).toBe('/documents/suppliers/lab-testing/emails/1234567890');
 });
+
+it('hides only explicitly acknowledged mail, keeps merely opened mail, and keeps history link',async()=>{
+ const a={id:'1234567890',company:'lab-testing',supplierName:'Lab Testing',subject:'Acknowledged',received_at:'2026-10-28T03:00:00Z'};
+ const b={...a,id:'1234567891',subject:'Opened but not acknowledged'};
+ mocks.emails.mockResolvedValue({data:[a,b],error:null});
+ mocks.client.mockResolvedValue({from:()=>({select:()=>({in:async()=>({data:[{message_id:a.id,acknowledged_at:'2026-10-28T04:00:00Z'},{message_id:b.id,acknowledged_at:null}],error:null})})})});
+ render(await SupplierMailSummary());
+ expect(screen.queryByText('Acknowledged')).not.toBeInTheDocument();
+ expect(screen.getByText(b.subject)).toBeInTheDocument();
+ expect(screen.getByRole('link',{name:'View company folders'})).toHaveAttribute('href','/documents/suppliers');
+});
+it('hides the panel entirely after all todays mail is acknowledged',async()=>{
+ const a={id:'1234567890',company:'lab-testing',subject:'Acknowledged',received_at:'2026-10-28T03:00:00Z'};
+ mocks.emails.mockResolvedValue({data:[a],error:null});
+ mocks.client.mockResolvedValue({from:()=>({select:()=>({in:async()=>({data:[{message_id:a.id,acknowledged_at:'2026-10-28T04:00:00Z'}],error:null})})})});
+ expect(await SupplierMailSummary()).toBeNull();
+});

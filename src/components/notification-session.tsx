@@ -8,6 +8,7 @@ import {signalIncomingMail, isIncomingMailNotice} from '@/lib/incoming-mail-even
 type AppNotification = {
   id: string;
   type?: string;
+  entity_id?: string | null;
   title: string;
   body: string;
   href: string;
@@ -80,7 +81,7 @@ export function useNotificationSession(userId: string | null) {
       pendingLoad.current = request;
       try {
         const { data } = await supabase.from("app_notifications")
-          .select("id,type,title,body,href,created_at,read_at")
+          .select("id,type,title,body,href,entity_id,created_at,read_at")
           .eq("recipient_id", userId).order("created_at", { ascending: false }).limit(30);
         if (data && active) {
           const items = request.changes.reduce((items, change) => change(items), data as AppNotification[]);
@@ -218,7 +219,16 @@ export function useNotificationSession(userId: string | null) {
     updateItems(userId, (items) => items.map((item) => savedIds.has(item.id) ? { ...item, read_at: readAt } : item));
   }
 
-  return { snapshot, enablePhoneAlerts, markRead };
+  // Server acknowledgement has already committed; update the owning session
+  // immediately, including any older in-flight list response.
+  function recordAcknowledgement(owner: string, ids: string[]) {
+    if (currentUser.current !== owner) return;
+    const savedIds = new Set(ids);
+    const readAt = new Date().toISOString();
+    updateItems(owner, (items) => items.map(item => savedIds.has(item.id) && !item.read_at ? {...item, read_at: readAt} : item));
+  }
+
+  return { snapshot, enablePhoneAlerts, markRead, recordAcknowledgement };
 }
 
 export type NotificationSession = ReturnType<typeof useNotificationSession>;
@@ -239,4 +249,8 @@ export function useDashboardNotifications(userId: string) {
   const activate = context?.activate;
   useEffect(() => { activate?.(userId); }, [activate, userId]);
   return context?.session ?? null;
+}
+
+export function useNotificationAcknowledgement() {
+  return useContext(DashboardNotificationContext)?.session.recordAcknowledgement;
 }
