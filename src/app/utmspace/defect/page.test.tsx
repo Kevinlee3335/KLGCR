@@ -167,7 +167,7 @@ describe("UTMSPACE read-only Defect Form",()=>{
     mocks.rpc.mockImplementation(async(name:string)=>({data:name==="utmspace_defect_detail"?closedComplaint:history,error:null}));
     render(await page({kind:"complaint",reference:complaintNo,context:"intake_today"}));
     const timeline=screen.getByRole("region",{name:"Complaint Activity Timeline"});
-    expect(within(screen.getByRole("group",{name:"Current status"})).getByText("Closed")).toBeVisible();
+    expect(within(screen.getByRole("group",{name:"Current status"})).getByText("Complete")).toHaveClass("status-completed");
     expect(within(timeline).getByText("All linked jobs completed")).toBeVisible();
     expect(within(timeline).getByRole("listitem")).toHaveTextContent(/15 Dec 2026.*01:30:00 pm/i);
     expect(within(timeline).queryByText(/Complaint Closed/)).toBeNull();

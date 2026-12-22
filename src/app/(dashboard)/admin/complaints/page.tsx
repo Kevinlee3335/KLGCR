@@ -6,7 +6,7 @@ import { AppShell } from "@/components/app-shell";
 import { ComplaintList, PriorityBadge, StatusBadge } from "@/components/phase2-ui";
 import { ColumnFilter, DateColumnFilter, StatusColumnFilter, type PreservedValue } from "@/components/status-column-filter";
 import { requireRole } from "@/lib/auth";
-import { complaintStatuses, formatDate, priorities, sources, titleCase, type ComplaintRow } from "@/lib/phase2";
+import { complaintStatusLabel, complaintStatuses, formatDate, priorities, sources, titleCase, type ComplaintRow } from "@/lib/phase2";
 import { createClient } from "@/lib/supabase/server";
 import { dateRange, malaysiaDate } from "@/lib/complaint-summary";
 
@@ -152,7 +152,7 @@ async function ComplaintFilters({ filters, blocks }: FilterContext) {
       {q.assigned && <input type="hidden" name="assigned" value={q.assigned} />}
       <input aria-label="Search complaints" name="search" defaultValue={q.search} placeholder="Search A421, B511, complaint, name…" />
       <select aria-label="Status" name="status" defaultValue={q.status || ""}>
-        <option value="">All statuses</option>{[...complaintStatuses, "deleted"].map((status) => <option key={status} value={status}>{titleCase(status)}</option>)}
+        <option value="">All statuses</option>{[...complaintStatuses, "deleted"].map((status) => <option key={status} value={status}>{complaintStatusLabel(status)}</option>)}
       </select>
       <Suspense fallback={<>
         {q.block && <input type="hidden" name="block" value={q.block}/>}
@@ -227,7 +227,7 @@ async function ComplaintResults({ supabase, filters, blocks, canDelete }: Filter
   const preservedExcept = (name: string) => sharedFilters.filter((item) => item.name !== name);
   const statusFilter = <StatusColumnFilter
     action="/admin/complaints"
-    statusOptions={complaintStatuses.map((status) => ({ value: status, label: titleCase(status) }))}
+    statusOptions={complaintStatuses.map((status) => ({ value: status, label: complaintStatusLabel(status) }))}
     selectedStatuses={statusesShownInMenu}
     sortOptions={complaintSortOptions.map(([value, label]) => ({ value, label }))}
     selectedSort={sort.value}
