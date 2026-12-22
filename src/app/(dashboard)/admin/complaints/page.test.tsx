@@ -186,7 +186,7 @@ it.each([
   } finally { vi.useRealTimers(); }
 });
 
-it.each(["admin", "management_viewer"])("displays Complete in both layouts and filters, while preserving the closed query for %s", async (role) => {
+it.each(["admin", "management_viewer"])("displays Completed in both layouts and filters, while preserving the closed query for %s", async (role) => {
   requireRole.mockResolvedValue({ role });
   let rowQuery: URL | undefined;
   createClient.mockResolvedValue(database(async (input, init) => {
@@ -203,9 +203,9 @@ it.each(["admin", "management_viewer"])("displays Complete in both layouts and f
   try {
     await vi.waitFor(() => {
       const html = page.html();
-      expect(html.match(/class="status-badge status-completed">Complete<\/span>/g)).toHaveLength(2);
-      expect(html).toContain('<option value="closed" selected="">Complete</option>');
-      expect(html).toMatch(/name="status_closed"[^>]*value="closed"[^>]*>Complete<\/label>/);
+      expect(html.match(/class="status-badge status-completed">Completed<\/span>/g)).toHaveLength(2);
+      expect(html).toContain('<option value="closed" selected="">Completed</option>');
+      expect(html).toMatch(/name="status_closed"[^>]*value="closed"[^>]*>Completed<\/label>/);
       expect(html).not.toContain(">Closed<");
     });
     expect(rowQuery?.searchParams.get("status")).toBe("in.(closed)");
