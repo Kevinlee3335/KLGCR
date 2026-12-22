@@ -7,7 +7,7 @@ const uuid=(n:number)=>`00000000-0000-4000-8000-${String(n).padStart(12,'0')}`;
 const oldSupplier='aaaaaaaaaaaa';
 const newSupplier='bbbbbbbbbbbb';
 const laterSupplier='cccccccccccc';
-const migration='supabase/migrations/20261222121200_acknowledge_incoming_email.sql';
+const migration='supabase/migrations/20261222042207_acknowledge_incoming_email.sql';
 
 it('acknowledges exact arrivals per active Admin, keeps historical mail and all pending business work, and is retry-safe',async()=>{
   const db=new PGlite();
