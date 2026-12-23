@@ -101,7 +101,7 @@ it("scopes all dashboard detail lists to Google Form and A/B, matches existing c
         (18,2,7,'confirmed',(now() at time zone 'Asia/Kuala_Lumpur')::date,'08:00',3),
         (19,3,1,'confirmed',(now() at time zone 'Asia/Kuala_Lumpur')::date,'09:00',3);
     `);
-    for (const filename of ["20261215070002_utmspace_operational_views", "20261215075148_utmspace_activity", "20261215075825_utmspace_activity_level_wing", "20261216035000_utmspace_google_form_scope"]) {
+    for (const filename of ["20261215070002_utmspace_operational_views", "20261215075148_utmspace_activity", "20261215075825_utmspace_activity_level_wing", "20261216035000_utmspace_google_form_scope","20261223074504_job_kiv_utmspace"]) {
       await db.exec(readFileSync(`supabase/migrations/${filename}.sql`, "utf8"));
     }
     expect((await db.query("select utmspace_activity_category('FIRE SAFETY') fire,utmspace_activity_category('WINDOW') window_category,utmspace_activity_category('Bathroom · Door Knob') bathroom_door,utmspace_activity_category('Cleaner Common Area Report') cleaner,utmspace_activity_location('B','B123','Cleaner Common Area Report') common_location")).rows).toEqual([{fire:"Fire Safety",window_category:"Window",bathroom_door:"Door",cleaner:"Cleaning",common_location:"Common area"}]);
@@ -167,6 +167,12 @@ it("scopes all dashboard detail lists to Google Form and A/B, matches existing c
     expect(first.total).toBe(67);expect(first.rows).toHaveLength(50);expect(second.rows).toHaveLength(17);expect(third.rows).toHaveLength(0);
     expect(new Set([...first.rows,...second.rows].map(r=>r.reference)).size).toBe(67);
     expect(await read("tenant_not_available")).toMatchObject({total:0,rows:[]});
+    await db.exec("reset role;update maintenance_jobs set status='kiv' where id=3;set role authenticated;set test.viewer='active'");
+    await assertParity();
+    expect((await read("today_jobs")).rows.some(row=>row.reference==="KLGCR-JOB-2026-0003")).toBe(false);
+    const held = (await db.query<{result:Page}>("select utmspace_maintenance_jobs(p_status=>'kiv') result")).rows[0].result;
+    expect(held.total).toBe(1);
+    expect(held.rows[0]).toMatchObject({job_no:"KLGCR-JOB-2026-0003",status:"kiv"});
     await db.exec("reset role;set role service_role");
     await expect(read("new_complaints")).rejects.toThrow(/permission denied/);
     await db.exec("reset role;set role anon");

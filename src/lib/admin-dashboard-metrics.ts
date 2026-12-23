@@ -4,7 +4,7 @@ import type { createClient } from "@/lib/supabase/server";
 type DashboardClient = Awaited<ReturnType<typeof createClient>>;
 type Workload = Awaited<ReturnType<typeof loadAdminDashboardWorkload>>;
 type Totals = Record<"new_complaints" | "today_tasks" | "completed_today", number>;
-type Card = "kiv_complaints" | "completion_photos" | "today_appointments" | "waiting_checkout";
+type Card = "kiv_complaints" | "completion_photos" | "today_appointments" | "waiting_checkout" | "kiv_jobs";
 type Metrics = Totals & Required<Workload["jobs"]> & Record<Card | "intake_today" | "out_of_stock" | "near_reorder", number>;
 
 export function loadAdminDashboardMetrics(db: DashboardClient, today: string) {
@@ -48,6 +48,7 @@ export function loadAdminDashboardMetrics(db: DashboardClient, today: string) {
       .eq("appointment_date", today).not("status", "in", '("cancelled","no_show")')),
     photos: count("completion_photos", () => db.from("maintenance_jobs").select("id", head)
       .eq("status", "completed").gte("completed_at", "2026-09-27T00:00:00+08:00")),
+    kivJobs: count("kiv_jobs", () => db.from("maintenance_jobs").select("id", head).eq("status", "kiv")),
     waiting: count("waiting_checkout", () => db.from("maintenance_jobs").select("id", head).eq("status", "waiting_checkout")),
   };
 }

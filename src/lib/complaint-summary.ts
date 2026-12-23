@@ -21,9 +21,10 @@ export function summarize(complaints: Complaint[], jobs: Job[], appointments: Ap
     if (complaint.status === "rejected") counts.rejected++;
     else if (complaint.status === "kiv") counts.kiv++;
     else if (fullyCompleted) counts.completed++;
+    else if (items.some(job => job.status === "kiv") && items.every(job => ["kiv", "completed", "cancelled"].includes(job.status))) counts.kiv++;
     else if (items.some(job => job.status === "pending_material")) counts.pendingMaterial++;
     else if (items.some(job => job.status === "under_monitoring")) counts.monitoring++;
-    else if (items.some(job => latest.get(job.id)?.status === "no_show" && job.status !== "completed")) counts.tenantUnavailable++;
+    else if (items.some(job => latest.get(job.id)?.status === "no_show" && !["completed", "kiv"].includes(job.status))) counts.tenantUnavailable++;
     else if (items.some(job => job.status === "in_progress" || job.status === "completed")) counts.inProgress++;
     else if (items.some(job => job.status === "assigned")) counts.assigned++;
     else counts.pending++;

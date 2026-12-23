@@ -131,12 +131,12 @@ function stream<T>(source: PromiseLike<T>, render: (value: T) => ReactNode, fall
 
 function DashboardContent({ db, name, children }: { db: DashboardClient; name: string; children: ReactNode }) {
   const today = malaysiaToday();
-  const { totals, workload, intake, kiv, appointments, photos, waiting } = loadAdminDashboardMetrics(db, today);
+  const { totals, workload, intake, kiv, appointments, photos, waiting, kivJobs } = loadAdminDashboardMetrics(db, today);
   const noShows = loadTenantNoShows(db);
-  const complaints = db.from("complaints").select("id,complaint_no,room_no,category,description,priority,status,submitted_at,block:blocks!block_id(code)")
+  const complaints = db.from("complaints").select("id,complaint_no,room_no,category,description,priority,status,submitted_at,block:blocks!block_id(code),jobs:maintenance_jobs!maintenance_jobs_complaint_id_fkey(status)")
     .order("submitted_at", { ascending: false }).limit(5);
   const tasks = db.from("maintenance_jobs").select("id,job_no,room_no,description,status,scheduled_for,assigned_at,complaint:complaints!inner(room_access_permission),block:blocks!block_id(code),assignee:profiles!assigned_to(full_name)")
-    .eq("scheduled_for", today).neq("complaint.room_access_permission", "no").not("status", "in", '("completed","cancelled")')
+    .eq("scheduled_for", today).neq("complaint.room_access_permission", "no").not("status", "in", '("completed","cancelled","kiv")')
     .order("assigned_at", { ascending: true }).limit(5);
 
   const count = (source: Promise<number | null>) => stream(source, value => value ?? "—", "…");
@@ -148,14 +148,14 @@ function DashboardContent({ db, name, children }: { db: DashboardClient; name: s
     values={{
       newComplaints: total("new_complaints"), todayJobs: total("today_tasks"), completedToday: total("completed_today"),
       inProgress: jobCount("in_progress"), pendingMaterial: jobCount("pending_material"), underMonitoring: jobCount("under_monitoring"),
-      tenantNotAvailable: stream(noShows, rows => rows?.length ?? "—", "…"), kivComplaints: count(kiv),
+      tenantNotAvailable: stream(noShows, rows => rows?.length ?? "—", "…"), kivComplaints: count(kiv), kivJobs: count(kivJobs),
       completionPhotos: count(photos), todayAppointments: count(appointments),
     }}/>;
   return <AdminDashboardFrame name={name} summary={metrics} monitoringFollowUp={children}
     tenantAlerts={stream(noShows, rows => rows && <TenantAlerts rows={rows}/>)}>
-    {stream(Promise.all([workload, waiting]), ([summary, checkout]) =>
-      !summary || checkout === null ? <p className="error" role="alert">Unable to load the jobs overview.</p>
-        : <JobsOverview jobs={{ ...summary.jobs, waiting_checkout: checkout }}/>)}
+    {stream(Promise.all([workload, waiting, kivJobs]), ([summary, checkout, held]) =>
+      !summary || checkout === null || held === null ? <p className="error" role="alert">Unable to load the jobs overview.</p>
+        : <JobsOverview jobs={{ ...summary.jobs, waiting_checkout: checkout, kiv: held ?? 0 }}/>)}
     {stream(complaints, result => result.error ? <p className="error" role="alert">Unable to load recent complaints.</p>
       : <RecentComplaints rows={(result.data ?? []) as unknown as AdminDashboardData["complaints"]}/>)}
     {stream(tasks, result => result.error ? <p className="error" role="alert">Unable to load today&apos;s tasks.</p>

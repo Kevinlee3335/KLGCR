@@ -93,3 +93,9 @@ it('holds future checkout repairs and requires an explicit checkout confirmation
  expect(screen.getByRole('button', {name:'Start repairs after Check-out'})).toBeInTheDocument();
  expect(screen.queryByText('Complete Job')).not.toBeInTheDocument();
 });
+
+it('does not expose any staff mutation while KIV, even with an active appointment', () => {
+ const {container} = render(<JobWorkflowActions jobId="job-id" status="kiv" hasActionableAppointment/>);
+ expect(container).toBeEmptyDOMElement();
+ expect(checkApproval).not.toHaveBeenCalled();
+});

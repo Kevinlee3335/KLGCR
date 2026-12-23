@@ -152,7 +152,7 @@ async function ComplaintFilters({ filters, blocks }: FilterContext) {
       {q.assigned && <input type="hidden" name="assigned" value={q.assigned} />}
       <input aria-label="Search complaints" name="search" defaultValue={q.search} placeholder="Search A421, B511, complaint, name…" />
       <select aria-label="Status" name="status" defaultValue={q.status || ""}>
-        <option value="">All statuses</option>{[...complaintStatuses, "deleted"].map((status) => <option key={status} value={status}>{complaintStatusLabel(status)}</option>)}
+        <option value="">All statuses</option>{[...complaintStatuses, "deleted"].map((status) => <option key={status} value={status}>{complaintStatusLabel(status)}</option>)}<option value="linked_kiv">KIV Jobs (linked)</option>
       </select>
       <Suspense fallback={<>
         {q.block && <input type="hidden" name="block" value={q.block}/>}
@@ -181,7 +181,7 @@ async function ComplaintResults({ supabase, filters, blocks, canDelete }: Filter
   const selectedStatuses = selectedComplaintStatuses(q);
   const statusesShownInMenu = selectedStatuses.length ? selectedStatuses : [...complaintStatuses];
   const sort = selectedComplaintSort(q);
-  let activeQuery = supabase.from("complaints").select("id,complaint_no,source,room_no,category,description,priority,status,submitted_at,block:blocks!block_id(code),assignee:profiles!assigned_to(full_name)");
+  let activeQuery = supabase.from("complaints").select("id,complaint_no,source,room_no,category,description,priority,status,submitted_at,block:blocks!block_id(code),assignee:profiles!assigned_to(full_name),jobs:maintenance_jobs!maintenance_jobs_complaint_id_fkey(status)"+(q.status==="linked_kiv"?",held_jobs:maintenance_jobs!maintenance_jobs_complaint_id_fkey!inner(status)":""));
   let deletedQuery = supabase.from("deleted_complaints").select("id,complaint_no,block_id,room_no,category,description,priority,submitted_at,deleted_at,deleted_by_name").order("deleted_at", { ascending: false }).order("id");
 
   if (isDeleted) {
@@ -192,6 +192,7 @@ async function ComplaintResults({ supabase, filters, blocks, canDelete }: Filter
     else if (q.search) deletedQuery = deletedQuery.or(`complaint_no.ilike.%${q.search}%,room_no.ilike.%${q.search}%,description.ilike.%${q.search}%`);
   } else {
     if (selectedStatuses.length) activeQuery = activeQuery.in("status", selectedStatuses);
+    else if (q.status === "linked_kiv") activeQuery = activeQuery.eq("held_jobs.status","kiv");
     if (q.needAppointment) activeQuery = activeQuery.eq("need_appointment", true);
     if (q.block === "external") activeQuery = activeQuery.is("block_id", null);
     else if (q.block) activeQuery = activeQuery.eq("block_id", q.block);
@@ -223,7 +224,7 @@ async function ComplaintResults({ supabase, filters, blocks, canDelete }: Filter
     const query = params.toString();
     return query ? `/admin/complaints?${query}` : "/admin/complaints";
   };
-  const sharedFilters: PreservedValue[] = [{ name: "search", value: q.search }, { name: "block", value: q.block }, { name: "category", value: q.category }, { name: "priority", value: q.priority }, { name: "source", value: q.source }, { name: "date", value: q.date }, { name: "assigned", value: q.assigned }, ...selectedStatuses.map((status) => ({ name: `status_${status}`, value: status }))];
+  const sharedFilters: PreservedValue[] = [{ name: "status", value: q.status==="linked_kiv"?q.status:undefined }, { name: "search", value: q.search }, { name: "block", value: q.block }, { name: "category", value: q.category }, { name: "priority", value: q.priority }, { name: "source", value: q.source }, { name: "date", value: q.date }, { name: "assigned", value: q.assigned }, ...selectedStatuses.map((status) => ({ name: `status_${status}`, value: status }))];
   const preservedExcept = (name: string) => sharedFilters.filter((item) => item.name !== name);
   const statusFilter = <StatusColumnFilter
     action="/admin/complaints"

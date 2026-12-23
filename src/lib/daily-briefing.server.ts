@@ -40,9 +40,9 @@ export async function loadDailyBriefing(profile:Profile):Promise<DailyBriefingDa
   if(isAdmin||viewer){
    const pending=await briefingRows<{id:string;block_id:number|null;room_no:string}>( (s,e)=>db.from('complaints').select('id,block_id,room_no').eq('status','new').order('id').range(s,e));
    const received=await count(db.from('complaints').select('id',head).gte('submitted_at',date+'T00:00:00+08:00').lt('submitted_at',new Date(Date.parse(date+'T00:00:00+08:00')+86400000).toISOString()));
-   return [{label:'Rooms awaiting complaint assignment',count:new Set(pending.map(roomKey)).size,href:'/admin/complaints?status=new',detail:'Includes earlier pending rooms · Each room counted once'},{label:'Today received complaints',count:received,href:'/admin/complaints',detail:'Includes complaints already completed today'}];
+   return [{label:'Rooms awaiting complaint assignment',count:new Set(pending.map(roomKey)).size,href:'/admin/complaints?status=new',detail:'Includes earlier pending rooms · Each room counted once'},{label:'Today received complaints',count:received,href:'/admin/complaints',detail:'Includes complaints already completed today'},{label:'KIV jobs · On hold',count:await count(db.from('maintenance_jobs').select('id',head).eq('status','kiv')),href:'/admin/jobs?status=kiv'}];
   }
-  const statuses=[['assigned','Pending Repair'],['in_progress','In Progress'],['pending_material','Pending Material'],['waiting_checkout','Waiting for check-out']] as const;
+  const statuses=[['assigned','Pending Repair'],['in_progress','In Progress'],['pending_material','Pending Material'],['waiting_checkout','Waiting for check-out'],['kiv','KIV · On Hold']] as const;
   const counts=await Promise.all(statuses.map(([status])=>count(db.from('maintenance_jobs').select('id',head).eq('assigned_to',profile.id).eq('status',status))));
   const monitoring=await count(db.from('maintenance_jobs').select('id',head).eq('assigned_to',profile.id).eq('status','under_monitoring').or(`monitoring_review_at.lt.${new Date(Date.parse(date+'T00:00:00+08:00')+86400000).toISOString()},monitoring_review_at.is.null`));
   return [...statuses.map(([status,label],i)=>({label,count:counts[i],href:'/staff/tasks?status='+status})),{label:'Monitoring review due',count:monitoring,href:'/staff/monitoring'}];

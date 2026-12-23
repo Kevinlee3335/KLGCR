@@ -9,7 +9,7 @@ export async function loadTenantNoShows(db: Awaited<ReturnType<typeof createClie
   const rows: Appointment[] = [];
   const query = db.from("appointments")
     .select("id,job_id,appointment_date,appointment_time,attended_at,no_show_remarks,attendee:profiles!appointments_attended_by_fkey(full_name),job:maintenance_jobs!appointments_job_id_fkey!inner(id,job_no,status,room_no,block:blocks!block_id(code),active_appointments:appointments!appointments_job_id_fkey(id))")
-    .eq("status", "no_show").not("job.status", "in", '("completed","cancelled")')
+    .eq("status", "no_show").not("job.status", "in", '("completed","cancelled","kiv")')
     .in("job.active_appointments.status", ["pending_confirmation", "confirmed"])
     .limit(1, { referencedTable: "job.active_appointments" })
     .order("attended_at", { ascending: false }).order("id");

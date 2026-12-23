@@ -191,7 +191,7 @@ async function ScheduledAppointments({ db, date }: { db: Database; date: string 
 async function MaintenanceSchedule({ db, date, isAdmin }: { db: Database; date: string; isAdmin: boolean }) {
   const { data: jobs, error } = await db.from("maintenance_jobs")
     .select("id,job_no,room_no,category,status,work_state,scheduled_for,complaint:complaints!complaint_id(room_access_permission),block:blocks!block_id(code),assignee:profiles!assigned_to(full_name)")
-    .not("status", "in", '("completed","cancelled")')
+    .not("status", "in", '("completed","cancelled","kiv")')
     .or(`scheduled_for.is.null,scheduled_for.eq.${date}`)
     .order("scheduled_for", { ascending: true, nullsFirst: false }).order("assigned_at", { ascending: true });
   if (error) return <p className="error">{error.message}</p>;

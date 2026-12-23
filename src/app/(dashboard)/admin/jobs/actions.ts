@@ -40,8 +40,9 @@ export async function saveJobAppointment(jobId: string, appointmentId: string | 
   });
   if (!parsed.success) redirect(destination(jobId, parsed.error.issues[0]?.message || "Invalid appointment"));
   const db = await createClient();
-  const { data: job, error: jobError } = await db.from("maintenance_jobs").select("complaint_id,assigned_to").eq("id", jobId).maybeSingle();
+  const { data: job, error: jobError } = await db.from("maintenance_jobs").select("complaint_id,assigned_to,status").eq("id", jobId).maybeSingle();
   if (jobError || !job) redirect(destination(jobId, jobError?.message || "Job not found"));
+  if (job.status === "kiv") redirect(destination(jobId, "Resume KIV before changing the appointment."));
   const values = { appointment_date: parsed.data.appointmentDate, appointment_time: parsed.data.appointmentTime,
     remarks: parsed.data.remarks || null, ...(parsed.data.status ? { status: parsed.data.status } : {}) };
   const result = appointmentId
@@ -79,7 +80,7 @@ export async function followUpMonitoringJob(jobId: string, data: FormData) {
 export async function superAdminUpdateJob(jobId:string,data:FormData) {
  await requireSuperAdmin();
  const parsed=z.object({
-  status:z.enum(["assigned","in_progress","pending_material","waiting_checkout","under_monitoring","completed","cancelled"]),
+  status:z.enum(["assigned","in_progress","pending_material","waiting_checkout","under_monitoring","completed","cancelled","kiv","resume_kiv"]),
   reason:z.string().trim().min(3).max(2000),
   checkoutDate:z.union([z.string().date("Choose a valid check-out date."),z.literal("")]),
   reviewDate:z.string().optional()
@@ -104,5 +105,10 @@ export async function superAdminUpdateJob(jobId:string,data:FormData) {
  if(error)redirect(`/admin/jobs/${jobId}?error=${encodeURIComponent(error.message)}`);
  for(const path of ["/admin","/admin/jobs",`/admin/jobs/${jobId}`,"/admin/complaints","/admin/super-admin","/staff","/staff/tasks","/staff/monitoring",`/staff/jobs/${jobId}`])
   revalidatePath(path);
+ if(status==="kiv"||status==="resume_kiv"){
+  revalidatePath("/admin/complaints/[id]", "page");
+  for(const path of ["/admin/daily-tasks","/admin/reports","/staff/complaints","/staff/appointments","/staff/material-request"]) revalidatePath(path);
+  revalidatePath("/utmspace", "layout");
+ }
  redirect(`/admin/jobs/${jobId}?superAdminUpdated=1`);
 }

@@ -1,6 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { DirectPageLink } from "@/components/direct-page-link";
 import { JobCheckoutNotice } from "@/components/job-checkout-notice";
+import { JobKivNotice } from "@/components/job-kiv-notice";
 import { notFound } from "next/navigation";
 import { AppShell } from "@/components/app-shell";
 import { JobWorkflowActions } from "@/components/job-workflow-actions";
@@ -19,7 +20,7 @@ const successMessages: Record<string, string> = { started: "Job started successf
 export default async function StaffJob({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ error?: string; success?: string; from?: string }> }) {
   const profile = await requireRole(["maintenance_staff"]); const { id } = await params; const query = await searchParams; const supabase = await createClient();
   const [{ data, error: jobError }, { data: materialRequests }, { followUps, error: followUpError }] = await Promise.all([
-    supabase.from("maintenance_jobs").select("id,job_no,room_no,category,description,priority,status,assigned_to,assigned_at,updated_at,started_at,completed_at,action_taken,monitoring_note,monitoring_started_at,monitoring_review_at,pending_material_note,checkout_date,checkout_note,block:blocks!maintenance_jobs_block_id_fkey(id,code),complaint:complaints!maintenance_jobs_complaint_id_fkey(id,complaint_no,complainant_name,complainant_contact,reporter_name,reporter_phone,availability_date,availability_time,room_access_permission)").eq("id", id).single(),
+    supabase.from("maintenance_jobs").select("id,job_no,room_no,category,description,priority,status,assigned_to,assigned_at,updated_at,started_at,completed_at,action_taken,monitoring_note,monitoring_started_at,monitoring_review_at,pending_material_note,checkout_date,checkout_note,kiv_note,kiv_started_at,kiv_previous_status,block:blocks!maintenance_jobs_block_id_fkey(id,code),complaint:complaints!maintenance_jobs_complaint_id_fkey(id,complaint_no,complainant_name,complainant_contact,reporter_name,reporter_phone,availability_date,availability_time,room_access_permission)").eq("id", id).single(),
     supabase.from("material_requests").select("id,request_no,status,created_at,items:material_request_items(requested_qty,issued_qty,item:inventory_items(item_code,description,unit))").eq("job_id", id).order("created_at", { ascending: false }),
     getAdminFollowUps(supabase, id),
   ]);
@@ -43,6 +44,7 @@ export default async function StaffJob({ params, searchParams }: { params: Promi
   }
   return <AppShell profile={profile} title="Job Detail"><p><DirectPageLink className="text-link" href={returnTo}>← Back to list</DirectPageLink></p><div className="section-head"><div><p className="eyebrow">{job.job_no}</p><h2>Block {job.block?.code || "External Area"} · {job.room_no}</h2><p className="subtle">Assigned {formatDate(job.assigned_at)}{isAssignedToViewer ? " · Assigned to you" : " · Assigned to another maintenance staff (view only)"}</p></div><div className="actions"><PriorityBadge value={job.priority}/><StatusBadge value={job.status}/></div></div>{query.error && <p className="error">{query.error}</p>}{success && <p className="success">{success}</p>}
     {job.status === "waiting_checkout" && <JobCheckoutNotice date={job.checkout_date} note={job.checkout_note}/>}
+    {job.status === "kiv" && <JobKivNotice note={job.kiv_note} startedAt={job.kiv_started_at} previousStatus={job.kiv_previous_status}/>}
     {(followUps.length > 0 || followUpError) && <section className="panel" aria-labelledby="admin-follow-up-heading" style={{ marginBottom: 18 }}>
       <h3 id="admin-follow-up-heading">Admin Follow-up</h3>
       {followUpError && <p className="error" role="alert">Unable to load Admin follow-up remarks. Please refresh.</p>}

@@ -51,6 +51,20 @@ it("extends overall summary and keeps inventory reports separate",async()=>{
  expect(inventory.whatsapp_text).toContain('Inventory Report');expect(inventory.whatsapp_text).not.toContain('DAILY TASKS');
  expect((await db.query("select count(*)::int n from materialized_dates")).rows[0]).toEqual({n:3});
 });
+it("patches legacy scheduled reports to show held jobs separately without counting them as scheduled", async()=>{
+ await db.exec(readFileSync("supabase/migrations/20261223074503_job_kiv_reports.sql","utf8"));
+ await db.query("insert into maintenance_jobs(id,job_no,block_id,room_no,category,status,scheduled_for,assigned_at,assigned_to,work_state) values('held','HELD-1',1,'A102','Door','kiv',$1,now(),'staff','kiv')",[today]);
+ await db.query("select generate_automatic_report('morning_tasks')");
+ const report=(await db.query<{payload:Record<string,number>,whatsapp_text:string}>("select payload,whatsapp_text from report_snapshots where report_type='morning_tasks' and block_group='AB'")).rows.at(-1)!;
+ expect(report.payload).toMatchObject({kiv:1,scheduled_today:0});
+ expect(report.whatsapp_text).toContain("KIV JOBS ON HOLD");
+ expect(report.whatsapp_text).toContain("HELD-1");
+ expect(report.whatsapp_text.match(/HELD-1/g)).toHaveLength(1);
+ await db.query("select generate_overall_daily_summary()");
+ const overall=(await db.query<{payload:Record<string,number>}>("select payload from report_snapshots where report_type='daily_summary' and block_group='ALL'")).rows.at(-1)!;
+ expect(overall.payload).toMatchObject({kiv:1,scheduled_today:0});
+ await db.exec("delete from maintenance_jobs where id='held'");
+});
 it("also supports the shared-writer installation used by current repository migrations",async()=>{
  const source=readFileSync("supabase/migrations/20260929120000_fix_review_items_3_4_5_6.sql","utf8");
  const writer=source.match(/create or replace function public.write_daily_report[\s\S]*?end \$\$;/)![0];
@@ -59,6 +73,7 @@ it("also supports the shared-writer installation used by current repository migr
  await db.exec(`create or replace function public.generate_automatic_report(p_type public.report_type) returns void language sql as $$select public.write_daily_report(p_type,'ALL')$$;
  create or replace function public.generate_overall_daily_summary() returns void language sql as $$select public.write_daily_report('daily_summary','ALL')$$;`);
  await db.exec(readFileSync("supabase/migrations/20261014081400_daily_task_scheduled_report_sections.sql","utf8"));
+ await db.exec(readFileSync("supabase/migrations/20261223074503_job_kiv_reports.sql","utf8"));
  for(const type of ['morning_tasks','daily_summary']){
   await db.query("select generate_automatic_report($1::report_type)",[type]);
   const reports=await db.query<{whatsapp_text:string}>("select whatsapp_text from report_snapshots where report_type=$1::report_type and block_group='ALL'",[type]);

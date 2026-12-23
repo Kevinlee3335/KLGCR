@@ -77,6 +77,8 @@ function materialDetails(request: MaterialRequestRow, quantity: "requested_qty" 
 }
 
 function transitionAction(row: JobHistoryRow, priorMonitoring: boolean) {
+  if (row.new_status === "kiv") return "KIV / On Hold";
+  if (row.previous_status === "kiv") return `Resume Work / ${row.new_status === "waiting_checkout" ? "Waiting for Check-out" : row.new_status.replaceAll("_", " ").replace(/\b\w/g, letter => letter.toUpperCase())}`;
   if (row.new_status === "in_progress") return row.previous_status === "pending_material" ? "Resume Work / In Progress" : "Start Job / In Progress";
   if (row.new_status === "waiting_checkout") return "Waiting for Check-out / Repair after Check-out";
   if (row.new_status === "pending_material") return "Pending Material";

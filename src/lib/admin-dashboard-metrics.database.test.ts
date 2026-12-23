@@ -57,6 +57,16 @@ beforeAll(async () => {
       create policy visible_rows on ${table} for select to authenticated using (visible);`);
   }
   await db.exec(readFileSync(`${dir}/${file}`, "utf8"));
+  await db.exec(`
+    alter table blocks add column code text default 'A';
+    alter table complaints add column id int generated always as identity;
+    alter table complaints add column assigned_at timestamptz;
+    alter table maintenance_jobs add column id int generated always as identity;
+    alter table maintenance_jobs add column complaint_id int;
+    alter table maintenance_jobs add column assigned_at timestamptz;
+    insert into maintenance_jobs(status,scheduled_for,completed_at,visible) values ('kiv','2026-12-14',null,true),('kiv','2026-12-14',null,false);
+  `);
+  await db.exec(readFileSync(`${dir}/20261223074502_job_kiv_dashboard.sql`, "utf8"));
 }, 30_000);
 
 afterAll(async () => { await db.close(); });
@@ -69,7 +79,7 @@ it.each(["admin", "management_viewer"])("uses the Malaysia day and all visible r
     today_tasks: 3, completed_today: 1, completion_photos: 3,
     assigned: 1, in_progress: 1, pending_material: 1, under_monitoring: 1,
     completed: 4, waiting_checkout: 1, today_appointments: 1,
-    out_of_stock: 2, near_reorder: 1002,
+    out_of_stock: 2, near_reorder: 1002, kiv_jobs: 1,
   }]);
 });
 

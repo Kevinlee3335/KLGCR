@@ -20,7 +20,7 @@ export function unresolvedTenantNoShows(rows: TenantNoShowNotification[], active
   const seenJobs = new Set<string>();
 
   return rows.filter((row) => {
-    if (!row.job || ["completed", "cancelled"].includes(row.job.status)) return false;
+    if (!row.job || ["completed", "cancelled", "kiv"].includes(row.job.status)) return false;
     if (rescheduledJobs.has(row.job_id) || seenJobs.has(row.job_id)) return false;
     seenJobs.add(row.job_id);
     return true;
