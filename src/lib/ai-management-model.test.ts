@@ -18,3 +18,14 @@ it('meters valid provider response, validates evidence and does not claim succes
  expect(parseManagementAdvice(text.replace('["mail"]','["invented"]'),args.findings)).toBeNull();
 });
 it('retains an unknown hold after provider timeout',async()=>{vi.mocked(fetch).mockRejectedValue(Error('timeout'));mocks.finish.mockResolvedValue(false);expect(await analyseManagementRole(db,args)).toEqual({status:'failed',text:null});expect(mocks.finish).toHaveBeenCalledWith(db,{ok:true,id:'reserved'},{prompt:0,output:0,total:0,state:'failed'});});
+
+it('states the parser limits to the model and fails safely if an oversized recommendation list is returned',async()=>{
+ const tooMany=JSON.stringify({assessment:'Investigate the confirmed incident.',evidenceKeys:['mail'],recommendedChecks:Array.from({length:6},(_,i)=>`Check ${i+1}`),limitations:'Cause unverified.'});
+ vi.mocked(fetch).mockResolvedValue(new Response(JSON.stringify({usageMetadata:{promptTokenCount:100,totalTokenCount:120},candidates:[{content:{parts:[{text:tooMany}]}}]}),{status:200}));
+ expect(await analyseManagementRole(db,args)).toEqual({status:'failed',text:null});
+ const request=JSON.parse(String(vi.mocked(fetch).mock.calls[0][1]?.body));
+ expect(request.systemInstruction.parts[0].text).toContain('at most 5 nonempty strings');
+ expect(request.systemInstruction.parts[0].text).toContain('combine related checks');
+ expect(mocks.finish).toHaveBeenCalledWith(db,{ok:true,id:'reserved'},{prompt:100,output:20,total:120,state:'failed'});
+ expect(parseManagementAdvice(tooMany,args.findings)).toBeNull();
+});
