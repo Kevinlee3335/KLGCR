@@ -45,7 +45,7 @@
     },
     {
       "path": "/api/cron/ai-management",
-      "schedule": "*/15 * * * *"
+      "schedule": "*/30 * * * *"
     }
   ]
 }

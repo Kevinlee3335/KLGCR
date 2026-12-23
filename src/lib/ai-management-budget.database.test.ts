@@ -1,5 +1,6 @@
 // @vitest-environment node
 import {PGlite} from "@electric-sql/pglite";
+import {PDFDocument} from 'pdf-lib';
 import {readFileSync} from "node:fs";
 import {expect,it} from "vitest";
 import type {ManagementBudgetReservation,ManagementBudgetUsage} from "./ai-management-budget";
@@ -55,4 +56,39 @@ it("isolates two-agent accounting, denies other roles, preserves unknown holds, 
   expect(await usage()).toMatchObject({reviewRequired:true,availableMyr:0});
   expect(await reserve("it","after-overflow")).toMatchObject({ok:false,reason:"review_required"});
  }finally{await db.close();}
+},30000);
+
+it('applies the nine-agent migration to PostgreSQL, preserves old accounting, and denies public archive access',async()=>{
+ const db=new PGlite();
+ try{
+  await db.exec('create role anon;create role authenticated;create role service_role;create schema klgcr_ai;create table klgcr_ai.budget(id int, reserved_myr numeric);insert into klgcr_ai.budget values(1,40);');
+  for(const m of ['20261223082503_ai_management_monitoring','20261223082504_ai_monthly_management_budget','20261223090000_ai_management_nine_agents_reports'])await db.exec(readFileSync('supabase/migrations/'+m+'.sql','utf8'));
+  const roles=['manager','it','maintenance','housekeeping','finance','inventory','purchasing','safety','contractor'];
+  for(const role of ['anon','authenticated','service_role'])for(const permission of ['SELECT','INSERT','UPDATE','DELETE']){
+   const p=await db.query<{v:boolean}>("select has_table_privilege($1,'public.ai_management_period_reports',$2) v",[role,permission]);
+   expect(p.rows[0].v).toBe(role==='service_role'&&['SELECT','INSERT'].includes(permission));
+  }
+  await db.exec(`create table public.billing_preview_runs(id uuid primary key,kind text,snapshot jsonb);
+    create table public.billing_run_approvals(run_id uuid);
+    create table public.billing_payment_allocations(run_id uuid,line_index int,amount numeric);
+    insert into public.billing_preview_runs values('00000000-0000-0000-0000-000000000001','rental','{"lines":[{"amount":150},{"amount":50}]}'),('00000000-0000-0000-0000-000000000002','utility','{"lines":[{"amount":25}]}');
+    insert into public.billing_run_approvals select id from public.billing_preview_runs;
+    insert into public.billing_payment_allocations values('00000000-0000-0000-0000-000000000001',0,100);
+  `);
+  await db.exec('set role service_role');
+  expect((await db.query('select public.klgcr_ai_management_invoice_balances() v')).rows).toEqual([{v:{rentalBilled:200,rentalOutstanding:100,utilityBilled:25,utilityOutstanding:25}}]);
+  for(const role of roles){
+   const r=await db.query<{v:ManagementBudgetReservation}>('select klgcr_ai_monthly_reserve($1,$2) v',[role,'test-'+role]);
+   expect(r.rows[0].v).toMatchObject({ok:true});
+  }
+  const pdf=await PDFDocument.create();pdf.addPage();const bytes=Buffer.from(await pdf.save()).toString('base64');
+  const sql="insert into public.ai_management_period_reports(kind,period_start,period_end,generated_at,data,pdf_base64,private_pdf_base64) values('daily','2026-12-22','2026-12-23',now(),'{}',$1,$1)";
+  await db.query(sql,[bytes]);
+  await expect(db.query(sql,[bytes])).rejects.toThrow(/duplicate key/);
+  await expect(db.query("update public.ai_management_period_reports set data='{}'")).rejects.toThrow(/permission denied/);
+  const extra=await db.query<{v:ManagementBudgetReservation}>("select klgcr_ai_monthly_reserve('manager','extra') v");expect(extra.rows[0].v).toEqual({ok:false,reason:'rate_limited'});
+  const usage=await db.query<{v:ManagementBudgetUsage}>('select klgcr_ai_monthly_usage() v');
+  expect(Object.keys(usage.rows[0].v.byFeature).sort()).toEqual(roles.sort());expect(usage.rows[0].v.requests).toBe(9);
+  await db.exec('reset role');expect((await db.query('select reserved_myr::int from klgcr_ai.budget')).rows).toEqual([{reserved_myr:40}]);
+ }finally{await db.close()}
 },30000);

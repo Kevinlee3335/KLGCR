@@ -1,76 +1,99 @@
 import {createAdminClient} from '@/lib/supabase/admin';
 import {collectManagementFindings,type ManagementFinding} from '@/lib/ai-management-findings';
+import {collectSpecialistFindings} from '@/lib/ai-management-specialists';
+import {managementRoles,businessRoles,type ManagementRole} from '@/lib/ai-management-roles';
 import {analyseManagementRole,type ManagementModelStatus} from '@/lib/ai-management-model';
 import {safeStoredFindings,unavailableFinding} from '@/lib/ai-management-store';
+import {archiveDueManagementReports} from '@/lib/ai-management-period-reports';
 
-export const CHECK_INTERVAL_MINUTES=15;
+export const CHECK_INTERVAL_MINUTES=30;
 type DB=ReturnType<typeof createAdminClient>;
 type PreviousCheck={findings:unknown}|null;
 
 export function monitoringSlot(now:Date){
-  return new Date(Math.floor(now.getTime()/(CHECK_INTERVAL_MINUTES*60000))*CHECK_INTERVAL_MINUTES*60000).toISOString();
+ return new Date(Math.floor(now.getTime()/(CHECK_INTERVAL_MINUTES*60000))*CHECK_INTERVAL_MINUTES*60000).toISOString();
 }
 export function malaysiaAnalysisSlot(now:Date) {
-  const parts=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Kuala_Lumpur',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).formatToParts(now);
-  const get=(type:string)=>parts.find(p=>p.type===type)?.value||'';
-  return {day:`${get('year')}-${get('month')}-${get('day')}`,minute:Number(get('hour'))*60+Number(get('minute'))};
+ const parts=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Kuala_Lumpur',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).formatToParts(now);
+ const get=(type:string)=>parts.find(p=>p.type===type)?.value||'';
+ return {day:`${get('year')}-${get('month')}-${get('day')}`,minute:Number(get('hour'))*60+Number(get('minute'))};
 }
-export function analysisKeys(now:Date, findings:ManagementFinding[], previous:PreviousCheck):string[] {
-  const local=malaysiaAnalysisSlot(now);
-  const previousCritical=new Set(previous?safeStoredFindings(previous.findings).filter(x=>(x.severity==='critical'||x.severity==='warning')).map(x=>x.key):[]);
-  const newCritical=findings.some(f=>(f.severity==='critical'||f.severity==='warning')&&!previousCritical.has(f.key));
-  // At most one daily analysis + one new warning/critical-incident review per MYT date.
-  // If the first daily report and incident coincide, the report covers both.
-  if(newCritical && local.minute<9*60+45) return [`${local.day}:incident`];
-  if(newCritical && local.minute>=9*60+45) return [`${local.day}:daily`,`${local.day}:incident`];
-  return local.minute>=9*60+45?[`${local.day}:daily`]:[];
+export function assignBusinessRole(f:ManagementFinding):ManagementFinding {
+ if(f.agent!=='manager')return f;
+ if(f.key.startsWith('payment-evidence-')||f.key.startsWith('invoice-dispatch-'))return {...f,agent:'finance',detail:f.severity==='info'?f.detail:'Delivery completion requires Admin verification in the original workflow. No additional delivery is initiated.'};
+ if(f.key==='monitoring-due'||f.key==='operational-workload')return {...f,agent:'maintenance'};
+ if(f.key==='checkout-workload')return {...f,agent:'housekeeping'};
+ return f;
 }
-
-async function analyseForCheck(db:DB,keys:string[],slot:string,findings:ManagementFinding[],checkedAt:string) {
-  for(const key of keys) {
-    const claim=await db.from('ai_management_analyses').insert({analysis_key:key,check_slot:slot,status:'running'});
-    if(claim.error?.code==='23505') continue;
-    if(claim.error) return false;
-    let status:ManagementModelStatus='failed', itText:string|null=null, managerText:string|null=null;
-    try {
-      const itFindings=findings.filter(f=>f.agent==='it');
-      const needsIT=itFindings.some(f=>f.severity==='critical'||f.severity==='warning'||f.severity==='unknown');
-      if(needsIT) {
-        const it=await analyseManagementRole(db,{role:'it',requestKey:'ai-management:'+key+':it',findings:itFindings,checkedAt});
-        status=it.status; itText=it.text;
-      } else { status='ready'; }
-      // Normal deterministic checks never pay for an IT model response.
-      // A provider or ledger failure stops further chargeable calls in this slot.
-      if(status==='ready') {
-        const manager=await analyseManagementRole(db,{role:'manager',requestKey:'ai-management:'+key+':manager',findings,checkedAt,itAdvice:itText});
-        status=manager.status;managerText=manager.text;
-      }
-    } catch { status='failed'; }
-    const result=await db.from('ai_management_analyses').update({status,analysis_at:new Date().toISOString(),it_text:itText,manager_text:managerText}).eq('analysis_key',key).eq('status','running');
-    return !result.error;
-  }
-  return true;
+type Candidate={role:ManagementRole;key:string;findings:ManagementFinding[]};
+const exceptional=(f:ManagementFinding)=>f.severity==='critical'||f.severity==='warning'||f.severity==='unknown';
+export function analysisCandidates(now:Date,findings:ManagementFinding[],previous:PreviousCheck):Candidate[]{
+ const {day,minute}=malaysiaAnalysisSlot(now);
+ const prior=new Set(previous?safeStoredFindings(previous.findings).filter(exceptional).map(f=>f.agent+':'+f.key+':'+f.severity):[]);
+ const newException=(f:ManagementFinding)=>exceptional(f)&&!prior.has(f.agent+':'+f.key+':'+f.severity);
+ const business=findings.filter(f=>businessRoles.some(role=>role===f.agent));
+ // Daily manager review at 10:00 slot; every specialist is checked every 30 minutes but
+ // provider calls only on a new exception, or daily carry-over review of unresolved issues.
+ const candidates:Candidate[]=[];
+ for(const role of managementRoles){
+  const own=role==='manager'?business:findings.filter(f=>f.agent===role);
+  if(!own.length)continue;
+  const incident=own.some(newException);
+  const daily=minute>=600&&(role==='manager'||own.some(exceptional));
+  // A daily response can include a new exception; do not duplicate it in the same check.
+  if(daily)candidates.push({role,key:day+':daily:'+role,findings:own});
+  if(incident)candidates.push({role,key:day+':incident:'+role,findings:own});
+ }
+ return candidates;
+}
+export function analysisKeys(now:Date,findings:ManagementFinding[],previous:PreviousCheck):string[]{return analysisCandidates(now,findings,previous).map(c=>c.key);}
+async function analyseForCheck(db:DB,candidates:Candidate[],slot:string,checkedAt:string){
+ // One call per role per check. If a daily claim already exists, new incident can be claimed.
+ // Sequential bounded requests (max 12s each); stop further calls on a provider/ledger failure.
+ const grouped=managementRoles.map(role=>candidates.filter(c=>c.role===role)).filter(group=>group.length);
+ // Reserve one candidate for each role at a time, then bounded parallel batches of three.
+ for(let i=0;i<grouped.length;i+=3){
+  const outcomes=await Promise.all(grouped.slice(i,i+3).map(async group=>{
+   for(const {role,key,findings} of group){
+    const claim=await db.from('ai_management_analyses').insert({analysis_key:key,check_slot:slot,status:'running',agent:role});
+    if(claim.error?.code==='23505')continue;
+    if(claim.error)return 'db-error';
+    let status:ManagementModelStatus='failed',text:string|null=null;
+    try{const decision=await analyseManagementRole(db,{role,requestKey:'ai-management:'+key,findings,checkedAt});status=decision.status;text=decision.text;}catch{/* evidence retained */}
+    const result=await db.from('ai_management_analyses').update({status,analysis_at:new Date().toISOString(),role_text:text}).eq('analysis_key',key).eq('status','running');
+    return result.error?'db-error':status;
+   }
+   return 'existing';
+  }));
+  if(outcomes.includes('db-error'))return false;
+  if(outcomes.some(s=>s==='budget-blocked'||s==='failed'||s==='not-configured'))break;
+ }
+ return true;
 }
 
 export async function runManagementCheck(db:DB,now=new Date()):Promise<{ok:boolean;duplicate?:boolean}> {
-  const slot=monitoringSlot(now);
-  // Unique claim means retrying a scheduler invocation cannot duplicate an AI
-  // request, change completed records or execute a business flow.
-  const claimed=await db.from('ai_management_checks').insert({slot,status:'running',started_at:now.toISOString()});
-  if(claimed.error?.code==='23505') return {ok:true,duplicate:true};
-  if(claimed.error) return {ok:false};
-  let findings:ManagementFinding[], status:'complete'|'failed'='complete';
-  let previous:PreviousCheck=null;
-  try {
-    const p=await db.from('ai_management_checks').select('findings').eq('status','complete').lt('slot',slot).order('slot',{ascending:false}).limit(1).maybeSingle();
-    if(!p.error) previous=p.data;
-    findings=safeStoredFindings(await collectManagementFindings(db,now));
-  } catch {
-    findings=[unavailableFinding];status='failed';
-  }
-  const checkedAt=new Date().toISOString();
-  const completed=await db.from('ai_management_checks').update({status,findings,checked_at:checkedAt}).eq('slot',slot).eq('status','running');
-  if(completed.error||status==='failed')return {ok:false};
-  // Persistence comes first: an AI outage must never hide actual operational evidence.
-  return {ok:await analyseForCheck(db,analysisKeys(now,findings,previous),slot,findings,checkedAt)};
+ const slot=monitoringSlot(now);
+ const claimed=await db.from('ai_management_checks').insert({slot,status:'running',started_at:now.toISOString()});
+ if(claimed.error?.code==='23505')return {ok:true,duplicate:true};
+ if(claimed.error)return {ok:false};
+ let findings:ManagementFinding[],status:'complete'|'failed'='complete',previous:PreviousCheck=null;
+ try{
+  const p=await db.from('ai_management_checks').select('findings').eq('status','complete').lt('slot',slot).order('slot',{ascending:false}).limit(1).maybeSingle();
+  if(!p.error)previous=p.data;
+  const [core,specialists]=await Promise.all([collectManagementFindings(db,now),collectSpecialistFindings(db,now)]);
+  const technical=core.filter(f=>(f.key.startsWith('payment-evidence-')||f.key.startsWith('invoice-dispatch-'))&&f.severity!=='info').map(f=>({...f,agent:'it' as const,key:'technical-'+f.key}));
+  findings=safeStoredFindings([...core.map(assignBusinessRole),...technical,...specialists]);
+ }catch{findings=[unavailableFinding];status='failed';}
+ const checkedAt=new Date().toISOString();
+ const saved=await db.from('ai_management_checks').update({status,findings,checked_at:checkedAt}).eq('slot',slot).eq('status','running');
+ if(saved.error||status==='failed')return {ok:false};
+ // Reports are deterministic, archived before any optional model call.
+ const archived=await archiveDueManagementReports(db,now,findings).catch(()=>false);
+ if(!archived){
+  const reportFinding:ManagementFinding={key:"report-archive-unavailable",agent:"it",severity:"warning",title:"Report archive incomplete",detail:"One or more due report archives could not be confirmed. Review the scheduled check; existing immutable reports are not overwritten."};
+  findings=[...findings,reportFinding];
+  await db.from("ai_management_checks").update({findings}).eq("slot",slot).eq("status","complete");
+ }
+ const analysed=await analyseForCheck(db,analysisCandidates(now,findings,previous),slot,checkedAt);
+ return {ok:archived&&analysed};
 }

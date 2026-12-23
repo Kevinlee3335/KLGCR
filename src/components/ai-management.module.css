@@ -58,3 +58,10 @@
 .indicator:hover,.indicator:focus-visible{background:#f8edcf;outline:2px solid var(--gold-dark);outline-offset:1px}
 @media(max-width:900px){.agents{grid-template-columns:minmax(0,1fr)}.heading{align-items:stretch;flex-direction:column;gap:16px}.check{align-self:flex-start}}
 @media(max-width:540px){.page{gap:12px}.heading{padding:18px}.heading p{font-size:13px}.summary{gap:6px}.summary>div{padding:11px 9px;flex-direction:column;align-items:flex-start;gap:5px}.summary dt{font-size:12px}.summary dd{font-size:21px}.agentHeader{padding:15px}.finding{padding:14px}.findingHeading{flex-wrap:wrap;gap:7px}.analysisHeader{padding:16px;flex-wrap:wrap}.analysisDate{margin-left:16px;margin-right:16px}.analysisText{padding:12px 16px 16px}.budget{padding:16px}.budgetValues{grid-template-columns:minmax(0,1fr);gap:6px}.budgetValues div{display:flex;align-items:center;justify-content:space-between;gap:8px}.budgetValues dd{margin:0;font-size:16px}.indicator{gap:9px;padding:10px}.indicatorLink{font-size:0;gap:0}.indicatorLink svg{width:20px;height:20px}}
+
+.report{border-top:1px solid #d8d5cb;padding:12px 0;min-width:0}
+.report summary{cursor:pointer;line-height:1.5}
+.reportLinks{display:flex;flex-wrap:wrap;gap:14px;margin:10px 0}
+.reportTable{overflow:auto;max-width:100%}
+.reportTable table{border-collapse:collapse;width:100%;font-size:.85rem}
+.reportTable td,.reportTable th{padding:8px;text-align:left;border-bottom:1px solid #d8d5cb;vertical-align:top}

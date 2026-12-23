@@ -1,8 +1,9 @@
 import {z} from "zod";
+import {managementRoles,type ManagementRole} from "./ai-management-roles";
 import type {createAdminClient} from "./supabase/admin";
 
 type BudgetClient=Pick<ReturnType<typeof createAdminClient>,"rpc">;
-export type ManagementBudgetFeature="manager"|"it";
+export type ManagementBudgetFeature=ManagementRole;
 const reasonSchema=z.enum(["budget_exhausted","duplicate","rate_limited","daily_limit","unavailable","disabled","access_denied","invalid","review_required"]);
 export type ManagementBudgetBlockedReason=z.infer<typeof reasonSchema>;
 const money=z.number().finite().nonnegative();
@@ -17,7 +18,7 @@ const featureUsage=z.object({heldMyr:money,estimatedMyr:money,requests:counter,t
 const usageSchema=z.object({
  month,budgetMyr:z.literal(15),heldMyr:money,estimatedMyr:money,availableMyr:money.max(15),
  requests:counter,tokens:counter,reviewRequired:z.boolean(),
- byFeature:z.object({manager:featureUsage,it:featureUsage}),
+ byFeature:z.record(z.enum(managementRoles),featureUsage).refine(r=>managementRoles.every(role=>r[role]!==undefined), "Missing role accounting"),
 });
 export type ManagementBudgetUsage=z.infer<typeof usageSchema>;
 

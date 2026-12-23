@@ -1,6 +1,7 @@
 import { AlertTriangle, ArrowRight, BrainCircuit, Clock3, ShieldCheck, Wrench } from "lucide-react";
 import type { ManagementFinding } from "@/lib/ai-management-findings";
 import type { loadManagementDashboard } from "@/lib/ai-management-store";
+import { managementRoles, businessRoles, roleLabels, roleDescriptions, type ManagementRole } from "@/lib/ai-management-roles";
 import styles from "./ai-management.module.css";
 
 export type AIManagementData = Awaited<ReturnType<typeof loadManagementDashboard>>;
@@ -68,16 +69,16 @@ function findingCounts(findings: ManagementFinding[]) {
 }
 
 function FindingsPanel({ findings, agent, available }: {
-  findings: ManagementFinding[]; agent: "it" | "manager"; available: boolean;
+  findings: ManagementFinding[]; agent: ManagementRole; available: boolean;
 }) {
   const it = agent === "it", Icon = it ? Wrench : BrainCircuit;
   const rows = findings.filter(item => item.agent === agent).sort(findingSort);
-  const title = it ? "AI IT Engineer" : "AI General Manager";
+  const title = roleLabels[agent];
   return <section className={styles.agent} aria-labelledby={agent + "-agent-heading"}>
     <header className={styles.agentHeader}>
       <span className={styles.agentIcon}><Icon size={22} aria-hidden="true"/></span>
       <div><h3 id={agent + "-agent-heading"}>{title}</h3>
-        <p>{it ? "System execution and operational reliability" : "Cross-module anomalies and management priorities"}</p>
+        <p>{roleDescriptions[agent]}</p>
       </div>
     </header>
     {rows.length ? <ul className={styles.findings}>{rows.map(item => {
@@ -127,7 +128,7 @@ function rm(value: number) {
 function BudgetPanel({ budget }: { budget?: AIManagementData["budget"] }) {
   return <section className={styles.budget} aria-labelledby="ai-budget-heading">
     <h3 id="ai-budget-heading"><ShieldCheck size={20} aria-hidden="true"/> AI spending control</h3>
-    <p>Super Admin only · Malaysia calendar month</p>
+    <p>Kevin only · Malaysia calendar month</p>
     {budget ? <>
       <p className={styles.budgetMonth}>Period: {budget.month}</p>
       <dl className={styles.budgetValues}>
@@ -138,11 +139,39 @@ function BudgetPanel({ budget }: { budget?: AIManagementData["budget"] }) {
       <p className={styles.budgetMonth}>{budget.enabled ? "Internal accounting enabled" : "Internal accounting not enabled"}</p>
       {budget.reviewRequired && <p className={styles.alert} role="alert">New AI requests are blocked pending billing review.</p>}
       <dl className={styles.budgetValues}>
-        <div><dt>AI General Manager estimate</dt><dd>{rm(budget.byFeature.manager.estimatedMyr)}</dd></div>
-        <div><dt>AI IT Engineer estimate</dt><dd>{rm(budget.byFeature.it.estimatedMyr)}</dd></div>
+        {managementRoles.map(role=><div key={role}><dt>{roleLabels[role]} estimate</dt><dd>{rm(budget.byFeature[role]?.estimatedMyr ?? NaN)}</dd></div>)}
       </dl>
-      <p className={styles.budgetNote}>Internal estimated API usage accounting for these two agents only, not a separate provider invoice. The system does not automatically purchase credits when the limit is reached.</p>
+      <p className={styles.budgetNote}>Internal estimated API usage accounting for these nine agents only, not a separate provider invoice. The system does not automatically purchase credits when the limit is reached.</p>
     </> : <p className={styles.empty}>Budget details unavailable. Do not assume the allowance is active or that usage is zero.</p>}
+  </section>;
+}
+
+function PeriodReports({data,privateAccess}:{data:AIManagementData|null;privateAccess:boolean}){
+  const reports=data?.reports??[],page=data?.reportsPage??1;
+  const value=(n:number|null,unit:string)=>n===null?'Unverified':unit==='MYR'?rm(n):String(n);
+  return <section className={styles.analysis} aria-labelledby="period-reports-heading">
+    <h3 id="period-reports-heading">Daily, Weekly &amp; Monthly Reports</h3>
+    <p>Saved reports · Daily 9:30 AM · Monday 9:30 AM · First day of month 9:30 AM (MYT)</p>
+    {!reports.length&&<p className={styles.empty}>No archived report available on this page.</p>}
+    {reports.map(r=><details key={r.id} className={styles.report}>
+      <summary><strong>{r.kind[0].toUpperCase()+r.kind.slice(1)} Report</strong> · {r.period_start} to {r.period_end} (exclusive)</summary>
+      <p>Generated: {timestamp(r.generated_at) ?? 'Unverified'}</p>
+      <div className={styles.reportLinks}>
+        <a className={styles.evidence} href={'/api/ai-management/reports/'+r.id}>Download PDF</a>
+        {privateAccess&&<a className={styles.evidence} href={'/api/ai-management/reports/'+r.id+'?private=1'}>Kevin only: technical appendix PDF</a>}
+      </div>
+      <p>Previous comparison: {r.data.priorStart} to {r.period_start} (exclusive)</p>
+      <div className={styles.reportTable}><table><thead><tr><th>Metric</th><th>Current</th><th>Previous</th></tr></thead><tbody>
+      {r.data.metrics.map(m=><tr key={m.label}><td>{m.label}</td><td>{value(m.value,m.unit)}</td><td>{value(m.previous,m.unit)}</td></tr>)}
+      </tbody></table></div>
+      <h4>Current observations</h4>
+      {r.data.observations.filter(o=>businessRoles.some(role=>roleLabels[role]===o.department)).map((o,i)=><p key={i}><strong>{o.department}: {o.title} ({o.severity})</strong><br/>{o.detail}</p>)}
+      {r.data.notes.map(n=><p key={n} className={styles.budgetNote}>{n}</p>)}
+    </details>)}
+    <div className={styles.reportLinks}>
+      {page>1&&<a className={styles.evidence} href={'?reportsPage='+(page-1)}>Previous page</a>}
+      {data?.hasMoreReports&&<a className={styles.evidence} href={'?reportsPage='+(page+1)}>Older reports</a>}
+    </div>
   </section>;
 }
 
@@ -152,7 +181,7 @@ export function AIManagementDashboard({ data, isSuperAdmin, now = new Date() }: 
   const latest = data?.latest ?? null;
   const state = managementSnapshotState(latest, now);
   const checkedAt = timestamp(latest?.checkedAt);
-  const findings = latest?.findings ?? [];
+  const findings = (latest?.findings ?? []).filter(f=>isSuperAdmin||f.agent!=="it");
   const counts = findingCounts(findings);
   const valid = state !== "unavailable";
   const hasEvidence = valid && findings.length > 0;
@@ -175,11 +204,14 @@ export function AIManagementDashboard({ data, isSuperAdmin, now = new Date() }: 
       <div className={styles.unknownCount}><dt>Unverified</dt><dd>{counts.unknown}</dd></div>
     </dl>}
     <div className={styles.agents}>
-      <FindingsPanel agent="it" findings={valid ? findings : []} available={valid}/>
-      <FindingsPanel agent="manager" findings={valid ? findings : []} available={valid}/>
+      {(isSuperAdmin?managementRoles:businessRoles).map(agent=><FindingsPanel key={agent} agent={agent} findings={valid ? findings : []} available={valid}/>)}
     </div>
-    <AnalysisPanel latest={valid ? latest : null} now={now}/>
-    {isSuperAdmin && <BudgetPanel budget={data?.budget}/>}
+    <AnalysisPanel latest={valid && latest ? {...latest,analysisStatus:!isSuperAdmin&&latest.analysisStatus!=="ready"?"not-run":latest.analysisStatus} : null} now={now}/>
+    <PeriodReports data={data} privateAccess={isSuperAdmin}/>
+    {isSuperAdmin && <>
+      <section className={styles.analysis}><h3>Private model execution status</h3>{data?.privateModelStatuses?.length ? data.privateModelStatuses.map(x=><p key={x.role}>{roleLabels[x.role]} · {x.status} · {timestamp(x.at)??'Unverified'}</p>):<p>No model execution records available.</p>}</section>
+      <BudgetPanel budget={data?.budget}/>
+    </>}
   </div>;
 }
 
@@ -188,7 +220,7 @@ export function AIManagementIndicator({ data, loading = false, now = new Date() 
   data: AIManagementData | null; loading?: boolean; now?: Date;
 }) {
   const state = managementSnapshotState(data?.latest ?? null, now);
-  const findings = data?.latest?.findings ?? [];
+  const findings = (data?.latest?.findings ?? []).filter(f=>f.agent!=="it");
   const counts = findingCounts(findings);
   const countsLabel = `${counts.critical} critical · ${counts.warning} ${counts.warning === 1 ? "warning" : "warnings"} · ${counts.unknown} unverified`;
   let label = "Monitoring report unavailable";

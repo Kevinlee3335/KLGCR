@@ -23,8 +23,17 @@ const report: AIManagementData = {
 };
 
 describe("AI Management shared read-only report", () => {
-  it("groups IT and Manager evidence and exposes only internal record links", () => {
-    render(<AIManagementDashboard data={report} now={now} isSuperAdmin={false}/>);
+  it("never displays technical findings or fee values to a normal admin",()=>{
+    render(<AIManagementDashboard data={{...report,latest:{...report.latest!,analysisStatus:'budget-blocked',analysis:null}}} now={now} isSuperAdmin={false}/>);
+    expect(screen.queryByRole('region',{name:'AI IT Engineer'})).not.toBeInTheDocument();
+    expect(screen.queryByText('Scheduled mail check overdue')).not.toBeInTheDocument();
+    expect(screen.queryByText(/spending limit/)).not.toBeInTheDocument();
+    expect(screen.queryByText('RM 15.00')).not.toBeInTheDocument();
+    expect(screen.getByRole('region',{name:'AI Safety'})).toBeVisible();
+    expect(screen.getByText('Daily, Weekly & Monthly Reports')).toBeVisible();
+  });
+  it("groups IT and Manager evidence for Kevin and exposes only internal record links", () => {
+    render(<AIManagementDashboard data={report} now={now} isSuperAdmin/>);
     const itPanel = screen.getByRole("region", { name: "AI IT Engineer" });
     const manager = screen.getByRole("region", { name: "AI General Manager" });
     expect(within(itPanel).getByText("Scheduled mail check overdue")).toBeVisible();
@@ -35,8 +44,8 @@ describe("AI Management shared read-only report", () => {
     expect(within(manager).getByRole("link")).toHaveAttribute("href", "/admin/billing");
     expect(screen.getByText(/Review recorded failures/)).toBeVisible();
     expect(screen.getByText(/Analysis as of/)).toHaveTextContent("MYT");
-    expect(screen.queryByText("RM 15.00")).not.toBeInTheDocument();
-    expect(screen.queryByText("RM 3.19")).not.toBeInTheDocument();
+    expect(screen.getByText("RM 15.00")).toBeVisible();
+    expect(screen.getByText("RM 3.19")).toBeVisible();
   });
 
   it("shows budget data solely in the super-admin panel and labels internal accounting", () => {
@@ -74,7 +83,7 @@ describe("AI Management shared read-only report", () => {
     ["not-run", /AI analysis has not been recorded/],
   ] as const)("shows %s without hiding actual findings or claiming model success", (analysisStatus, expected) => {
     render(<AIManagementDashboard data={{ latest: { ...report.latest!, analysisStatus, analysis: null } }}
-      now={now} isSuperAdmin={false}/>);
+      now={now} isSuperAdmin/>);
     expect(screen.getByText(expected)).toBeVisible();
     expect(screen.getByText("Scheduled mail check overdue")).toBeVisible();
     expect(screen.getByText("Analysis unavailable")).toBeVisible();
@@ -101,14 +110,14 @@ describe("AI Management Dashboard indicator", () => {
     render(<AIManagementIndicator data={report} now={now}/>);
     const link = screen.getByRole("link", { name: /AI Management/ });
     expect(link).toHaveAttribute("href", "/admin/ai-management");
-    expect(link).toHaveTextContent("1 critical · 1 warning · 1 unverified");
+    expect(link).toHaveTextContent("0 critical · 1 warning · 0 unverified");
     expect(link).not.toHaveTextContent("Scheduled mail check overdue");
     expect(link).not.toHaveTextContent("RM 15.00");
   });
 
   it("warns about an out-of-date check without hiding the last recorded issues", () => {
     render(<AIManagementIndicator data={report} now={new Date("2026-12-23T07:41:00Z")}/>);
-    expect(screen.getByRole("link", { name: /AI Management/ })).toHaveTextContent("Latest check is stale · Last check: 1 critical · 1 warning · 1 unverified");
+    expect(screen.getByRole("link", { name: /AI Management/ })).toHaveTextContent("Latest check is stale · Last check: 0 critical · 1 warning · 0 unverified");
   });
 
   it("distinguishes loading, unavailable and missing records", () => {

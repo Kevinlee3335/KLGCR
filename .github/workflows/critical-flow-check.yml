@@ -67,6 +67,9 @@ jobs:
             src/lib/ai-management-findings.test.ts \
             src/lib/ai-management-model.test.ts \
             src/lib/ai-management-runner.test.ts \
+            src/lib/ai-management-period-reports.test.ts \
+            src/lib/ai-management-store.test.ts \
+            'src/app/api/ai-management/reports/[id]/route.test.ts' \
             src/app/api/cron/ai-management/route.test.ts \
             src/components/ai-management.test.tsx \
             src/components/app-shell.test.tsx \

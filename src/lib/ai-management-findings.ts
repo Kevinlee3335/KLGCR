@@ -4,11 +4,12 @@ import {z} from 'zod';
 import {daySchema, defaultBillingConfig, malaysiaClock, monthSchema} from './billing-preview';
 import {automaticRentalDecision} from './rental-automation';
 import {PAYMENT_MAIL_HEARTBEAT_MS} from './payment-mail/rules';
+import type {ManagementRole} from './ai-management-roles';
 import type {createAdminClient} from './supabase/admin';
 
 export type ManagementFinding = {
   key:string;
-  agent:'it'|'manager';
+  agent:ManagementRole;
   severity:'critical'|'warning'|'info'|'unknown';
   title:string;
   detail:string;
