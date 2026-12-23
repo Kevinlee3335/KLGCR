@@ -9,8 +9,8 @@ it("isolates two-agent accounting, denies other roles, preserves unknown holds, 
   await db.exec(`create role anon;create role authenticated;create role service_role;
     create schema klgcr_ai;create table klgcr_ai.budget(id int, reserved_myr numeric);insert into klgcr_ai.budget values(1,40);
     set timezone='America/Los_Angeles';`);
-  await db.exec(readFileSync("supabase/migrations/20261223081736_ai_management_monitoring.sql","utf8"));
-  await db.exec(readFileSync("supabase/migrations/20261223081737_ai_monthly_management_budget.sql","utf8"));
+  await db.exec(readFileSync("supabase/migrations/20261223082503_ai_management_monitoring.sql","utf8"));
+  await db.exec(readFileSync("supabase/migrations/20261223082504_ai_monthly_management_budget.sql","utf8"));
   const reserve=async(feature:string,key:string,actor:string|null=null)=>(await db.query<{v:ManagementBudgetReservation}>(
    "select klgcr_ai_monthly_reserve($1,$2,$3) v",[feature,key,actor])).rows[0].v;
   const usage=async()=>(await db.query<{v:ManagementBudgetUsage}>("select klgcr_ai_monthly_usage() v")).rows[0].v;
