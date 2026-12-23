@@ -105,7 +105,7 @@ async function JobsWorkspace({ filters: input }: { filters: Filters }) {
   if (filters.scope === "today-active") query = query.eq("scheduled_for", today).in("status", ["assigned", "in_progress", "pending_material", "under_monitoring", "waiting_checkout"]);
   if (filters.scope === "completed-today") query = query.eq("status", "completed").gte("completed_at", `${today}T00:00:00+08:00`).lt("completed_at", `${today}T23:59:59.999+08:00`);
   if (filters.scope === "completion-photos") query = query.eq("status", "completed").gte("completed_at", "2026-09-27T00:00:00+08:00");
-  if (filters.scope === "outstanding") query = query.in("status", ["assigned", "in_progress", "pending_material", "under_monitoring", "waiting_checkout"]);
+  if (filters.scope === "outstanding") query = query.in("status", ["assigned", "in_progress", "pending_material", "under_monitoring", "waiting_checkout", "kiv"]);
   if (filters.block === "external") query = query.is("block_id", null);
   else if (filters.block) query = query.eq("block_id", filters.block);
   if (filters.staff === "unassigned") query = query.is("assigned_to", null);

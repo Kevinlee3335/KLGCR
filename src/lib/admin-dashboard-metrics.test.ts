@@ -39,6 +39,7 @@ it("falls back to independent live metrics on an older schema and isolates a fai
     expect((await metrics.totals)?.completed_today).toEqual(1);
     expect((await metrics.workload)?.inventory).toEqual({ outOfStock: 7, nearReorder: 8 });
     expect(await metrics.waiting).toEqual(2);
+    expect(await metrics.kivJobs).toEqual(2);
     expect(await metrics.kiv).toEqual(2);
     expect(await metrics.photos).toEqual(2);
   } finally { release.resolve(); }
@@ -53,6 +54,6 @@ it("falls back to independent live metrics on an older schema and isolates a fai
 it.each([200, 401, 403])("does not retry empty or restricted results (%s)", async status => {
   const fetch = vi.fn(async () => Response.json(status === 200 ? [] : { code: "42501" }, { status }));
   const metrics = loadAdminDashboardMetrics(client(fetch), "2026-12-14");
-  expect(await Promise.all(Object.values(metrics))).toEqual(Array(7).fill(null));
+  expect(await Promise.all(Object.values(metrics))).toEqual(Array(8).fill(null));
   expect(fetch).toHaveBeenCalledTimes(1);
 });

@@ -29,9 +29,9 @@ describe("role dashboards", () => {
 
   it("shows live admin overview with navigable cards", () => {
     render(<Dashboard kind="admin" name="KLG Admin" monitoringFollowUp={<section data-testid="monitoring-slot">Monitoring Follow-up</section>} data={{
-      kpis: { tenantNotAvailable: 0, newComplaints: 2, todayJobs: 3, inProgress: 4, pendingMaterial: 1, underMonitoring: 2, completedToday: 5, completionPhotos: 5 },
+      kpis: { tenantNotAvailable: 0, newComplaints: 2, todayJobs: 3, inProgress: 4, pendingMaterial: 1, underMonitoring: 2, completedToday: 5, completionPhotos: 5, kivJobs: 1 },
       complaintIntake: { date: "2026-10-15", total: 10, dispatched: 8, completed: 6, under_monitoring: 1, pending_material: 1, in_progress: 0, assigned: 0, unassigned: 2, rejected: 0, cancelled: 0 },
-      jobs: { assigned: 3, in_progress: 4, pending_material: 1, under_monitoring: 2, completed: 5, waiting_checkout: 2 },
+      jobs: { assigned: 3, in_progress: 4, pending_material: 1, under_monitoring: 2, completed: 5, waiting_checkout: 2, kiv: 1 },
       complaints: [], tasks: [], tenantNoShows: [], inventory: { outOfStock: 1, nearReorder: 2 },
     }}/>)
     expect(screen.getByRole("link", { name: /New complaints/i })).toHaveAttribute("href", "/admin/complaints?status=new");
@@ -45,7 +45,9 @@ describe("role dashboards", () => {
     expect(intake).toHaveAttribute("href", "/admin/complaints?summaryFrom=2026-10-15&summaryTo=2026-10-15");
     expect(screen.queryByRole("region", { name: "Complaints received today" })).not.toBeInTheDocument();
     expect(screen.getByText("Waiting for Check-out")).toBeInTheDocument();
-    expect(screen.getByText("17")).toBeInTheDocument();
+    expect(screen.getByRole("link", {name:/KIV Jobs/})).toHaveAttribute("href","/admin/jobs?status=kiv");
+    expect(screen.getByRole("link", {name:/KIV Jobs/})).toHaveTextContent("1");
+    expect(screen.getByText("18")).toBeInTheDocument();
   });
 
   it("shows team report visibility on staff mobile dashboard", () => {

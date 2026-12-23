@@ -6,6 +6,11 @@ describe("complaint report summary", () => {
     expect(summarize([{id:"held",block_id:1,room_no:"407",status:"kiv"}],[],[]))
       .toMatchObject({total:1,kiv:1,pending:0,completed:0,completedRooms:0});
   });
+  it("distinguishes held jobs from active or completed sibling jobs", () => {
+    const complaints=[{id:"a",block_id:1,room_no:"101",status:"assigned"},{id:"b",block_id:1,room_no:"102",status:"assigned"}];
+    const jobs=[{id:"1",complaint_id:"a",status:"kiv"},{id:"2",complaint_id:"a",status:"completed"},{id:"3",complaint_id:"b",status:"kiv"},{id:"4",complaint_id:"b",status:"pending_material"}];
+    expect(summarize(complaints,jobs,[{job_id:"1",status:"no_show",created_at:"2026-12-23T00:00:00Z"}])).toMatchObject({total:2,kiv:1,pendingMaterial:1,completed:0,tenantUnavailable:0});
+  });
   it("counts a room once and completes a report only when all its defects are done", () => {
     const complaints = [
       { id: "a", block_id: 1, room_no: "201", status: "assigned" },

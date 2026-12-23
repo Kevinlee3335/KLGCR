@@ -59,6 +59,25 @@ jobs:
       - run: npm ci
       - name: Check TypeScript
         run: npm run typecheck
+      - name: Check KIV maintenance hold, resume, audit and existing workflows
+        run: |
+          npm test -- --maxWorkers=2 --testTimeout=120000 \
+            src/lib/job-kiv.database.test.ts \
+            src/lib/complaint-kiv.database.test.ts \
+            src/lib/job-checkout.database.test.ts \
+            src/lib/job-activity.test.ts \
+            src/lib/complaint-summary.test.ts \
+            src/components/super-admin-job-form.test.tsx \
+            src/components/job-workflow-actions.test.tsx \
+            'src/app/(dashboard)/admin/jobs/actions.test.ts' \
+            'src/app/(dashboard)/admin/jobs/page.test.tsx' \
+            'src/app/(dashboard)/admin/jobs/[id]/page.test.tsx' \
+            'src/app/(dashboard)/staff/jobs/[id]/page.test.tsx' \
+            src/lib/reporting-daily-tasks.test.ts \
+            src/lib/admin-dashboard-metrics.test.ts \
+            src/lib/admin-dashboard-metrics.database.test.ts \
+            src/lib/daily-task-reports.database.test.ts \
+            src/components/dashboard.test.tsx
       - name: Check Daily Briefing access, counts and once-per-day display
         run: npm test -- --maxWorkers=2 src/lib/daily-briefing.test.ts src/lib/daily-briefing.server.test.ts src/lib/checkout-outstanding.server.test.ts src/components/checkout-outstanding.test.tsx src/lib/daily-briefing.database.test.ts src/components/daily-briefing.test.tsx src/app/api/daily-briefing/route.test.ts src/lib/document-review.test.ts
       - name: Check rental, approvals, email, supplier PDFs and membership

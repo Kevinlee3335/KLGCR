@@ -68,4 +68,15 @@ describe("Staff Job Detail", () => {
     expect(history.eq).toHaveBeenCalledWith("job_id", job.id);
     expect(history.like).toHaveBeenCalledWith("note", "Admin follow-up: %");
   });
+  it("displays the hold reason to assigned staff without a Request Material button", async () => {
+    queries.set("maintenance_jobs",query({data:{...job,status:"kiv",assigned_to:"staff-id",kiv_note:"Waiting for management approval",kiv_started_at:"2026-12-23T07:40:00Z",kiv_previous_status:"pending_material"},error:null}));
+    const html=renderToStaticMarkup(await StaffJob({params:Promise.resolve({id:job.id}),searchParams:Promise.resolve({})}));
+    expect(html).toContain("KIV – On Hold");
+    expect(html).toContain("Waiting for management approval");
+    expect(html).toContain("Pending Material");
+    expect(html).not.toContain("Request Material");
+    expect(html).toContain("Reporter Information");
+    expect(queries.get("maintenance_jobs")?.select.mock.calls[0][0]).toContain("kiv_note,kiv_started_at,kiv_previous_status");
+  });
+
 });

@@ -131,7 +131,7 @@ it("returns only the actual exact-record complaint/job status chronology under t
         (15,3,'under_monitoring','under_monitoring','PRIVATE_NOTE',2,now()-interval '1 day 11 hours');
 
     `);
-    for(const migration of ["20261215070002_utmspace_operational_views","20261215075148_utmspace_activity","20261215075825_utmspace_activity_level_wing","20261215083000_utmspace_defect_detail","20261215090000_utmspace_defect_timeline","20261216035000_utmspace_google_form_scope","20261216035001_utmspace_timeline_staff_name","20261216035002_utmspace_defect_timeline_staff"])
+    for(const migration of ["20261215070002_utmspace_operational_views","20261215075148_utmspace_activity","20261215075825_utmspace_activity_level_wing","20261215083000_utmspace_defect_detail","20261215090000_utmspace_defect_timeline","20261216035000_utmspace_google_form_scope","20261216035001_utmspace_timeline_staff_name","20261216035002_utmspace_defect_timeline_staff","20261223074504_job_kiv_utmspace"])
       await db.exec(readFileSync(`supabase/migrations/${migration}.sql`,"utf8"));
     const exactHistory=(await db.query<{status:string,timestamp:Date}>("select new_status status,created_at timestamp from job_status_history where job_id=1 and new_status<>'PRIVATE_STATUS' order by created_at,id")).rows;
     const fallbackTimes=(await db.query<{assigned_at:Date,started_at:Date,monitoring_started_at:Date,completed_at:Date}>("select assigned_at,started_at,monitoring_started_at,completed_at from maintenance_jobs where id=3")).rows[0];
@@ -258,6 +258,15 @@ it("returns only the actual exact-record complaint/job status chronology under t
     await expect(db.query("select * from complaint_activity")).rejects.toThrow(/permission denied/);
     await expect(db.query("select * from job_status_history")).rejects.toThrow(/permission denied/);
     await expect(db.query("select * from job_assignment_history")).rejects.toThrow(/permission denied/);
+    await db.exec(`reset role;
+      update maintenance_jobs set status='kiv' where id=2;
+      insert into job_status_history values(90,2,'pending_material','kiv','PRIVATE_NOTE',2,now());
+      set role authenticated;set test.viewer='active'`);
+    const held = await read("job","KLGCR-JOB-2026-0412","maintenance_jobs");
+    expect(held).toMatchObject({current_status:"kiv"});
+    expect(held!.events).toEqual(expect.arrayContaining([expect.objectContaining({event:"job_status_changed",status:"kiv"})]));
+    expect(JSON.stringify(held)).not.toContain("PRIVATE_NOTE");
+    expect(await read("job","KLGCR-JOB-2026-0412","pending_material")).toBeNull();
     for(const state of ["inactive","deleted","legacy","admin"]) {
       await db.exec(`set test.viewer='${state}'`);
       await expect(read("job","KLGCR-JOB-2026-0410","maintenance_jobs")).rejects.toThrow(/viewer access required/);

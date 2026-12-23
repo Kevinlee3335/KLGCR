@@ -48,7 +48,7 @@ export default async function StaffPage() {
   const today = malaysiaDate();
   const counts = readJobCounts(supabase, profile.id);
   const blocks = profile.blocks?.map((block) => `Block ${block.code}`).join(" & ");
-  const statuses = ["assigned", "in_progress", "pending_material", "completed"];
+  const statuses = ["assigned", "in_progress", "pending_material", "completed", "kiv"];
   const values = statuses.map(status => <Suspense key={status} fallback="—"><Count counts={counts} status={status}/></Suspense>);
   return <AppShell profile={profile} title="My Dashboard">
     <Dashboard kind="staff" name={profile.full_name} blocks={blocks} values={values} hrefs={statuses.map(status => `/staff/tasks?status=${status}`)}/>
@@ -69,7 +69,7 @@ async function readJobCounts(db: Database, staffId: string) {
   const counts = new Map<string, number>();
   for (let offset = 0; ; offset += 1000) {
     const { data, error } = await db.from("maintenance_jobs").select("status").eq("assigned_to", staffId)
-      .in("status", ["assigned", "in_progress", "pending_material", "completed", "waiting_checkout"]).order("id").range(offset, offset + 999);
+      .in("status", ["assigned", "in_progress", "pending_material", "completed", "waiting_checkout", "kiv"]).order("id").range(offset, offset + 999);
     if (error) return null;
     for (const {status} of data) counts.set(status, (counts.get(status) ?? 0) + 1);
     if (data.length < 1000) return counts;

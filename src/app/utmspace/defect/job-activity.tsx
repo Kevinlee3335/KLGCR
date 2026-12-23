@@ -18,13 +18,15 @@ function projectedJobActivity(events: readonly UtmspaceStatusTimelineEvent[],kin
       if(action==="In Progress") {
         // Match Admin's wording only when the projected chronology proves the
         // preceding work state. An isolated active event remains In Progress.
-        if(previousStatus==="Pending Material") action="Resume Work / In Progress";
+        if(previousStatus==="Pending Material" || previousStatus==="KIV") action="Resume Work / In Progress";
         else if(previousStatus==="Job Assigned" || previousStatus==="Assigned") action="Start Job / In Progress";
       }
+      if(event.label==="KIV") action="KIV / On Hold";
       if(action==="Waiting for Check-out") action="Waiting for Check-out / Repair after Check-out";
       if(action==="Under Monitoring Updated" || (action==="Under Monitoring" && previousStatus==="Under Monitoring")) action="Monitoring Update";
       const state=event.label.replace(/ Updated$/,"");
-      if(["Job Assigned","Assigned","In Progress","Pending Material","Waiting for Check-out","Under Monitoring","Completed","Cancelled"].includes(state)) previousStatus=state;
+      if(previousStatus==="KIV" && ["Assigned","Pending Material","Under Monitoring","Waiting for Check-out"].includes(state)) action=`Resume Work / ${state}`;
+      if(["Job Assigned","Assigned","In Progress","Pending Material","Waiting for Check-out","Under Monitoring","KIV","Completed","Cancelled"].includes(state)) previousStatus=state;
     }
     const actor=checkedUtmspaceTimelineName(event.actor_name);
     const assigned=checkedUtmspaceTimelineName(event.assigned_to_name);

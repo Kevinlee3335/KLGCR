@@ -169,4 +169,16 @@ describe("Admin Job Detail", () => {
     for(const photo of photos)expect(html).toContain(`href="https://evidence.example/${photo.storage_path}"`);
   });
 
+  it("displays the real KIV reason and previous status without transfer or appointment updates", async () => {
+    queries.set("maintenance_jobs",query({data:{...job,status:"kiv",kiv_note:"Waiting for management approval",kiv_started_at:"2026-12-23T07:40:00Z",kiv_previous_status:"pending_material"},error:null}));
+    const html=renderToStaticMarkup(await AdminJobDetail({params:Promise.resolve({id:job.id})}));
+    expect(html).toContain("KIV – On Hold");
+    expect(html).toContain("Waiting for management approval");
+    expect(html).toContain("Pending Material");
+    expect(html).not.toContain("Transfer task");
+    expect(html).not.toContain("Add Appointment");
+    expect(html).toContain("Job Activity Timeline");
+    expect(queries.get("maintenance_jobs")?.select.mock.calls[0][0]).toContain("kiv_note,kiv_started_at,kiv_previous_status");
+  });
+
 });
