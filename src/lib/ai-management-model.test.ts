@@ -1,0 +1,20 @@
+import {afterEach,beforeEach,expect,it,vi} from 'vitest';
+const mocks=vi.hoisted(()=>({reserve:vi.fn(),finish:vi.fn(),enabled:vi.fn()}));
+vi.mock('@/lib/ai-management-budget',()=>({monthlyManagementBudgetEnabled:mocks.enabled,reserveManagementBudget:mocks.reserve,settleManagementBudget:mocks.finish}));
+import {analyseManagementRole,parseManagementAdvice} from './ai-management-model';
+const db={} as Parameters<typeof analyseManagementRole>[0];
+const args={role:'it' as const,requestKey:'daily',checkedAt:'2026-12-23T01:30:00Z',findings:[{key:'mail',agent:'it' as const,severity:'warning' as const,title:'Mail',detail:'Recorded error'}]};
+const text=JSON.stringify({assessment:'Review the recorded error.',evidenceKeys:['mail'],recommendedChecks:['Review heartbeat.'],limitations:'Cause unverified.'});
+beforeEach(()=>{vi.resetAllMocks();vi.stubEnv('KLGCR_AI_MANAGEMENT_MODEL_ENABLED','true');vi.stubEnv('GEMINI_API_KEY','fake-test-key');mocks.enabled.mockReturnValue(true);mocks.reserve.mockResolvedValue({ok:true,id:'reserved'});mocks.finish.mockResolvedValue(true);vi.stubGlobal('fetch',vi.fn().mockResolvedValue(new Response(JSON.stringify({usageMetadata:{promptTokenCount:100,totalTokenCount:120},candidates:[{content:{parts:[{text}]}}]}),{status:200})));});
+afterEach(()=>{vi.unstubAllEnvs();vi.unstubAllGlobals();});
+it('never accesses provider when disabled or ledger refuses spending',async()=>{
+ vi.stubEnv('KLGCR_AI_MANAGEMENT_MODEL_ENABLED','false');expect((await analyseManagementRole(db,args)).status).toBe('not-configured');
+ vi.stubEnv('KLGCR_AI_MANAGEMENT_MODEL_ENABLED','true');mocks.reserve.mockResolvedValue({ok:false,reason:'budget_exhausted'});
+ expect((await analyseManagementRole(db,args)).status).toBe('budget-blocked');expect(fetch).not.toHaveBeenCalled();
+});
+it('meters valid provider response, validates evidence and does not claim success when settlement fails',async()=>{
+ expect(await analyseManagementRole(db,args)).toMatchObject({status:'ready',text:expect.stringContaining('Evidence: mail')});
+ expect(mocks.finish).toHaveBeenCalledWith(db,{ok:true,id:'reserved'},{prompt:100,output:20,total:120,state:'completed'});
+ expect(parseManagementAdvice(text.replace('["mail"]','["invented"]'),args.findings)).toBeNull();
+});
+it('retains an unknown hold after provider timeout',async()=>{vi.mocked(fetch).mockRejectedValue(Error('timeout'));mocks.finish.mockResolvedValue(false);expect(await analyseManagementRole(db,args)).toEqual({status:'failed',text:null});expect(mocks.finish).toHaveBeenCalledWith(db,{ok:true,id:'reserved'},{prompt:0,output:0,total:0,state:'failed'});});

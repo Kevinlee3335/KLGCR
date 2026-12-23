@@ -1,5 +1,7 @@
 import {renderDashboardMailCard} from "@/components/dashboard-mail-cards";
 import type {MailCardKey} from "@/lib/incoming-mail-events";
+import { AIManagementIndicator } from "@/components/ai-management";
+import { loadManagementDashboard } from "@/lib/ai-management-store";
 import { CheckoutDefectFollowUp } from "@/components/checkout-defect-follow-up";
 import { Suspense, type ReactNode } from "react";
 import { AppShell } from "@/components/app-shell";
@@ -165,6 +167,13 @@ function DashboardContent({ db, name, children }: { db: DashboardClient; name: s
   </AdminDashboardFrame>;
 }
 
+async function ManagementIndicator() {
+  // The dashboard only reads the last stored report; it never runs a model or new check.
+  // This isolated Suspense boundary cannot delay the existing dashboard data.
+  const data = await loadManagementDashboard(false).catch(() => null);
+  return <AIManagementIndicator data={data}/>;
+}
+
 export default async function AdminPage() {
   const profile = await requireRole(["admin", "management_viewer"]);
   const supabase = await createClient();
@@ -176,6 +185,7 @@ export default async function AdminPage() {
 
   const card = (key: MailCardKey) => <DashboardMailCard name={key}>{renderDashboardMailCard(key, profile.id)}</DashboardMailCard>;
   const content = <>
+    {isAdmin && <Suspense fallback={<AIManagementIndicator data={null} loading/>}><ManagementIndicator/></Suspense>}
     {isAdmin && <IncomingMailFollowUp userId={profile.id}/>}
     {isPoApprover && <Suspense fallback={null}><PurchaseOrderFollowUp supabase={supabase}/></Suspense>}
     {flexReviewer(profile) && !isFlexPreview() && <Suspense fallback={null}><FlexInspectionFollowUp userId={profile.id}/></Suspense>}

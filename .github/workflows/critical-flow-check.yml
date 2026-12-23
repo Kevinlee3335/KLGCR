@@ -59,6 +59,19 @@ jobs:
       - run: npm ci
       - name: Check TypeScript
         run: npm run typecheck
+      - name: Check AI management monitoring, isolated budget and advisory-only workflow
+        run: |
+          npm test -- --maxWorkers=2 --testTimeout=120000 \
+            src/lib/ai-management-budget.database.test.ts \
+            src/lib/ai-management-budget.test.ts \
+            src/lib/ai-management-findings.test.ts \
+            src/lib/ai-management-model.test.ts \
+            src/lib/ai-management-runner.test.ts \
+            src/app/api/cron/ai-management/route.test.ts \
+            src/components/ai-management.test.tsx \
+            src/components/app-shell.test.tsx \
+            'src/app/(dashboard)/admin/operations-pages.test.tsx' \
+            'src/app/(dashboard)/admin/ai-management/page.test.tsx'
       - name: Check KIV maintenance hold, resume, audit and existing workflows
         run: |
           npm test -- --maxWorkers=2 --testTimeout=120000 \

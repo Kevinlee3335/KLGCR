@@ -10,7 +10,7 @@ import { NotificationBell } from "./notification-bell";
 import { MobileNavigationDrawer } from "./shell-navigation";
 import type { Profile } from "@/lib/types";
 import { roleLabel } from "@/lib/types";
-import { Bell, Boxes, CalendarDays, ChevronRight, ClipboardCheck, DoorOpen, FileBarChart, FileText, FolderOpen, Gauge, PackageOpen, Settings, ShieldAlert, Users, Wrench, type LucideIcon } from "lucide-react";
+import { Bell, Boxes, BrainCircuit, CalendarDays, ChevronRight, ClipboardCheck, DoorOpen, FileBarChart, FileText, FolderOpen, Gauge, PackageOpen, Settings, ShieldAlert, Users, Wrench, type LucideIcon } from "lucide-react";
 
 const adminNav = [
   ["Dashboard", "/admin", Gauge], ["New Complaints", "/admin/complaints", ShieldAlert],
@@ -19,7 +19,7 @@ const adminNav = [
   ["Waste Collection", "/admin/waste-collection", ClipboardCheck],
   ["Material Requests", "/admin/material-requests", PackageOpen], ["Inventory", "/admin/inventory", Boxes],
   ["Documents", "/documents", FolderOpen], ["Reports", "/admin/reports", FileBarChart], ["Cert & Servicing", complianceListPaths.certificate_license, ClipboardCheck], ["Notifications", "/admin/notifications", Bell],
-  ["Users", "/admin/users", Users], ["Settings", "/admin/settings", Settings],
+  ["Users", "/admin/users", Users], ["Settings", "/admin/settings", Settings], ["AI Management", "/admin/ai-management", BrainCircuit],
 ] as const;
 const cleanerNav = [["Dashboard", "/staff"], ["Daily Tasks", "/staff/daily-tasks"], ["Check-out Rooms", "/staff/checkouts"], ["New Complaint", "/staff/complaints/new"], ["My Reports", "/staff/complaints"], ["Calendar", "/staff/calendar"], ["Office Inventory", "/office-inventory"]] as const;
 const staffNav = [
@@ -66,13 +66,13 @@ const adminNavGroups: AdminNavGroup[] = [
       ...adminNav.filter(([label]) => ["Documents", "Reports", "Cert & Servicing"].includes(label)),
       ["TM Unifi Invoices", "/admin/unifi-invoices", FileText],
     ] },
-    { label: "System", Icon: Settings, links: adminNav.filter(([label]) => ["Notifications", "Users", "Settings"].includes(label)) },
+    { label: "System", Icon: Settings, links: adminNav.filter(([label]) => ["Notifications", "Users", "Settings", "AI Management"].includes(label)) },
 ];
 
 function AdminNavigation({ mobile = false, currentTitle, superAdmin = false, isAdmin = false }: { mobile?: boolean; currentTitle: string; superAdmin?: boolean; isAdmin?: boolean }) {
   const active = (label: string) => currentTitle === label || (label === "New Complaints" && currentTitle === "Complaint Detail");
   const renderGroup = ({ label, Icon, links }: AdminNavGroup) => {
-    const visibleLinks = links.filter(([item]) => isAdmin || (item !== "TM Unifi Invoices" && item !== FLEX_INSPECTION_TITLE));
+    const visibleLinks = links.filter(([item]) => isAdmin || (item !== "TM Unifi Invoices" && item !== FLEX_INSPECTION_TITLE && item !== "AI Management"));
     const groupClass = `admin-nav-group${visibleLinks.some(([item]) => active(item)) ? " is-active" : ""}`;
     const heading = <><Icon size={18}/><span>{label}</span><ChevronRight className="admin-nav-chevron" size={16}/></>;
     const submenu = <div className="admin-nav-group-links">{visibleLinks.map(([item, href, LinkIcon, linkLabel]) =>

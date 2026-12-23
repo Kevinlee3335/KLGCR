@@ -42,7 +42,7 @@ const documentLinks = [
   ["Cert & Servicing", "/admin/cert-servicing/certificates"],
   ["TM Unifi Invoices", "/admin/unifi-invoices"],
 ];
-const systemLinks = [["Notifications", "/admin/notifications"], ["Users", "/admin/users"], ["Settings", "/admin/settings"]];
+const systemLinks = [["Notifications", "/admin/notifications"], ["Users", "/admin/users"], ["Settings", "/admin/settings"], ["AI Management", "/admin/ai-management"]];
 const submenuLinks = [...workLinks, ...dailyLinks, ...inventoryLinks, ...quotationLinks, ...documentLinks, ...systemLinks];
 const rentalLinks = [["Billing Overview", "/admin/billing"], ["Payment Verification", "/admin/payment-verification"]];
 
@@ -63,16 +63,17 @@ it("uses direct same-tab links for the configured desktop and mobile submenu des
   }
 });
 
-it("keeps Flex inspections and TM Unifi invoices hidden in both menus for management viewers", () => {
+it("keeps Flex inspections, TM Unifi invoices and AI Management hidden in both menus for management viewers", () => {
   render(<AppShell profile={{ ...profile, role: "management_viewer" }} title="Dashboard">Page</AppShell>);
   const menus = screen.getAllByRole("navigation", { name: "Main navigation", hidden: true });
   expect(menus).toHaveLength(2);
   for (const menu of menus) {
     expect(menu.querySelector('a[href="/flex-inspections"]')).toBeNull();
     expect(menu.querySelector('a[href="/admin/unifi-invoices"]')).toBeNull();
+    expect(menu.querySelector('a[href="/admin/ai-management"]')).toBeNull();
     const links = menu.querySelectorAll("a.native-menu-link");
     expect(Array.from(links, link => [link.textContent, link.getAttribute("href")])).toEqual(
-      submenuLinks.filter(([, href]) => href !== "/flex-inspections" && href !== "/admin/unifi-invoices")
+      submenuLinks.filter(([, href]) => href !== "/flex-inspections" && href !== "/admin/unifi-invoices" && href !== "/admin/ai-management")
     );
   }
 });
