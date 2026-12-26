@@ -56,15 +56,15 @@ async function pdfPages(base64:unknown){
 // an independent token and server-side fixture marker may run the real worker.
 export async function GET(){
  if(!isolatedConfiguration())return reply({error:'Not found'},404);
- return new Response('<!doctype html><html lang="en"><meta charset="utf-8"><title>KLGCR isolated QA</title><main><h1>KLGCR isolated AI test</h1><p>Test project only. Production worker and integrations disabled.</p><p>Model and budget ready: '+String(modelReady())+'</p><form method="post"><label>QA token <input type="password" name="token" required autocomplete="off"></label><button type="submit" name="action" value="check">Run one isolated check</button><button type="submit" name="action" value="manager-diagnostic">One-time manager diagnostic</button><button type="submit" name="action" value="auth-reports">Verify synthetic role report access</button></form></main></html>',{headers:{...headers,'Content-Type':'text/html; charset=utf-8','Content-Security-Policy':"default-src 'none'; form-action 'self'; frame-ancestors 'none'"}});
+ return new Response('<!doctype html><html lang="en"><meta charset="utf-8"><title>KLGCR isolated QA</title><main><h1>KLGCR isolated AI test</h1><p>Test project only. Production worker and integrations disabled.</p><p>Model and budget ready: '+String(modelReady())+'</p><form method="post"><label>QA token <input type="password" name="token" required autocomplete="off"></label><button type="submit" name="action" value="check">Run one isolated check</button><button type="submit" name="action" value="manager-diagnostic">One-time manager diagnostic</button><button type="submit" name="action" value="auth-reports">Verify synthetic role report access</button><button type="submit" name="action" value="arm-schedule">Arm two isolated checks on 27 Dec 10:00 and 10:30 MYT</button></form></main></html>',{headers:{...headers,'Content-Type':'text/html; charset=utf-8','Content-Security-Policy':"default-src 'none'; form-action 'self'; frame-ancestors 'none'"}});
 }
 export async function POST(request:Request){
  if(!isolatedConfiguration())return reply({error:'Not found'},404);
  let token='',action='check';
  const auth=request.headers.get('authorization');
- if(auth?.startsWith('Bearer '))token=auth.slice(7);
+ if(auth?.startsWith('Bearer ')){token=auth.slice(7);if(request.headers.get('x-klgcr-qa-schedule')==='scheduled-check')action='scheduled-check';}
  else if(request.headers.get('content-type')?.startsWith('application/x-www-form-urlencoded')){
-  try{const form=await request.formData(),value=form.get('token');if(typeof value==='string')token=value;if(form.get('action')==='manager-diagnostic')action='manager-diagnostic';if(form.get('action')==='auth-reports')action='auth-reports';}catch{/* invalid form */}
+  try{const form=await request.formData(),value=form.get('token');if(typeof value==='string')token=value;if(form.get('action')==='manager-diagnostic')action='manager-diagnostic';if(form.get('action')==='auth-reports')action='auth-reports';if(form.get('action')==='arm-schedule')action='arm-schedule';}catch{/* invalid form */}
  }
  if(!authorised(token))return reply({error:'Unauthorized'},401);
  if(!modelReady())return reply({error:'Model or budget disabled'},409);
@@ -74,6 +74,8 @@ export async function POST(request:Request){
   if(marker.error||marker.data?.purpose!=='KLGCR_AI_AGENTS_ISOLATED_TEST')return reply({error:'QA marker missing'},403);
   if(action==='manager-diagnostic')return await managerDiagnostic(db);
   if(action==='auth-reports')return await authReportDiagnostic(db,request);
+  if(action==='arm-schedule')return await armSchedule(db,request);
+  if(action==='scheduled-check')return await scheduledCheck(db,request);
   const now=new Date(),slot=monitoringSlot(now);
   const result=await runManagementCheck(db,now);
   const check=await db.from('ai_management_checks').select('status').eq('slot',slot).maybeSingle();
@@ -183,4 +185,54 @@ async function authReportDiagnostic(db:ReturnType<typeof createAdminClient>,requ
  }
  const passed=anon.passed&&results.length===3&&results.every(r=>r.passed);
  return reply({mode:'auth-reports',passed,anonymous:anon,roles:results},passed?200:503);
+}
+
+
+function exactPreviewOrigin(request:Request){
+ const host=process.env.VERCEL_URL??'';
+ return /^klgcr-maintenance-system-[a-z0-9]+-klgcr\.vercel\.app$/.test(host)&&new URL(request.url).hostname===host?'https://'+host:null;
+}
+// No new persistent product schedule: only one SQL job in the existing isolated
+// Free DB, exactly two approved QA slots. SQL stores the existing QA token in
+// Vault transiently, queues at most two authenticated HTTP requests, then
+// unschedules itself and removes only its own Vault copy. No production trigger.
+async function armSchedule(db:ReturnType<typeof createAdminClient>,request:Request){
+ const origin=exactPreviewOrigin(request);
+ if(!origin||Date.now()>=Date.parse('2026-12-27T02:00:00Z'))return reply({error:'Exact preview and future QA window required'},403);
+ const budget=await readManagementBudget(db);
+ if(!budget||budget.reviewRequired||budget.requests!==10||budget.tokens!==7183||budget.heldMyr!==1)
+  return reply({error:'QA ledger checkpoint not exact'},409);
+ const token=process.env.KLGCR_AI_QA_RUN_TOKEN??'';
+ const result=await db.rpc('klgcr_qa_arm_cron',{target_url:origin+'/api/qa/ai-management',qa_token:token});
+ if(result.error||typeof result.data!=='number')return reply({error:'QA schedule unavailable or already armed'},409);
+ return reply({mode:'arm-schedule',armed:true,jobId:result.data,slots:['2026-12-27T02:00:00Z','2026-12-27T02:30:00Z'],autoStopAfterSecond:true,production:false});
+}
+async function scheduledCheck(db:ReturnType<typeof createAdminClient>,request:Request){
+ if(!exactPreviewOrigin(request))return reply({error:'Exact preview required'},403);
+ const now=new Date(),slot=monitoringSlot(now);
+ const first='2026-12-27T02:00:00.000Z',second='2026-12-27T02:30:00.000Z';
+ if(slot!==first&&slot!==second||Date.now()-Date.parse(slot)>5*60000)
+  return reply({error:'Outside bounded QA schedule'},409);
+ const evidence=await db.from('klgcr_qa_cron_dispatch').select('slot,queued_at,request_id').eq('slot',slot).maybeSingle();
+ if(evidence.error||!evidence.data||!evidence.data.request_id)return reply({error:'No actual QA dispatch evidence'},403);
+ const before=await readManagementBudget(db);
+ if(!before||before.reviewRequired||before.heldMyr!==1||before.requests>19)return reply({error:'QA budget checkpoint unsafe'},409);
+ const result=await runManagementCheck(db,now);
+ const [check,analyses,after]=await Promise.all([
+  db.from('ai_management_checks').select('status').eq('slot',slot).maybeSingle(),
+  db.from('ai_management_analyses').select('agent,status').eq('check_slot',slot),readManagementBudget(db)]);
+ if(check.error||analyses.error||!after)return reply({error:'Scheduled QA evidence unavailable'},503);
+ const roles=managementRoles.map(role=>({role,ready:analyses.data?.some(row=>row.agent===role&&row.status==='ready')===true,
+  requestDelta:(after.byFeature[role]?.requests??0)-(before.byFeature[role]?.requests??0),
+  tokenDelta:(after.byFeature[role]?.tokens??0)-(before.byFeature[role]?.tokens??0)}));
+ const reports=[];
+ for(const period of dueManagementPeriods(now)){
+  const archive=await db.from('ai_management_period_reports').select('id,pdf_base64,private_pdf_base64').eq('kind',period.kind).eq('period_start',period.start).eq('period_end',period.end).maybeSingle();
+  reports.push({kind:period.kind,id:archive.error?null:archive.data?.id??null,pages:archive.error?0:await pdfPages(archive.data?.pdf_base64),privatePages:archive.error?0:await pdfPages(archive.data?.private_pdf_base64)});
+ }
+ const base=result.ok&&check.data?.status==='complete'&&!result.duplicate&&!after.reviewRequired&&after.heldMyr===before.heldMyr&&reports.length===3&&reports.every(r=>r.pages>0&&r.privatePages>0);
+ const passed=Boolean(base&&(slot===first?roles.every(r=>r.ready&&r.requestDelta===1&&r.tokenDelta>0):
+  roles.every(r=>r.requestDelta===0&&r.tokenDelta===0)));
+ return reply({mode:'scheduled-check',passed,slot,cronRequestId:evidence.data.request_id,workerOk:result.ok,duplicate:result.duplicate??false,roles,reports,
+  requestsBefore:before.requests,requestsAfter:after.requests,oldHoldPreserved:after.heldMyr===before.heldMyr,estimatedMyr:after.estimatedMyr},passed?200:503);
 }
