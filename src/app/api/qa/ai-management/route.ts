@@ -7,6 +7,7 @@ import {safeStoredFindings} from '@/lib/ai-management-store';
 import {dueManagementPeriods} from '@/lib/ai-management-period-reports';
 import {managementRoles} from '@/lib/ai-management-roles';
 import {PDFDocument} from 'pdf-lib';
+import {createServerClient} from '@supabase/ssr';
 
 export const runtime='nodejs';
 export const dynamic='force-dynamic';
@@ -55,7 +56,7 @@ async function pdfPages(base64:unknown){
 // an independent token and server-side fixture marker may run the real worker.
 export async function GET(){
  if(!isolatedConfiguration())return reply({error:'Not found'},404);
- return new Response('<!doctype html><html lang="en"><meta charset="utf-8"><title>KLGCR isolated QA</title><main><h1>KLGCR isolated AI test</h1><p>Test project only. Production worker and integrations disabled.</p><p>Model and budget ready: '+String(modelReady())+'</p><form method="post"><label>QA token <input type="password" name="token" required autocomplete="off"></label><button type="submit" name="action" value="check">Run one isolated check</button><button type="submit" name="action" value="manager-diagnostic">One-time manager diagnostic</button></form></main></html>',{headers:{...headers,'Content-Type':'text/html; charset=utf-8','Content-Security-Policy':"default-src 'none'; form-action 'self'; frame-ancestors 'none'"}});
+ return new Response('<!doctype html><html lang="en"><meta charset="utf-8"><title>KLGCR isolated QA</title><main><h1>KLGCR isolated AI test</h1><p>Test project only. Production worker and integrations disabled.</p><p>Model and budget ready: '+String(modelReady())+'</p><form method="post"><label>QA token <input type="password" name="token" required autocomplete="off"></label><button type="submit" name="action" value="check">Run one isolated check</button><button type="submit" name="action" value="manager-diagnostic">One-time manager diagnostic</button><button type="submit" name="action" value="auth-reports">Verify synthetic role report access</button></form></main></html>',{headers:{...headers,'Content-Type':'text/html; charset=utf-8','Content-Security-Policy':"default-src 'none'; form-action 'self'; frame-ancestors 'none'"}});
 }
 export async function POST(request:Request){
  if(!isolatedConfiguration())return reply({error:'Not found'},404);
@@ -63,7 +64,7 @@ export async function POST(request:Request){
  const auth=request.headers.get('authorization');
  if(auth?.startsWith('Bearer '))token=auth.slice(7);
  else if(request.headers.get('content-type')?.startsWith('application/x-www-form-urlencoded')){
-  try{const form=await request.formData(),value=form.get('token');if(typeof value==='string')token=value;if(form.get('action')==='manager-diagnostic')action='manager-diagnostic';}catch{/* invalid form */}
+  try{const form=await request.formData(),value=form.get('token');if(typeof value==='string')token=value;if(form.get('action')==='manager-diagnostic')action='manager-diagnostic';if(form.get('action')==='auth-reports')action='auth-reports';}catch{/* invalid form */}
  }
  if(!authorised(token))return reply({error:'Unauthorized'},401);
  if(!modelReady())return reply({error:'Model or budget disabled'},409);
@@ -72,6 +73,7 @@ export async function POST(request:Request){
   const marker=await db.from('klgcr_qa_identity').select('id,purpose').eq('id',true).maybeSingle();
   if(marker.error||marker.data?.purpose!=='KLGCR_AI_AGENTS_ISOLATED_TEST')return reply({error:'QA marker missing'},403);
   if(action==='manager-diagnostic')return await managerDiagnostic(db);
+  if(action==='auth-reports')return await authReportDiagnostic(db,request);
   const now=new Date(),slot=monitoringSlot(now);
   const result=await runManagementCheck(db,now);
   const check=await db.from('ai_management_checks').select('status').eq('slot',slot).maybeSingle();
@@ -110,4 +112,75 @@ async function managerDiagnostic(db:ReturnType<typeof createAdminClient>){
  return reply({mode:'manager-diagnostic',passed,status:decision.status,diagnostic,findings:findings.length,
   previousRequests:prior.requests,requests:current?.requests??null,newTokens:current?current.tokens-prior.tokens:null,
   originalHoldPreserved:current?.heldMyr===prior.heldMyr,totalEstimatedMyr:after?.estimatedMyr??null},passed?200:503);
+}
+
+
+// Temporary live HTTP permission acceptance. Auth links are generated and consumed
+// entirely on the server, only for the three exact synthetic QA accounts. No
+// credentials, session cookie, auth link, raw response, or report bytes are returned.
+// No email is sent and no actual business or production account is touched.
+async function authReportDiagnostic(db:ReturnType<typeof createAdminClient>,request:Request){
+ const host=process.env.VERCEL_URL??'';
+ if(!/^klgcr-maintenance-system-[a-z0-9]+-klgcr\.vercel\.app$/.test(host)||new URL(request.url).hostname!==host)
+  return reply({error:'Exact preview hostname required'},403);
+ const origin='https://'+host;
+ const identity=[
+  {role:'kevin',email:'qa-kevin@example.invalid',id:'2048c9db-8c17-4b0f-a35e-4c49d4d9868f',username:'kevinlee3335',appRole:'admin',superAdmin:true},
+  {role:'admin',email:'qa-admin@example.invalid',id:'65559d88-0f4a-40a2-bc9e-5f078eeead81',username:'qa-admin',appRole:'admin',superAdmin:false},
+  {role:'viewer',email:'qa-viewer@example.invalid',id:'013495c8-f2fe-4b99-b149-022e26d7cc42',username:'qa-viewer',appRole:'management_viewer',superAdmin:false},
+ ] as const;
+ const profiles=await db.from('profiles').select('id,username,role,is_active,is_super_admin,deleted_at');
+ if(profiles.error||profiles.data?.length!==3||identity.some(i=>!profiles.data?.some(p=>p.id===i.id&&p.username===i.username&&p.role===i.appRole&&p.is_active===true&&p.is_super_admin===i.superAdmin&&!p.deleted_at)))
+  return reply({error:'Synthetic profile fixtures not exact'},409);
+ const ids=['b9568b94-8e1a-490b-988c-b79baad03b2c','2371b314-a352-4268-a70e-b08d52aea57b','5ba83c42-1591-4cfe-9618-a70954d74fdd'];
+ const reports=await db.from('ai_management_period_reports').select('id,kind,pdf_base64,private_pdf_base64').in('id',ids);
+ if(reports.error||reports.data?.length!==3||new Set(reports.data.map(x=>x.kind)).size!==3)return reply({error:'QA report fixtures unavailable'},409);
+ const read=(path:string,cookie:string)=>fetch(origin+path,{method:'GET',cache:'no-store',redirect:'manual',headers:cookie?{cookie}:{},signal:AbortSignal.timeout(12000)});
+ const pdfResult=async(path:string,cookie:string,expectedStatus:number,expectedBase64:string)=>{
+  const res=await read(path,cookie);
+  if(res.status!==expectedStatus||expectedStatus!==200)return {status:res.status,passed:res.status===expectedStatus};
+  const bytes=Buffer.from(await res.arrayBuffer());
+  const matches=typeof expectedBase64==='string'&&bytes.equals(Buffer.from(expectedBase64,'base64'));
+  const valid=res.headers.get('content-type')==='application/pdf'&&res.headers.get('content-disposition')?.startsWith('attachment; filename="KLGCR-AI-')===true&&bytes.subarray(0,5).toString()==='%PDF-';
+  let pages=0;if(valid&&matches)try{pages=(await PDFDocument.load(bytes)).getPageCount();}catch{/* unreadable */}
+  return {status:res.status,passed:valid&&matches&&pages>0,pages,exactArchive:matches};
+ };
+ const anon=await pdfResult('/api/ai-management/reports/'+ids[0],'',401,'');
+ const results=[];
+ for(const i of identity){
+  // The guarded service role is pointed only at the exact test project.
+  const found=await db.auth.admin.getUserById(i.id);
+  if(found.error||found.data.user?.email!==i.email)return reply({mode:'auth-reports',passed:false,error:'Synthetic auth identity mismatch',role:i.role},409);
+  const link=await db.auth.admin.generateLink({type:'magiclink',email:i.email});
+  if(link.error||link.data.user?.id!==i.id||!link.data.properties?.hashed_token)return reply({mode:'auth-reports',passed:false,error:'Test auth link unavailable',role:i.role},503);
+  const jar=new Map<string,string>();
+  const client=createServerClient(dbUrl,process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,{cookies:{
+   getAll:()=>Array.from(jar,([name,value])=>({name,value})),
+   setAll:items=>{for(const item of items){if(item.value)jar.set(item.name,item.value);else jar.delete(item.name);}},
+  }});
+  let signed=false;
+  try{
+   const login=await client.auth.verifyOtp({type:'email',token_hash:link.data.properties.hashed_token});
+   signed=Boolean(!login.error&&login.data.session&&login.data.user?.id===i.id);
+   if(!signed)return reply({mode:'auth-reports',passed:false,error:'Synthetic login failed',role:i.role},503);
+   const verified=await client.auth.getUser();
+   if(verified.error||verified.data.user?.id!==i.id||!jar.size)return reply({mode:'auth-reports',passed:false,error:'Synthetic session unverifiable',role:i.role},503);
+   const cookie=Array.from(jar,([name,value])=>name+'='+encodeURIComponent(value)).join('; ');
+   const publicStatus=i.role==='viewer'?403:200,privateStatus=i.role==='kevin'?200:403;
+   const [page,...checks]=await Promise.all([read('/admin/ai-management',cookie),...reports.data.flatMap(r=>[
+    pdfResult('/api/ai-management/reports/'+r.id,cookie,publicStatus,r.pdf_base64),
+    pdfResult('/api/ai-management/reports/'+r.id+'?private=1',cookie,privateStatus,r.private_pdf_base64),
+   ])]);
+   const html=await page.text(),hasShared=ids.every(id=>html.includes('/api/ai-management/reports/'+id)),
+    hasPrivate=html.includes('id="ai-budget-heading"')&&html.includes('id="it-agent-heading"')&&html.includes('Private model execution status'),
+    privateLeak=html.includes('id="ai-budget-heading"')||html.includes('id="it-agent-heading"')||html.includes('Private model execution status')||ids.some(id=>html.includes('/api/ai-management/reports/'+id+'?private=1'));
+   const pagePassed=i.role==='viewer'?((page.status>=300&&page.status<400||page.status===200)&&!hasShared&&!privateLeak):
+    page.status===200&&hasShared&&(i.role==='kevin'?hasPrivate:!privateLeak);
+   const result={role:i.role,authVerified:true,pageStatus:page.status,pagePassed,sharedLinks:hasShared,privatePanels:hasPrivate,privateLeak,
+    reports:reports.data.map((r,n)=>({kind:r.kind,shared:checks[n*2],private:checks[n*2+1]})),passed:pagePassed&&checks.every(r=>r.passed)};
+   results.push(result);
+  }finally{if(signed)await client.auth.signOut({scope:'local'}).catch(()=>{});}
+ }
+ const passed=anon.passed&&results.length===3&&results.every(r=>r.passed);
+ return reply({mode:'auth-reports',passed,anonymous:anon,roles:results},passed?200:503);
 }
