@@ -75,7 +75,7 @@ export async function POST(request:Request){
   const analyses=await db.from('ai_management_analyses').select('agent,status').eq('check_slot',slot);
   const budget=await readManagementBudget(db);
   if(check.error||analyses.error||!budget)return reply({error:'QA evidence unavailable'},503);
-  const roles=managementRoles.map(role=>({role,ready:Boolean(analyses.data?.some(row=>row.agent===role&&row.status==='ready')),requests:budget.byFeature[role].requests,tokens:budget.byFeature[role].tokens,heldMyr:budget.byFeature[role].heldMyr}));
+  const roles=managementRoles.map(role=>{const usage=budget.byFeature[role];return {role,ready:Boolean(usage&&analyses.data?.some(row=>row.agent===role&&row.status==='ready')),requests:usage?.requests??0,tokens:usage?.tokens??0,heldMyr:usage?.heldMyr??null};});
   const reports=[];
   for(const period of dueManagementPeriods(now)){
    const archive=await db.from('ai_management_period_reports').select('id,pdf_base64,private_pdf_base64').eq('kind',period.kind).eq('period_start',period.start).eq('period_end',period.end).maybeSingle();
