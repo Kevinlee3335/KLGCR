@@ -1,8 +1,10 @@
 import {afterEach,beforeEach,expect,it,vi} from 'vitest';
-const calls=vi.hoisted(()=>({create:vi.fn(),run:vi.fn(),budget:vi.fn(),marker:vi.fn()}));
+const calls=vi.hoisted(()=>({create:vi.fn(),run:vi.fn(),budget:vi.fn(),marker:vi.fn(),model:vi.fn()}));
 vi.mock('@/lib/supabase/admin',()=>({createAdminClient:calls.create}));
 vi.mock('@/lib/ai-management-runner',()=>({runManagementCheck:calls.run,monitoringSlot:()=> '2026-12-26T03:00:00.000Z'}));
 vi.mock('@/lib/ai-management-budget',()=>({readManagementBudget:calls.budget}));
+vi.mock('@/lib/ai-management-model',()=>({analyseManagementRole:calls.model}));
+vi.mock('@/lib/ai-management-store',()=>({safeStoredFindings:(input:unknown)=>input}));
 import {GET,POST} from './route';
 const token='a'.repeat(48), ref='yymyhshuqcidargxwamx',url='https://'+ref+'.supabase.co';
 const jwt=(role:string,project=ref)=>'header.'+Buffer.from(JSON.stringify({role,ref:project})).toString('base64url')+'.signature';
@@ -44,4 +46,26 @@ it('blocks absent or incorrect marker before runner',async()=>{
 it('invokes the real worker entrypoint only after all safeguards including marker',async()=>{
  calls.run.mockResolvedValue({ok:false});
  expect((await POST(request())).status).toBe(503);expect(calls.run).toHaveBeenCalledTimes(1);
+});
+
+const diagnosticRequest=()=>new Request('https://qa.example.test/api/qa/ai-management',{method:'POST',body:new URLSearchParams({token,action:'manager-diagnostic'})});
+it('does not run the diagnostic if a second manager request already exists',async()=>{
+ calls.budget.mockResolvedValue({reviewRequired:false,byFeature:{manager:{requests:2,tokens:0,heldMyr:1}}});
+ expect((await POST(diagnosticRequest())).status).toBe(409);expect(calls.model).not.toHaveBeenCalled();
+});
+it('diagnostic uses a new request key, genuine previous check evidence, and preserves the old hold',async()=>{
+ const findings=[{key:'evidence',agent:'maintenance',title:'Fixture',detail:'Fixture',severity:'warning'}];
+ const rows:Record<string,unknown>={klgcr_qa_identity:{purpose:'KLGCR_AI_AGENTS_ISOLATED_TEST'},ai_management_checks:{findings,checked_at:'2026-12-26T03:30:00Z'},ai_management_analyses:{status:'failed'}};
+ calls.create.mockReturnValue({from:(name:string)=>{
+  const chain={select:()=>chain,eq:()=>chain,order:()=>chain,limit:()=>chain,maybeSingle:async()=>({data:rows[name],error:null})};
+  return chain;
+ }});
+ calls.budget.mockResolvedValueOnce({reviewRequired:false,byFeature:{manager:{requests:1,tokens:0,heldMyr:1}}})
+  .mockResolvedValueOnce({reviewRequired:false,estimatedMyr:0.02,byFeature:{manager:{requests:2,tokens:123,heldMyr:1}}});
+ calls.model.mockResolvedValue({status:'ready',text:'Verified fixture advice'});
+ const result=await POST(diagnosticRequest());
+ expect(result.status).toBe(200);
+ expect(await result.json()).toMatchObject({mode:'manager-diagnostic',passed:true,newTokens:123,originalHoldPreserved:true});
+ expect(calls.run).not.toHaveBeenCalled();
+ expect(calls.model).toHaveBeenCalledWith(expect.anything(),expect.objectContaining({role:'manager',requestKey:expect.stringMatching(/^qa-manager-diagnostic:/),findings}));
 });

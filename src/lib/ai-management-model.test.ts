@@ -29,3 +29,15 @@ it('states the parser limits to the model and fails safely if an oversized recom
  expect(mocks.finish).toHaveBeenCalledWith(db,{ok:true,id:'reserved'},{prompt:100,output:20,total:120,state:'failed'});
  expect(parseManagementAdvice(tooMany,args.findings)).toBeNull();
 });
+
+it('reports only bounded diagnostic codes without exposing provider body or secret',async()=>{
+ const reason=vi.fn();vi.mocked(fetch).mockResolvedValue(new Response('sensitive provider body',{status:503}));
+ mocks.finish.mockResolvedValue(false);
+ expect(await analyseManagementRole(db,{...args,onDiagnostic:reason})).toEqual({status:'failed',text:null});
+ expect(reason).toHaveBeenCalledWith('provider-http-503');
+ expect(mocks.finish).toHaveBeenCalledWith(db,{ok:true,id:'reserved'},{prompt:0,output:0,total:0,state:'failed'});
+});
+it('fails closed if a valid advisory has no verified metering even if settlement claims success',async()=>{
+ vi.mocked(fetch).mockResolvedValue(new Response(JSON.stringify({candidates:[{content:{parts:[{text}]}}]}),{status:200}));
+ expect(await analyseManagementRole(db,args)).toEqual({status:'failed',text:null});
+});

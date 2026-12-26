@@ -41,7 +41,7 @@ const roleInstructions:Partial<Record<ManagementRole,string>> = {
   manager:'You are the AI General Manager. Prioritize the operational consequences of evidenced business exceptions and cross-department workload. Do not discuss technical systems, costs, model availability, or IT recommendations. Identify tasks for authorized Admin review. Do not approve, allocate stock, send mail, or change status.',
 };
 
-export async function analyseManagementRole(db:DB, args:{role:ManagementRole; requestKey:string; findings:ManagementFinding[]; checkedAt:string; itAdvice?:string|null}):Promise<ManagementModelResult> {
+export async function analyseManagementRole(db:DB, args:{role:ManagementRole; requestKey:string; findings:ManagementFinding[]; checkedAt:string; itAdvice?:string|null;onDiagnostic?:(reason:string)=>void}):Promise<ManagementModelResult> {
   if (!managementModelEnabled()) return {status:'not-configured',text:null};
   // Only bounded, generated diagnostics reach the model. Raw DB logs, tokens, photos,
   // invoice contents, names, phone numbers, and arbitrary SQL are never sent.
@@ -53,6 +53,7 @@ export async function analyseManagementRole(db:DB, args:{role:ManagementRole; re
     reservation=await reserveManagementBudget(db,{feature:args.role,requestKey:args.requestKey});
   } catch { return {status:'failed',text:null}; }
   if (!reservation.ok) return {status:reservation.reason==='budget_exhausted'||reservation.reason==='review_required'||reservation.reason==='daily_limit'||reservation.reason==='rate_limited'?'budget-blocked':'failed',text:null};
+  let diagnostic='provider-unknown';
   let metering={prompt:0,output:0,total:0,state:'failed' as 'failed'|'completed'};
   let advice:string|null=null;
   try {
@@ -62,9 +63,11 @@ export async function analyseManagementRole(db:DB, args:{role:ManagementRole; re
       body:JSON.stringify({systemInstruction:{parts:[{text:baseInstruction+' '+(roleInstructions[args.role]??('You are '+roleLabels[args.role]+'. Scope: '+roleDescriptions[args.role]+'. Review only assigned business evidence; never claim performance, payment, approval or work without proof. Do not discuss technical systems or AI usage.'))}]},
         contents:[{role:'user',parts:[{text:payload}]}],
         generationConfig:{maxOutputTokens:1600,responseMimeType:'application/json',temperature:0.1}}),
-      signal:AbortSignal.timeout(12000),
+      // The manager receives cross-department evidence; allow a bounded longer response than specialists.
+      signal:AbortSignal.timeout(args.role==='manager'?24000:12000),
     });
     if (response.ok) {
+      diagnostic='invalid-response';
       const body=await response.json();
       const usage=body.usageMetadata;
       if (Number.isSafeInteger(usage?.promptTokenCount)&&Number.isSafeInteger(usage?.totalTokenCount)&&usage.totalTokenCount>=usage.promptTokenCount&&usage.totalTokenCount>0) {
@@ -73,10 +76,12 @@ export async function analyseManagementRole(db:DB, args:{role:ManagementRole; re
       const parts=body.candidates?.[0]?.content?.parts;
       const raw=Array.isArray(parts)?parts.filter((p:{thought?:boolean})=>!p.thought).map((p:{text?:string})=>p.text||'').join(''):'';
       advice=parseManagementAdvice(raw,findings);
+      diagnostic=metering.total===0?'usage-unverified':advice?'response-valid':'invalid-advice';
       if(advice) metering.state='completed';
-    }
-  } catch { /* ambiguous provider outcome; keep the reserved amount */ }
+    }else{diagnostic='provider-http-'+String(response.status);}
+  } catch(error) { diagnostic=error instanceof DOMException&&(error.name==='TimeoutError'||error.name==='AbortError')?'provider-timeout':'provider-transport-error'; } // hold on unknown provider outcome
   let accounted=false;
   try { accounted=await settleManagementBudget(db,reservation,metering); } catch { /* keep hold */ }
-  return advice && accounted ? {status:'ready',text:advice} : {status:'failed',text:null};
+  if(args.onDiagnostic){try{args.onDiagnostic(accounted?diagnostic:metering.total===0?diagnostic:'settlement-unverified');}catch{/* QA callback cannot change accounting */}}
+  return advice && accounted && metering.total>0 ? {status:'ready',text:advice} : {status:'failed',text:null};
 }

@@ -2,6 +2,8 @@ import {timingSafeEqual} from 'node:crypto';
 import {createAdminClient} from '@/lib/supabase/admin';
 import {runManagementCheck,monitoringSlot} from '@/lib/ai-management-runner';
 import {readManagementBudget} from '@/lib/ai-management-budget';
+import {analyseManagementRole} from '@/lib/ai-management-model';
+import {safeStoredFindings} from '@/lib/ai-management-store';
 import {dueManagementPeriods} from '@/lib/ai-management-period-reports';
 import {managementRoles} from '@/lib/ai-management-roles';
 import {PDFDocument} from 'pdf-lib';
@@ -53,15 +55,15 @@ async function pdfPages(base64:unknown){
 // an independent token and server-side fixture marker may run the real worker.
 export async function GET(){
  if(!isolatedConfiguration())return reply({error:'Not found'},404);
- return new Response('<!doctype html><html lang="en"><meta charset="utf-8"><title>KLGCR isolated QA</title><main><h1>KLGCR isolated AI test</h1><p>Test project only. Production worker and integrations disabled.</p><p>Model and budget ready: '+String(modelReady())+'</p><form method="post"><label>QA token <input type="password" name="token" required autocomplete="off"></label><button type="submit">Run one isolated check</button></form></main></html>',{headers:{...headers,'Content-Type':'text/html; charset=utf-8','Content-Security-Policy':"default-src 'none'; form-action 'self'; frame-ancestors 'none'"}});
+ return new Response('<!doctype html><html lang="en"><meta charset="utf-8"><title>KLGCR isolated QA</title><main><h1>KLGCR isolated AI test</h1><p>Test project only. Production worker and integrations disabled.</p><p>Model and budget ready: '+String(modelReady())+'</p><form method="post"><label>QA token <input type="password" name="token" required autocomplete="off"></label><button type="submit" name="action" value="check">Run one isolated check</button><button type="submit" name="action" value="manager-diagnostic">One-time manager diagnostic</button></form></main></html>',{headers:{...headers,'Content-Type':'text/html; charset=utf-8','Content-Security-Policy':"default-src 'none'; form-action 'self'; frame-ancestors 'none'"}});
 }
 export async function POST(request:Request){
  if(!isolatedConfiguration())return reply({error:'Not found'},404);
- let token='';
+ let token='',action='check';
  const auth=request.headers.get('authorization');
  if(auth?.startsWith('Bearer '))token=auth.slice(7);
  else if(request.headers.get('content-type')?.startsWith('application/x-www-form-urlencoded')){
-  try{const value=(await request.formData()).get('token');if(typeof value==='string')token=value;}catch{/* invalid form */}
+  try{const form=await request.formData(),value=form.get('token');if(typeof value==='string')token=value;if(form.get('action')==='manager-diagnostic')action='manager-diagnostic';}catch{/* invalid form */}
  }
  if(!authorised(token))return reply({error:'Unauthorized'},401);
  if(!modelReady())return reply({error:'Model or budget disabled'},409);
@@ -69,6 +71,7 @@ export async function POST(request:Request){
   const db=createAdminClient();
   const marker=await db.from('klgcr_qa_identity').select('id,purpose').eq('id',true).maybeSingle();
   if(marker.error||marker.data?.purpose!=='KLGCR_AI_AGENTS_ISOLATED_TEST')return reply({error:'QA marker missing'},403);
+  if(action==='manager-diagnostic')return await managerDiagnostic(db);
   const now=new Date(),slot=monitoringSlot(now);
   const result=await runManagementCheck(db,now);
   const check=await db.from('ai_management_checks').select('status').eq('slot',slot).maybeSingle();
@@ -84,4 +87,27 @@ export async function POST(request:Request){
   const passed=result.ok&&check.data?.status==='complete'&&roles.every(r=>r.ready&&r.requests>0&&r.tokens>0&&r.heldMyr===0)&&reports.length===3&&reports.every(r=>r.pages>0&&r.privatePages>0)&&!budget.reviewRequired;
   return reply({passed,slot,duplicate:result.duplicate??false,roles,reports,budget:{requests:budget.requests,tokens:budget.tokens,heldMyr:budget.heldMyr,estimatedMyr:budget.estimatedMyr,reviewRequired:budget.reviewRequired}},passed?200:503);
  }catch{return reply({error:'QA test unavailable'},503);}
+}
+
+async function managerDiagnostic(db:ReturnType<typeof createAdminClient>){
+ // This is a distinct, single acceptance request after an ambiguous first attempt.
+ // Do not clear the original hold, overwrite analysis rows, or repeat other roles.
+ const before=await readManagementBudget(db),prior=before?.byFeature.manager;
+ if(!before||before.reviewRequired||!prior||prior.requests!==1||prior.tokens!==0||prior.heldMyr<=0)
+  return reply({error:'Manager diagnostic unavailable or already attempted'},409);
+ const check=await db.from('ai_management_checks').select('findings,checked_at').eq('status','complete').order('slot',{ascending:false}).limit(1).maybeSingle();
+ if(check.error||!check.data||!check.data.checked_at)return reply({error:'QA evidence unavailable'},503);
+ const failed=await db.from('ai_management_analyses').select('status').eq('agent','manager').eq('status','failed').limit(1).maybeSingle();
+ if(failed.error||!failed.data)return reply({error:'Original failed manager evidence unavailable'},409);
+ const findings=safeStoredFindings(check.data.findings).filter(f=>f.agent!=='it');
+ if(!findings.length)return reply({error:'No manager evidence'},503);
+ const day=new Date(Date.now()+8*3600000).toISOString().slice(0,10);
+ let diagnostic='not-returned';
+ const decision=await analyseManagementRole(db,{role:'manager',requestKey:'qa-manager-diagnostic:'+day,
+  findings,checkedAt:check.data.checked_at,onDiagnostic:reason=>{diagnostic=reason;}});
+ const after=await readManagementBudget(db),current=after?.byFeature.manager;
+ const passed=Boolean(decision.status==='ready'&&current&&current.requests===prior.requests+1&&current.tokens>prior.tokens&&current.heldMyr===prior.heldMyr&&!after?.reviewRequired);
+ return reply({mode:'manager-diagnostic',passed,status:decision.status,diagnostic,findings:findings.length,
+  previousRequests:prior.requests,requests:current?.requests??null,newTokens:current?current.tokens-prior.tokens:null,
+  originalHoldPreserved:current?.heldMyr===prior.heldMyr,totalEstimatedMyr:after?.estimatedMyr??null},passed?200:503);
 }
