@@ -48,7 +48,7 @@ it('invokes the real worker entrypoint only after all safeguards including marke
  expect((await POST(request())).status).toBe(503);expect(calls.run).toHaveBeenCalledTimes(1);
 });
 
-const diagnosticRequest=()=>new Request('https://qa.example.test/api/qa/ai-management',{method:'POST',body:new URLSearchParams({token,action:'manager-diagnostic'})});
+const diagnosticRequest=()=>new Request('https://qa.example.test/api/qa/ai-management',{method:'POST',headers:{'content-type':'application/x-www-form-urlencoded'},body:'token='+encodeURIComponent(token)+'&action=manager-diagnostic'});
 it('does not run the diagnostic if a second manager request already exists',async()=>{
  calls.budget.mockResolvedValue({reviewRequired:false,byFeature:{manager:{requests:2,tokens:0,heldMyr:1}}});
  expect((await POST(diagnosticRequest())).status).toBe(409);expect(calls.model).not.toHaveBeenCalled();
