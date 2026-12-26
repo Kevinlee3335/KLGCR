@@ -1,0 +1,67 @@
+.page{display:flex;flex-direction:column;gap:18px;color:var(--ink);max-width:1260px;margin:0 auto;padding-bottom:24px}
+.heading{display:flex;align-items:center;justify-content:space-between;gap:24px;padding:24px 26px;color:#fff9e7;background:#25241f;border:1px solid #433d2e;border-radius:15px}
+.heading h2{margin:0 0 8px;font-size:clamp(21px,2vw,28px);line-height:1.2;color:#f8f2df}
+.heading p{margin:0;font-size:14px;line-height:1.6;color:#dedbd0;max-width:650px}
+.check{display:flex;align-items:flex-start;gap:10px;padding:13px 15px;border:1px solid #756544;border-radius:9px;flex:none}
+.check svg{flex:none;color:#dcc890;margin-top:2px}
+.check span{display:block;font-size:12px;color:#dccea9;margin-bottom:5px}
+.check strong{display:block;font-size:14px;color:#fff7e3;line-height:1.35}
+.alert{display:flex;align-items:flex-start;gap:10px;margin:0;padding:14px 16px;border:1px solid #e5ce8e;background:#fff8e4;color:#634b12;border-radius:10px;font-size:14px;font-weight:600;line-height:1.55}
+.alert svg{flex:none;margin-top:2px}
+.summary{margin:0;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.summary>div{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:15px 18px;background:white;border:1px solid var(--line);border-radius:12px}
+.summary dt{font-size:14px;font-weight:650}
+.summary dd{margin:0;font-size:25px;font-weight:750;font-variant-numeric:tabular-nums;line-height:1}
+.summary .criticalCount{color:#a52c2c;border-left:4px solid #b93838}
+.summary .warningCount{color:#755311;border-left:4px solid #c59a3d}
+.summary .unknownCount{color:#54514b;border-left:4px solid #8a867c}
+.agents{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:start;gap:18px}
+.agent,.analysis,.budget{min-width:0;border:1px solid var(--line);background:white;border-radius:13px;overflow:hidden}
+.agentHeader{display:flex;align-items:center;gap:12px;padding:18px;border-bottom:1px solid var(--line);background:#fcfaf4}
+.agentIcon{display:grid;place-items:center;background:#f5ecda;color:#80601c;border:1px solid #d9c492;border-radius:9px;width:40px;height:40px;flex:none}
+.agentHeader h3,.analysis h3,.budget h3{font-size:18px;line-height:1.25;margin:0;color:var(--ink)}
+.agentHeader p,.analysisHeader p,.budget>p{margin:5px 0 0;font-size:13px;line-height:1.5;color:var(--muted)}
+.findings{list-style:none;margin:0;padding:0}
+.finding{padding:17px 18px;border-bottom:1px solid var(--line)}
+.finding:last-child{border-bottom:none}
+.findingHeading{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}
+.findingHeading strong{font-size:15px;line-height:1.4;overflow-wrap:anywhere;min-width:0}
+.badge{display:inline-flex;border-radius:6px;align-items:center;padding:5px 8px;font-size:12px;font-weight:700;line-height:1.2;white-space:nowrap;flex-shrink:0}
+.critical{color:#962626;background:#fce6e3;border:1px solid #ebbbb6}
+.warning{color:#6d4f0e;background:#fff2d0;border:1px solid #e7cf91}
+.unknown{color:#514c45;background:#f1efea;border:1px solid #d7d3cb}
+.info{color:#58513c;background:#f5f0e4;border:1px solid #dfd4ba}
+.finding p{margin:9px 0 0;line-height:1.6;font-size:14px;color:#4f4d47;white-space:pre-wrap;overflow-wrap:anywhere}
+.evidence{display:inline-flex;align-items:center;gap:7px;color:var(--gold-dark);font-weight:650;font-size:13px;margin-top:5px;min-height:44px;text-decoration:underline;text-underline-offset:3px}
+.evidence:hover{color:#3d2a08}
+.empty{padding:18px;margin:0;font-size:14px;line-height:1.6;color:var(--muted)}
+.analysisHeader{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;padding:19px 20px 14px;border-bottom:1px solid var(--line)}
+.analysisDate{font-size:13px;margin:16px 20px 0;color:var(--muted);line-height:1.5}
+.analysisText{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.7;font-size:14px;padding:12px 20px 20px;color:#33312c}
+.budget{padding:19px 20px;border-top:3px solid var(--gold)}
+.budget h3{display:flex;align-items:center;gap:8px}
+.budget h3 svg{color:var(--gold-dark);flex:none}
+.budget .budgetMonth{margin-top:15px;font-weight:650;color:var(--ink)}
+.budgetValues{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:15px;margin:11px 0}
+.budgetValues div{background:#faf8f2;padding:13px;border:1px solid var(--line);border-radius:9px;min-width:0}
+.budgetValues dt{font-size:12px;color:var(--muted);line-height:1.5}
+.budgetValues dd{font-size:19px;font-weight:700;margin:7px 0 0;overflow-wrap:anywhere}
+.budget .budgetNote{font-size:12px;line-height:1.6;margin-top:12px}
+.budget .empty{padding:14px 0 0}
+.indicator{display:flex;align-items:center;gap:13px;padding:11px 15px;margin:0 0 14px;background:#fffefa;border:1px solid #d8c69b;border-radius:10px;min-height:52px;color:#684b12}
+.indicatorAttention{background:#fff8e4;border-color:#dfc080}
+.indicator>svg{flex:none}
+.indicatorCopy{display:flex;flex-direction:column;gap:4px;min-width:0;flex:1}
+.indicatorCopy strong{font-size:14px;color:var(--ink);line-height:1.4}
+.indicatorCopy small{font-size:12px;color:#6d5425;line-height:1.4;overflow-wrap:anywhere}
+.indicatorLink{display:inline-flex;align-items:center;gap:7px;font-size:13px;font-weight:700;white-space:nowrap}
+.indicator:hover,.indicator:focus-visible{background:#f8edcf;outline:2px solid var(--gold-dark);outline-offset:1px}
+@media(max-width:900px){.agents{grid-template-columns:minmax(0,1fr)}.heading{align-items:stretch;flex-direction:column;gap:16px}.check{align-self:flex-start}}
+@media(max-width:540px){.page{gap:12px}.heading{padding:18px}.heading p{font-size:13px}.summary{gap:6px}.summary>div{padding:11px 9px;flex-direction:column;align-items:flex-start;gap:5px}.summary dt{font-size:12px}.summary dd{font-size:21px}.agentHeader{padding:15px}.finding{padding:14px}.findingHeading{flex-wrap:wrap;gap:7px}.analysisHeader{padding:16px;flex-wrap:wrap}.analysisDate{margin-left:16px;margin-right:16px}.analysisText{padding:12px 16px 16px}.budget{padding:16px}.budgetValues{grid-template-columns:minmax(0,1fr);gap:6px}.budgetValues div{display:flex;align-items:center;justify-content:space-between;gap:8px}.budgetValues dd{margin:0;font-size:16px}.indicator{gap:9px;padding:10px}.indicatorLink{font-size:0;gap:0}.indicatorLink svg{width:20px;height:20px}}
+
+.report{border-top:1px solid #d8d5cb;padding:12px 0;min-width:0}
+.report summary{cursor:pointer;line-height:1.5}
+.reportLinks{display:flex;flex-wrap:wrap;gap:14px;margin:10px 0}
+.reportTable{overflow:auto;max-width:100%}
+.reportTable table{border-collapse:collapse;width:100%;font-size:.85rem}
+.reportTable td,.reportTable th{padding:8px;text-align:left;border-bottom:1px solid #d8d5cb;vertical-align:top}
