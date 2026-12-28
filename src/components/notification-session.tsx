@@ -26,6 +26,14 @@ type NotificationSnapshot = {
 
 type NotificationChange = (items: AppNotification[]) => AppNotification[];
 
+// Keep the recent history window, plus unread incoming mail even when newer
+// archived alerts have filled that window. No timestamp or read audit changes.
+function retainNotificationFeed(items: AppNotification[]) {
+  const ordered = [...new Map(items.map(item => [item.id, item])).values()]
+    .sort((a,b) => Date.parse(b.created_at) - Date.parse(a.created_at));
+  return ordered.filter((item,index) => index < 30 || (item.type === 'incoming_email' && !item.read_at));
+}
+
 export const emptyNotifications: NotificationSnapshot = {
   owner: null, items: [], isBrowser: false, permission: "unsupported", phoneAlerts: "checking",
 };
@@ -80,12 +88,24 @@ export function useNotificationSession(userId: string | null) {
       const request = { owner: userId, changes: [] as NotificationChange[] };
       pendingLoad.current = request;
       try {
-        const { data } = await supabase.from("app_notifications")
-          .select("id,type,title,body,href,entity_id,created_at,read_at")
-          .eq("recipient_id", userId).order("created_at", { ascending: false }).limit(30);
-        if (data && active) {
-          const items = request.changes.reduce((items, change) => change(items), data as AppNotification[]);
-          update((current) => ({ ...current, items }));
+        const columns = "id,type,title,body,href,entity_id,created_at,read_at";
+        const [recent, pendingMail] = await Promise.all([
+          supabase.from("app_notifications").select(columns)
+            .eq("recipient_id", userId).order("created_at", { ascending: false }).limit(30),
+          supabase.from("app_notifications").select(columns)
+            .eq("recipient_id", userId).eq("type", "incoming_email").is("read_at", null)
+            .order("created_at", { ascending: false }).limit(1000),
+        ]);
+        if (recent.data && active) {
+          update((current) => {
+            const fallback = current.items.filter(item => item.type === 'incoming_email' && !item.read_at);
+            // Prefer the fresh recent row when the same ID appears in both reads.
+            const combined = retainNotificationFeed([
+              ...(pendingMail.data ?? fallback) as AppNotification[],
+              ...recent.data as AppNotification[],
+            ]);
+            return { ...current, items: retainNotificationFeed(request.changes.reduce((items, change) => change(items), combined)) };
+          });
         }
       } catch {
         // Keep the current list if the network drops during a refresh.
@@ -147,10 +167,14 @@ export function useNotificationSession(userId: string | null) {
         if (event.eventType === 'UPDATE') {
           // Verification by another Admin resolves the existing arrival alert.
           // Queue this change behind any older list response; do not push it again.
-          updateItems(userId, (items) => items.map((entry) => entry.id === item.id ? item : entry));
+          updateItems(userId, (items) => retainNotificationFeed(
+            items.some(entry => entry.id === item.id)
+              ? items.map(entry => entry.id === item.id ? item : entry)
+              : item.type === 'incoming_email' && !item.read_at ? [...items,item] : items
+          ));
           return;
         }
-        updateItems(userId, (items) => items.some((entry) => entry.id === item.id) ? items : [item, ...items].slice(0, 30));
+        updateItems(userId, (items) => items.some((entry) => entry.id === item.id) ? items : retainNotificationFeed([item, ...items]));
         if ("serviceWorker" in navigator && browserPermission() === "granted") {
           void navigator.serviceWorker.ready.then((registration) => {
             if (!active || browserPermission() !== "granted") return;

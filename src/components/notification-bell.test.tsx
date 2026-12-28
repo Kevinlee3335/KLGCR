@@ -9,6 +9,7 @@ const removeChannel = vi.fn().mockResolvedValue(undefined);
 const state = vi.hoisted(() => ({
   items: [] as Array<{id:string;title:string;body:string;href:string;created_at:string;read_at:null}>,
   load: vi.fn(),
+  pendingMail: vi.fn(),
   update: vi.fn(),
   channel: vi.fn(),
   insert: new Map<string, (event: {new: unknown;eventType?:string}) => void>(),
@@ -17,9 +18,12 @@ const state = vi.hoisted(() => ({
 vi.mock("@/lib/supabase/client", () => ({
   createClient: () => ({
     from: () => ({
-      select: () => ({ eq: (column: string, userId: string) => ({ order: () => ({ limit: async () => {
-        return { data: await (state.load(column, userId) ?? state.items) };
-      } }) }) }),
+      select: () => ({ eq: (column: string, userId: string) => ({
+        order: () => ({ limit: async () => ({data: await (state.load(column, userId) ?? state.items)}) }),
+        eq: (typeColumn: string, type: string) => ({ is: (readColumn: string, readAt: unknown) => ({
+          order: () => ({limit: async () => ({data: await (state.pendingMail(column,userId,typeColumn,type,readColumn,readAt) ?? [])})})
+        }) })
+      }) }),
       update: () => ({ in: () => ({ eq: (...args: unknown[]) => state.update(...args) }) }),
     }),
     channel: (name: string) => {
@@ -178,6 +182,21 @@ describe("notification session during dashboard navigation", () => {
     fireEvent.click(screen.getByRole("button", {name:"Open notifications"}));
     expect(screen.getByText("New payment email").closest("a")).not.toHaveClass("unread");
     view.unmount();
+  });
+
+  it("keeps an older pending supplier mail visible beyond 30 archived notifications, without duplicate alerts", async () => {
+    const sigma = {...notice("sigma", "SIGMA — Invoice U1-26010471"), type:"incoming_email", created_at:"2026-12-28T03:29:00Z"};
+    state.items = Array.from({length:30},(_,i) => ({...notice(String(i), "Archived email "+i),type:"incoming_email",created_at:"2026-12-28T04:36:00Z",read_at:"2026-12-28T04:57:00Z"})) as unknown as typeof state.items;
+    state.pendingMail.mockResolvedValueOnce([sigma,sigma]);
+    render(<DashboardNotificationSession><NotificationBell userId="kevin"/><IncomingMailFollowUp userId="kevin"/></DashboardNotificationSession>);
+    await screen.findByRole("region",{name:"New incoming emails"});
+    expect(screen.getAllByText(sigma.title)).toHaveLength(1);
+    expect(state.pendingMail).toHaveBeenCalledWith("recipient_id","kevin","type","incoming_email","read_at",null);
+    act(() => state.insert.get("notifications-kevin")?.({eventType:"UPDATE",new:{...sigma,read_at:"2026-12-28T05:00:00Z"}}));
+    expect(screen.queryByRole("region",{name:"New incoming emails"})).not.toBeInTheDocument();
+    act(() => state.insert.get("notifications-kevin")?.({eventType:"UPDATE",new:sigma}));
+    await screen.findByRole("region",{name:"New incoming emails"});
+    expect(screen.getAllByText(sigma.title)).toHaveLength(1);
   });
 
   it("drops delayed phone alerts from the old account and handles rejected device notifications", async () => {
