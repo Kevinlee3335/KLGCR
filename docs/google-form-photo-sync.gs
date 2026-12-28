@@ -11,55 +11,83 @@ function syncComplaintPhotos() {
     // The photo destination is fixed; do not depend on the legacy intake URL or forward the secret elsewhere.
     if (!secret) throw new Error('Existing form secret unavailable');
     var endpoint='https://klgcr-maintenance-system.vercel.app/api/google-form/complaint-photos';
-    function call(body) {
-      var res=UrlFetchApp.fetch(endpoint,{method:'post',contentType:'application/json',headers:{'x-klgcr-form-secret':secret},payload:JSON.stringify(body),muteHttpExceptions:true,followRedirects:false});
+    function request(body){
+      return {url:endpoint,method:'post',contentType:'application/json',headers:{'x-klgcr-form-secret':secret},payload:JSON.stringify(body),muteHttpExceptions:true,followRedirects:false};
+    }
+    function decode(res){
       var status=res.getResponseCode();
       if(status<200||status>=300)throw new Error('Photo endpoint returned '+status);
       return JSON.parse(res.getContentText());
     }
+    function call(body){var req=request(body),url=req.url;delete req.url;return decode(UrlFetchApp.fetch(url,req));}
     function report(item,code){
       call({action:'fail',complaintId:item.complaint_id,driveId:item.drive_id,code:code});
       failed++;
     }
-    while(Date.now()-started<230000) {
+    function imageMime(bytes){
+      function at(n){return (bytes[n]+256)%256;}
+      if(bytes.length<12)return '';
+      if(at(0)===255&&at(1)===216&&at(2)===255)return 'image/jpeg';
+      if([137,80,78,71,13,10,26,10].every(function(v,k){return at(k)===v;}))return 'image/png';
+      if(at(0)===82&&at(1)===73&&at(2)===70&&at(3)===70&&at(8)===87&&at(9)===69&&at(10)===66&&at(11)===80)return 'image/webp';
+      return '';
+    }
+    function sendBatch(group){
+      // Bounded concurrent requests. Each immutable upload and finish still has its own exact ID and hash.
+      var prepared=UrlFetchApp.fetchAll(group.map(function(g){return request(Object.assign({action:'prepare'},g.details));}));
+      var uploads=[],finishes=[];
+      group.forEach(function(g,i){
+        try{
+          var p=decode(prepared[i]);
+          if(p.archived){archived++;return;}
+          if(p.alreadyUploaded){finishes.push(g);return;}
+          if(typeof p.uploadUrl!=='string'||!/^https:\/\/zmypsakuyqpctbusrkps\.supabase\.co\/storage\/v1\/object\/upload\/sign\/complaint-original-photos\//.test(p.uploadUrl))throw new Error('Unexpected upload destination');
+          uploads.push({g:g,req:{url:p.uploadUrl,method:'put',contentType:g.details.mime,headers:{'x-upsert':'false','cache-control':'max-age=0'},payload:g.bytes,muteHttpExceptions:true,followRedirects:false}});
+        }catch(e){report(g.item,'network_error');}
+      });
+      if(uploads.length){
+        var responses=UrlFetchApp.fetchAll(uploads.map(function(u){return u.req;}));
+        uploads.forEach(function(u,i){
+          var code=responses[i].getResponseCode();
+          if((code>=200&&code<300)||code===409)finishes.push(u.g);
+          else report(u.g.item,'upload_failed');
+        });
+      }
+      if(finishes.length){
+        var results=UrlFetchApp.fetchAll(finishes.map(function(g){return request(Object.assign({action:'finish'},g.details));}));
+        finishes.forEach(function(g,i){
+          try{if(!decode(results[i]).archived)throw new Error('Photo not archived');archived++;}
+          catch(e){report(g.item,'verification_failed');}
+        });
+      }
+    }
+    while(Date.now()-started<215000) {
       var queued=call({action:'list'}).items||[];
       if(!queued.length)break;
-      var stop=false;
-      for(var n=0;n<queued.length;n++){
-        if(Date.now()-started>=230000){stop=true;break;}
-        var item=queued[n],id=item.complaint_id,fileId=item.drive_id;
-        if(!/^[a-f0-9-]{36}$/i.test(id)||!(/^[A-Za-z0-9_-]{20,80}$/).test(fileId))throw new Error('Invalid enrolled photo reference');
-        var file,bytes,mime,stage='drive_unavailable';
-        try {
-          // Read only the exact file IDs returned for existing enrolled complaint rows.
-          file=DriveApp.getFileById(fileId);
-          if(file.getSize()>26214400){report(item,'too_large');continue;}
-          var blob=file.getBlob();
-          mime=blob.getContentType();
-          if(['image/jpeg','image/png','image/webp'].indexOf(mime)===-1){report(item,'unsupported_image');continue;}
-          bytes=blob.getBytes();
-          if(bytes.length>26214400){report(item,'too_large');continue;}
-          var sha=Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,bytes).map(function(b){return ('0'+((b+256)%256).toString(16)).slice(-2);}).join('');
-          var details={complaintId:id,driveId:fileId,mime:mime,size:bytes.length,sha:sha};
-          stage='network_error';
-          var prepare=call(Object.assign({action:'prepare'},details));
-          if(prepare.archived){archived++;continue;}
-          if(!prepare.alreadyUploaded){
-            var uploadUrl=prepare.uploadUrl;
-            if(typeof uploadUrl!=='string'||!/^https:\/\/zmypsakuyqpctbusrkps\.supabase\.co\/storage\/v1\/object\/upload\/sign\/complaint-original-photos\//.test(uploadUrl))throw new Error('Unexpected upload destination');
-            stage='upload_failed';
-            var upload=UrlFetchApp.fetch(uploadUrl,{method:'put',contentType:mime,headers:{'x-upsert':'false','cache-control':'max-age=0'},payload:bytes,muteHttpExceptions:true,followRedirects:false});
-            var uploadStatus=upload.getResponseCode();
-            // A prior upload may have succeeded; the server verifies bytes during finish.
-            if((uploadStatus<200||uploadStatus>=300)&&uploadStatus!==409)throw new Error('Photo upload failed');
-          }
-          stage='verification_failed';
-          var result=call(Object.assign({action:'finish'},details));
-          if(!result.archived)throw new Error('Photo not archived');
-          archived++;
-        }catch(e){report(item,stage);}
+      var n=0;
+      while(n<queued.length&&Date.now()-started<215000){
+        var group=[],total=0;
+        while(n<queued.length&&group.length<4&&Date.now()-started<215000){
+          var item=queued[n],id=item.complaint_id,fileId=item.drive_id;
+          if(!/^[a-f0-9-]{36}$/i.test(id)||!(/^[A-Za-z0-9_-]{20,80}$/).test(fileId))throw new Error('Invalid enrolled photo reference');
+          var file,size,blob,bytes,mime,stage='drive_unavailable';
+          try {
+            // Never enumerate Drive or copy a file absent from the enrolled complaint queue.
+            file=DriveApp.getFileById(fileId);size=file.getSize();
+            if(size>26214400){report(item,'too_large');n++;continue;}
+            // Do not hold more than 16 MiB of ordinary images in a group; large images run alone.
+            if(group.length&&total+size>16777216)break;
+            blob=file.getBlob();bytes=blob.getBytes();
+            if(bytes.length>26214400){report(item,'too_large');n++;continue;}
+            mime=imageMime(bytes);
+            if(!mime){report(item,'unsupported_image');n++;continue;}
+            var sha=Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,bytes).map(function(b){return ('0'+((b+256)%256).toString(16)).slice(-2);}).join('');
+            group.push({item:item,details:{complaintId:id,driveId:fileId,mime:mime,size:bytes.length,sha:sha},bytes:bytes});
+            total+=bytes.length;n++;
+          }catch(e){report(item,stage);n++;}
+        }
+        if(group.length)sendBatch(group);
       }
-      if(stop)break;
     }
   } finally {
     lock.releaseLock();

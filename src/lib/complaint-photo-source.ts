@@ -31,3 +31,8 @@ export function complaintPhotoUrls(id:string,source:string|null|undefined,photo:
   const count=source==="google_form"?complaintDriveIds(photo).length:existingComplaintStorage(photo)?1:0;
   return Array.from({length:count},(_,index)=>`/api/complaint-photo?complaintId=${id}&index=${index}`);
 }
+
+/** Preserve the previously available Drive original as an admin-only fallback when inline preview fails. */
+export function complaintOriginalAttachmentUrls(source:string|null|undefined,photo:string|null|undefined){
+  return source==="google_form"?complaintDriveIds(photo).map(file=>`https://drive.google.com/open?id=${file}`):[];
+}
