@@ -12,14 +12,15 @@ const replacement={strokes:[[[.2,.3],[.9,.6]]]};
 const hash='a'.repeat(64);
 let db:PGlite,sequence=0;
 let restored:string,tooNew:string;
+let pendingBeforeCutover:{id:string;email:string},pendingReviewId:string;
 
-async function quote(folder="Quotation"){
+async function quote(folder="Quotation",receivedAt="2026-12-28T05:00:00Z"){
  sequence++;
  const id=`80000000-0000-4000-8000-${String(sequence).padStart(12,'0')}`;
  const email=`1234567890abc${String(sequence).padStart(3,'0')}`;
  await db.exec('reset role');
  await db.query("insert into supplier_mail_documents(id,company,content_hash,file_name,folder,storage_path,size_bytes) values($1,'mfe',$2,$4,$5,$3,100)",[id,String(sequence).padStart(64,'0'),`mfe/${id}.pdf`,folder+'.pdf',folder]);
- await db.query("insert into supplier_emails(id,company,sender,subject,received_at) values($1,'mfe','mfetsb@gmail.com','Quotation',now())",[email]);
+ await db.query("insert into supplier_emails(id,company,sender,subject,received_at) values($1,'mfe','mfetsb@gmail.com','Quotation',$2)",[email,receivedAt]);
  await db.query("insert into supplier_mail_attachments(message_id,part_id,file_name,document_id) values($1,'1','Quotation.pdf',$2)",[email,id]);
  await db.exec('set role service_role');return {id,email};
 }
@@ -75,10 +76,10 @@ beforeAll(async()=>{
  '20261113063516_archive_historical_unifi_invoices','20261113070208_unifi_invoice_delivery','20261113071407_parallel_document_verification',
  '20261112092302_compliance_approval_delivery','20261201053000_supplier_quotation_single_verification'
  ]) await db.exec(readFileSync(`supabase/migrations/${migration}.sql`,'utf8'));
- const old=await quote();
+ const old=await quote("Quotation","2026-11-20T02:00:00Z");
  restored=(await db.query<{id:string}>("select review_supplier_quotation($1,$2,$3,'verify') id",[kevin,old.id,old.email])).rows[0].id;
  await db.query("select review_supplier_quotation($1,$2,$3,'approve')",[james,old.id,old.email]);
- const newer=await quote();
+ const newer=await quote("Quotation","2026-11-21T02:00:00Z");
  tooNew=(await db.query<{id:string}>("select review_supplier_quotation($1,$2,$3,'verify') id",[fikri,newer.id,newer.email])).rows[0].id;
  await db.query("select review_supplier_quotation($1,$2,$3,'approve')",[james,newer.id,newer.email]);
  await db.exec('reset role');
@@ -86,8 +87,12 @@ beforeAll(async()=>{
  await db.query("update user_e_signatures set updated_at='2026-12-03T00:00:00Z' where user_id=$1",[fikri]);
  await db.exec(readFileSync('supabase/migrations/20261202040742_supplier_quotation_signed_pdf.sql','utf8'));
  await db.exec(readFileSync('supabase/migrations/20261228035500_supplier_document_review.sql','utf8'));
+ pendingBeforeCutover=await quote('Invoice','2026-12-01T00:00:00Z');
+ pendingReviewId=(await db.query<{id:string}>('select review_signed_supplier_document($1,$2,$3,$4,$5::jsonb) id',[kevin,pendingBeforeCutover.id,pendingBeforeCutover.email,'verify',JSON.stringify(signature)])).rows[0].id;
+ await db.exec('reset role');
+ await db.exec(readFileSync('supabase/migrations/20261228042439_supplier_mail_review_cutover.sql','utf8'));
  await db.exec('set role service_role');
-});
+},60000);
 afterAll(async()=>{await db?.close();});
 
 describe('supplier quotation signature snapshots',()=>{
@@ -224,5 +229,49 @@ describe('standalone supplier document approvals',()=>{
   const q=await quote();
   const id=await reviewDocument(kevin,q);
   expect(await state(id)).toMatchObject({kind:'quotation',supplier_review_folder:null,review_stage:'james'});
+ });
+});
+
+describe('historical supplier mail cutover',()=>{
+ async function generic(actor:string,q:{id:string;email:string},action='verify'){
+  return (await db.query<{id:string}>('select review_signed_supplier_document($1,$2,$3,$4,$5::jsonb) id',[actor,q.id,q.email,action,JSON.stringify(signature)])).rows[0].id;
+ }
+ it('keeps a genuinely verified prior pending review approved by James under its original identity',async()=>{
+  expect((await state(pendingReviewId)).review_stage).toBe('james');
+  expect(await generic(james,pendingBeforeCutover,'approve')).toBe(pendingReviewId);
+  expect((await state(pendingReviewId)).review_stage).toBe('approved');
+  expect((await db.query('select status from compliance_document_delivery where document_id=$1',[pendingReviewId])).rows).toEqual([{status:'pending'}]);
+ });
+ it('archives historical backfill without creating a standalone review via either signed entry point',async()=>{
+  const q=await quote('Quotation','2026-12-01T00:00:00Z');
+  await expect(generic(kevin,q)).rejects.toThrow('archive-only');
+  await expect(review(kevin,q)).rejects.toThrow('archive-only');
+  expect((await db.query('select id from supplier_mail_documents where id=$1',[q.id])).rows).toEqual([{id:q.id}]);
+  expect((await db.query('select id from compliance_cycle_documents where supplier_document_id=$1',[q.id])).rows).toEqual([]);
+ });
+ it('rejects old invoice and exact old PDF later resent in newly received mail',async()=>{
+  const q=await quote('Invoice','2026-12-01T00:00:00Z');
+  await expect(generic(kevin,q)).rejects.toThrow('archive-only');
+  const fresh=await quote('Invoice','2026-12-29T01:00:00Z');
+  await db.exec('reset role');
+  await db.query("insert into supplier_mail_attachments(message_id,part_id,file_name,document_id) values($1,'2','Old invoice.pdf',$2)",[fresh.email,q.id]);
+  await db.exec('set role service_role');
+  await expect(generic(kevin,{id:q.id,email:fresh.email})).rejects.toThrow('archive-only');
+  expect((await db.query('select * from supplier_mail_review_candidates(array[$1::uuid,$2::uuid])',[q.id,fresh.id])).rows).toEqual([{document_id:fresh.id,source_message_id:fresh.email}]);
+  const id=await generic(fikri,fresh);await generic(james,fresh,'approve');expect((await state(id)).review_stage).toBe('approved');
+ });
+ it('allows the precise explicitly approved SIGMA exception, not any other older document',async()=>{
+  await db.exec('reset role');
+  const sigma='80000000-0000-4000-8000-000000000999',msg='1a2baad1031b9435';
+  await db.query("insert into supplier_emails(id,company,sender,subject,received_at) values($1,'sigma','yuva.raj@sigmamy.com','Invoice','2026-12-28T03:23:45Z')",[msg]);
+  await db.query("insert into supplier_mail_documents(id,company,content_hash,file_name,folder,storage_path,size_bytes) values($1,'sigma','dec46dd64e1022ef1fb60b88f739a4f8daeebedf2b99bca9f71e1afb1f61cb2f','Invoice.pdf','Invoice','fixture/sigma.pdf',100)",[sigma]);
+  await db.query("insert into supplier_mail_attachments(message_id,part_id,file_name,document_id) values($1,'1','Invoice.pdf',$2)",[msg,sigma]);
+  await db.exec("set role authenticated;select set_config('test.management','false',false)");
+  expect((await db.query('select * from supplier_mail_review_candidates(array[$1::uuid])',[sigma])).rows).toEqual([]);
+  await db.exec("select set_config('test.management','true',false)");
+  expect((await db.query('select * from supplier_mail_review_candidates(array[$1::uuid])',[sigma])).rows).toEqual([{document_id:sigma,source_message_id:msg}]);
+  await db.exec('set role service_role');
+  const id=await generic(kevin,{id:sigma,email:msg});expect((await state(id)).review_stage).toBe('james');
+  await generic(james,{id:sigma,email:msg},'approve');expect((await state(id)).review_stage).toBe('approved');
  });
 });

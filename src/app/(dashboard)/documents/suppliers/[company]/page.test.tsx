@@ -5,6 +5,7 @@ import { createClient } from "@supabase/supabase-js";
 import { beforeEach, expect, it, vi } from "vitest";
 import CompanyArchive from "./page";
 import SupplierEmail from "./emails/[id]/page";
+import {splitSupplierMessage} from "@/lib/supplier-mail/message-body";
 
 const mocks = vi.hoisted(() => ({ db: vi.fn(), role: vi.fn() }));
 vi.mock("@/lib/supabase/server", () => ({ createClient: mocks.db }));
@@ -24,6 +25,7 @@ const email = { id, company, subject: "Annual inspection", sender: "supplier@exa
   body_text: "Please check the enclosed inspection report." };
 let quotationReview: Record<string, unknown> | null = null;
 let attachmentRows: Record<string, unknown>[] | null = null;
+let candidates: Record<string,unknown>[] | null = null;
 const requests: URL[] = [];
 const gates = new Map<string, Promise<void>>();
 function pause(table: string) {
@@ -34,7 +36,7 @@ function pause(table: string) {
 function reads(table: string) { return requests.filter(url => url.pathname.endsWith("/" + table)); }
 
 beforeEach(() => {
-  gates.clear(); requests.length = 0; quotationReview=null; attachmentRows=null; archiveDocument.folder="Service Report";
+  gates.clear(); requests.length = 0; quotationReview=null; attachmentRows=null; candidates=null; archiveDocument.folder="Service Report";
   mocks.role.mockReset().mockResolvedValue({ role: "admin" });
   mocks.db.mockReset().mockResolvedValue(createClient("https://archive.example", "test-key", {
     auth: { persistSession: false, autoRefreshToken: false },
@@ -44,6 +46,8 @@ beforeEach(() => {
       requests.push(url);
       await gates.get(table);
       switch (table) {
+        case "supplier_mail_review_candidates":
+          return Response.json(candidates??[{document_id:archiveDocument.id,source_message_id:id}]);
         case "supplier_mail_suppliers":
           return Response.json([{ id: url.searchParams.get("id")?.slice(3), name: "Test supplier" }]);
         case "supplier_emails":
@@ -243,4 +247,48 @@ it('displays the supplier invoice preview and correct reviewer controls without 
  mocks.role.mockResolvedValue({id:'eeab5f04-30c3-42bd-a095-58e56c814358',role:'admin'});
  const awaiting=await stream(page(),()=>{});
  expect(awaiting).toContain('Awaiting James Approve');expect(awaiting).toContain('>Approve</button>');
+});
+
+it('displays historical documents as archive-only in folder and email and still allows opening the PDF',async()=>{
+ candidates=[];
+ archiveDocument.folder='Quotation';
+ mocks.role.mockResolvedValue({role:'admin',id:'7a40e00f-2e95-4c27-83d9-0f7dba788b77'});
+ for(const page of [CompanyArchive({params:Promise.resolve({company}),searchParams:Promise.resolve({folder:'Quotation'})}),SupplierEmail({params:Promise.resolve({company,id})})]){
+  const html=await stream(page,()=>{});
+  expect(html).toContain('Archived · No new approval required');expect(html).toContain('Open PDF');expect(html).not.toContain('>Verify</button>');expect(html).not.toContain('>Approve</button>');
+ }
+});
+it('keeps an existing James review actionable even if the archived source predates cutover',async()=>{
+ candidates=[];
+ archiveDocument.folder='Quotation';
+ mocks.role.mockResolvedValue({role:'admin',id:'eeab5f04-30c3-42bd-a095-58e56c814358'});
+ quotationReview={id:'review',supplier_document_id:archiveDocument.id,source_message_id:id,kind:'quotation',source:'supplier_email',review_stage:'james',cycle:null,kevin_verified_at:'2026-12-01T05:00:00Z',fikri_verified_at:null,james_approved_at:null,compliance_document_delivery:null};
+ const html=await stream(SupplierEmail({params:Promise.resolve({company,id})}),()=>{});
+ expect(html).toContain('Awaiting James Approve');expect(html).toContain('>Approve</button>');
+});
+it('provides searchable supplier inbox, reading pane and unopened quoted conversation without dropping source text',async()=>{
+ const old=email.body_text;
+ email.body_text='New message.\n\nOn Sat, 10 Oct 2026 at 12:22, KLG Residence <enquiry@example.com>\nwrote:\n> Previous message.\n';
+ try{
+  const html=await stream(SupplierEmail({params:Promise.resolve({company,id})}),()=>{});
+  expect(html).toContain('aria-label="Email inbox"');expect(html).toContain('Search emails');expect(html).toContain('Unread');
+  expect(html).toContain('New message.');expect(html).toContain('<details class="supplier-quoted-history">');expect(html).toContain('Show previous conversation');expect(html).toContain('Previous message.');
+  expect(html.indexOf('PDF attachments')).toBeLessThan(html.indexOf('Show previous conversation'));
+ }finally{email.body_text=old;}
+});
+
+it.each([
+ 'Latest.\n\nOn Sat, 10 Oct 2026 at 12:22, KLG Residence <enquiry@example.com>\nwrote:\n> Old message.',
+ 'Latest.\r\n\r\n-----Original Message-----\r\nOld message.',
+ 'Latest.\nFrom: Old sender\nSent: Monday\nTo: KLG\nSubject: Older subject\nOld message.',
+ 'Latest.\n> Old message.\n> Further quote.',
+])('keeps the entire exact message across current and collapsed history',body=>{
+ const parts=splitSupplierMessage(body);
+ expect(parts.current).toContain('Latest.');
+ expect(parts.history).toContain('Old message.');
+ expect(parts.current+parts.history).toBe(body);
+});
+it('does not hide ambiguous ordinary body content',()=>{
+ const body='Latest.\nOn Monday we will install.\nFrom: Supplier scheduling.\nLine two.';
+ expect(splitSupplierMessage(body)).toEqual({current:body,history:''});
 });

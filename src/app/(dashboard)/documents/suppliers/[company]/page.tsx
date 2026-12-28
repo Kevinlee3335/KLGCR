@@ -6,12 +6,13 @@ import { AppShell } from '@/components/app-shell';
 import { SupplierDocumentFolder } from '@/components/supplier-document-folder';
 import { SupplierDocumentButton } from '@/components/supplier-document-button';
 import { SupplierComplianceLinks, supplierComplianceLinks } from '@/components/supplier-compliance-links';
+import { SupplierInboxList, SupplierInboxEmpty } from '@/components/supplier-mail-inbox';
 import { SupplierPriceHistory } from '@/components/supplier-price-history';
 import { requireRole } from '@/lib/auth';
 import { getSupplierCompany } from '@/lib/supplier-mail/queries';
 import { createClient } from '@/lib/supabase/server';
 import { folders, type Folder } from '@/lib/supplier-mail/rules';
-export default async function CompanyArchive({params,searchParams}:{params:Promise<{company:string}>;searchParams:Promise<{folder?:string;q?:string;page?:string}>}) {
+export default async function CompanyArchive({params,searchParams}:{params:Promise<{company:string}>;searchParams:Promise<{folder?:string;q?:string;page?:string;unread?:string}>}) {
   const profile=await requireRole(['admin','management_viewer']);
   const {company}=await params;
   const db=await createClient();
@@ -22,12 +23,12 @@ export default async function CompanyArchive({params,searchParams}:{params:Promi
   const q=(search.q || '').slice(0,200).replace(/[%_,()]/g,' ');
   const page=Math.max(1,Math.min(10000,Number.parseInt(search.page || '1') || 1));
   return <AppShell profile={profile} title={supplier.name}><div className="supplier-archive"><p><DirectPageLink className="supplier-back" href="/documents/suppliers">← Company folders</DirectPageLink></p><nav className="supplier-tabs" aria-label="Company document folders"><DirectPageLink className={!folder?"is-active":""} href={`/documents/suppliers/${company}`}>Emails</DirectPageLink>{folders.map(f=><DirectPageLink className={folder===f?"is-active":""} key={f} href={`?folder=${encodeURIComponent(f)}`}>{f}</DirectPageLink>)}</nav>
-    <section className="supplier-records"><header className="supplier-records-toolbar"><h2>{folder || 'Emails'}</h2><form className="supplier-search"><input type="hidden" name="folder" value={folder || ''}/><label><span className="supplier-sr-only">Search {folder?'filename':'email subject'}</span><input placeholder={folder?'Search item, description or number…':'Search emails…'} name="q" defaultValue={q} type="search" maxLength={200}/></label><button className="supplier-small-action" type="submit">Search</button></form></header>
+    {!folder?<div className="supplier-mail-inbox"><Suspense fallback={<p role="status">Loading emails…</p>}><SupplierInboxList db={db} company={company} userId={profile.id} rawSearch={search}/></Suspense><div className="supplier-inbox-welcome">{q&&<Suspense key={q} fallback={null}><SupplierPriceHistory company={company} query={q}/></Suspense>}<SupplierInboxEmpty/></div></div>:<section className="supplier-records"><header className="supplier-records-toolbar"><h2>{folder || 'Emails'}</h2><form className="supplier-search"><input type="hidden" name="folder" value={folder || ''}/><label><span className="supplier-sr-only">Search {folder?'filename':'email subject'}</span><input placeholder={folder?'Search item, description or number…':'Search emails…'} name="q" defaultValue={q} type="search" maxLength={200}/></label><button className="supplier-small-action" type="submit">Search</button></form></header>
     {q&&<Suspense key={q} fallback={null}><SupplierPriceHistory company={company} query={q}/></Suspense>}
     <Suspense key={JSON.stringify([company, folder, q, page])} fallback={<p role="status">Loading archive…</p>}>
       <ArchiveResults db={db} company={company} folder={folder} q={q} page={page} isAdmin={profile.role==='admin'} userId={profile.id}/>
     </Suspense>
-    </section></div></AppShell>;
+    </section>}</div></AppShell>;
 }
 
 async function ArchiveResults({ db, company, folder, q, page, isAdmin, userId }: {

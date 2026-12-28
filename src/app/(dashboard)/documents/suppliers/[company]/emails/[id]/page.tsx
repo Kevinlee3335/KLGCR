@@ -1,5 +1,8 @@
 import Link from 'next/link';
 import { Suspense } from 'react';
+import { SupplierInboxList, inboxSearch, inboxUrl, type InboxSearch } from '@/components/supplier-mail-inbox';
+import { splitSupplierMessage, splitSupplierSender } from '@/lib/supplier-mail/message-body';
+import { ArrowLeft, ExternalLink, Paperclip } from 'lucide-react';
 import '../../../supplier-mail.css';
 import { notFound } from 'next/navigation';
 import { AppShell } from '@/components/app-shell';
@@ -13,7 +16,7 @@ import { getSupplierCompany } from '@/lib/supplier-mail/queries';
 import { createClient } from '@/lib/supabase/server';
 import { mailbox } from '@/lib/supplier-mail/rules';
 import paymentStyles from '@/components/payment-mail.module.css';
-export default async function SupplierEmail({params}:{params:Promise<{company:string;id:string}>}) {
+export default async function SupplierEmail({params,searchParams}:{params:Promise<{company:string;id:string}>;searchParams?:Promise<InboxSearch>}) {
   const profile=await requireRole(['admin','management_viewer']);
   const {company,id}=await params;
   if(!/^[0-9a-f]{10,40}$/.test(id))notFound();
@@ -25,23 +28,41 @@ export default async function SupplierEmail({params}:{params:Promise<{company:st
   if(!supplier)notFound();
   if(result.error)return <AppShell profile={profile} title="Supplier email"><p role="alert">Unable to load email.</p></AppShell>;
   const email=result.data;if(!email)notFound();
+  const search=await searchParams??{};
+  const sender=splitSupplierSender(email.sender);
+  const body=splitSupplierMessage(email.body_text||'Open the original email to view formatted content.');
+  const received=new Date(email.received_at);
   return <AppShell profile={profile} title={supplier.name}>
     <SupplierEmailRead id={id}/>
     <div className="supplier-archive supplier-email-detail">
-      <p><Link className="supplier-back" href={`/documents/suppliers/${company}`}>← Company emails</Link></p>
-      <section className="supplier-records supplier-message">
-        <h2>{email.subject || '(No subject)'}</h2>
-        <p>From: {email.sender}<br/>{new Date(email.received_at).toLocaleString('en-MY',{timeZone:'Asia/Kuala_Lumpur'})}</p>
-        <a className="supplier-small-action" href={`https://mail.google.com/mail/u/?authuser=${encodeURIComponent(mailbox)}#all/${id}`} target="_blank" rel="noreferrer">Open original in Gmail</a>
-        <div style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere',marginTop:24}}>{email.body_text || 'Open the original email to view formatted content.'}</div>
-        {profile.role==='admin' && <AcknowledgeIncomingEmail sourceKind="supplier" sourceId={id}/>}
-      </section>
-      <section className="supplier-records supplier-message">
-        <h2>PDF attachments</h2>
-        <Suspense fallback={<p role="status">Loading attachments…</p>}>
-          <Attachments db={db} id={id} isAdmin={profile.role==='admin'} userId={profile.id}/>
-        </Suspense>
-      </section>
+      <p className="supplier-inbox-breadcrumb"><Link className="supplier-back" href={inboxUrl(company,inboxSearch(search))}><ArrowLeft size={14}/> Company emails</Link><Link className="supplier-back" href="/documents/suppliers">All suppliers</Link></p>
+      <nav className="supplier-tabs" aria-label="Company document folders"><Link className="is-active" href={inboxUrl(company,inboxSearch(search))}>Emails</Link>{folders.map(folder=><Link key={folder} href={`/documents/suppliers/${company}?folder=${encodeURIComponent(folder)}`}>{folder}</Link>)}</nav>
+      <div className="supplier-mail-inbox is-reading">
+        <Suspense fallback={<p role="status">Loading inbox…</p>}><SupplierInboxList db={db} company={company} userId={profile.id} rawSearch={search} selectedId={id}/></Suspense>
+        <article className="supplier-reading-pane" aria-label="Email message">
+          <header className="supplier-reading-header">
+            <h2>{email.subject || '(No subject)'}</h2>
+            <div className="supplier-sender-line">
+              <span className="supplier-sender-avatar" aria-hidden="true">{sender.name.slice(0,1).toUpperCase()}</span>
+              <div className="supplier-sender-identity"><strong>{sender.name}</strong>{sender.address&&<small>{sender.address}</small>}</div>
+              <time dateTime={email.received_at}>{received.toLocaleString('en-MY',{timeZone:'Asia/Kuala_Lumpur',day:'numeric',month:'short',year:'numeric',hour:'numeric',minute:'2-digit'})}</time>
+            </div>
+            <div className="supplier-message-actions">
+              <a className="supplier-small-action" href={`https://mail.google.com/mail/u/?authuser=${encodeURIComponent(mailbox)}#all/${id}`} target="_blank" rel="noreferrer"><ExternalLink size={14}/> Open original in Gmail</a>
+              {profile.role==='admin' && <AcknowledgeIncomingEmail sourceKind="supplier" sourceId={id}/>}
+              <a className="supplier-small-action" href="#supplier-attachments"><Paperclip size={14}/> Attachments</a>
+            </div>
+          </header>
+          <div className="supplier-reading-body">{body.current}</div>
+          <section className="supplier-reading-attachments" id="supplier-attachments">
+            <h3><Paperclip size={17}/> PDF attachments</h3>
+            <Suspense fallback={<p role="status">Loading attachments…</p>}>
+              <Attachments db={db} id={id} isAdmin={profile.role==='admin'} userId={profile.id}/>
+            </Suspense>
+          </section>
+          {body.history&&<details className="supplier-quoted-history"><summary>Show previous conversation</summary><div className="supplier-reading-body">{body.history}</div></details>}
+        </article>
+      </div>
     </div>
   </AppShell>;
 }
