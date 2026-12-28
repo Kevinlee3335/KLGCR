@@ -5,11 +5,14 @@ import { createAdminClient } from '@/lib/supabase/admin';
 import { classifyAttachment, inImportRange, legacySenderRules, mailbox, supplierForSender } from '@/lib/supplier-mail/rules';
 import { extractSupplierPdfText } from '@/lib/supplier-mail/pdf-text';
 import {deferIncomingMailPushes} from '@/lib/incoming-mail-notifications';
+import {claimAcknowledgement,recordAcknowledgement} from '@/lib/supplier-mail/acknowledgement';
 export const runtime = 'nodejs';
 const messageId = z.string().regex(/^[0-9a-f]{10,40}$/);
 const fileSchema = z.object({ partId: z.string().regex(/^[0-9.]{1,80}$/), filename: z.string().min(1).max(255), hash: z.string().regex(/^[0-9a-f]{64}$/), size: z.number().int().min(1).max(50 * 1024 * 1024), useSubjectHint: z.boolean().default(true) });
 const inputSchema = z.discriminatedUnion('op', [
   z.object({op:z.literal('config'), mailbox:z.literal(mailbox)}),
+  z.object({op:z.literal('reply-claim'), mailbox:z.literal(mailbox)}),
+  z.object({op:z.literal('reply-result'), mailbox:z.literal(mailbox),id:messageId,claimToken:z.string().uuid(),status:z.enum(['sent','blocked','uncertain']),gmailId:messageId.optional()}),
   z.object({op:z.literal('heartbeat'), mailbox:z.literal(mailbox)}),
   z.object({op:z.literal('message'), mailbox:z.literal(mailbox), id:messageId, sender:z.string().max(512), subject:z.string().max(2000), body:z.string().max(200000), receivedAt:z.string().datetime({offset:true})}),
   z.object({op:z.enum(['prepare','complete']), id:messageId, file:fileSchema}),
@@ -35,6 +38,11 @@ export async function POST(request: Request) {
   let input: z.infer<typeof inputSchema>;
   try { input = inputSchema.parse(JSON.parse(raw)); } catch { return NextResponse.json({error:'Invalid input'},{status:400}); }
   try {
+    if(input.op==='reply-claim') return NextResponse.json(await claimAcknowledgement(db));
+    if(input.op==='reply-result'){
+      if(input.status==='sent'&&!input.gmailId)return NextResponse.json({error:'Gmail message id required'},{status:400});
+      return NextResponse.json(await recordAcknowledgement(db,input));
+    }
     if (input.op === 'config') return NextResponse.json({senders:(await senderRules(db)).map(({rule}) => rule)});
     if (input.op === 'heartbeat') {
       const result = await db.from('supplier_mail_connections').update({last_checked_at:new Date().toISOString()}).eq('id',connection.data.id);

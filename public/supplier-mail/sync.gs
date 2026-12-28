@@ -1,4 +1,4 @@
-/* KLGCR supplier archive. Gmail read-only. No send/delete/label operations.
+/* KLGCR supplier archive. Gmail read + approved acknowledgement replies only. No delete/label operations.
  * Add Script Properties: KLGCR_ARCHIVE_TOKEN and KLGCR_ARCHIVE_ORIGIN.
  * Install appsscript.json from the accompanying manifest before running install().
  */
@@ -40,6 +40,9 @@ function syncSupplierMail() {
   try {
     if (Gmail.Users.getProfile('me').emailAddress.toLowerCase()!==ARCHIVE_ACCOUNT) throw new Error('Incorrect Gmail account.');
     var properties=PropertiesService.getScriptProperties(),now=Math.floor(Date.now()/1000),deadline=Date.now()+230000;
+    // The queued reply worker is independent of the archive cursor. No external
+    // message is sent merely by importing or reading a message.
+    try { archiveAcknowledgement_(); } catch(error) { console.log('Supplier acknowledgement worker requires review.'); }
     var senders=archiveSenderRules_(),scope=senders.join(',');
     if (properties.getProperty('ARCHIVE_SENDER_SCOPE')!==scope) {
       // Gmail page tokens are scoped to the search query. Keep the live time window.
@@ -133,4 +136,66 @@ function decodeGmailData_(data) {
   var encoded = String(data).replace(/\s/g, '').replace(/-/g, '+').replace(/_/g, '/');
   while (encoded.length % 4) encoded += '=';
   return Utilities.base64Decode(encoded);
+}
+
+
+function archiveAcknowledgementAddress_(sender) {
+  if(typeof sender!=='string'||/[\r\n]/.test(sender))return '';
+  var match=sender.match(/^[^<>]*<([^<>]+)>\s*$/),address=(match?match[1]:sender).trim().toLowerCase();
+  return /^[a-z0-9._%+-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+$/.test(address)&&address.length<=254?address:'';
+}
+function archiveAcknowledgementMime_(job,message) {
+  var headers=(message.payload||{}).headers||[];
+  function header(name){return (headers.find(function(h){return h.name.toLowerCase()===name;})||{}).value||'';}
+  var from=archiveAcknowledgementAddress_(header('from')),replyTo=header('reply-to');
+  var originalId=header('message-id').trim();
+  if(!from||from!==job.recipient||(replyTo&&archiveAcknowledgementAddress_(replyTo)!==from)||
+     !/^<[^<>\s\r\n]{1,300}>$/.test(originalId)||!message.threadId||
+     /^auto-replied$/i.test(header('auto-submitted'))||/^(bulk|list|junk)$/i.test(header('precedence'))||
+     (message.labelIds||[]).some(function(l){return l==='SPAM'||l==='TRASH'||l==='SENT';})) return null;
+  var subject=header('subject')||'(No subject)';
+  if(/[\r\n]/.test(subject)||subject.length>2000)return null;
+  if(!/^re:\s*/i.test(subject))subject='Re: '+subject;
+  var references=(header('references').match(/<[^<>\s\r\n]{1,300}>/g)||[]).slice(-8);
+  if(references.indexOf(originalId)===-1)references.push(originalId);
+  var boundary='klgcr_ack_'+job.id;
+  function b64(value){return Utilities.base64Encode(value,Utilities.Charset.UTF_8);}
+  function wrap(value){return b64(value).match(/.{1,76}/g).join('\r\n');}
+  // Fold encoded words at Unicode code-point boundaries, under RFC header limits.
+  var words=[],part='';
+  Array.from(subject).forEach(function(c){if(b64(part+c).length>60&&part){words.push('=?UTF-8?B?'+b64(part)+'?=');part='';}part+=c;});
+  if(part)words.push('=?UTF-8?B?'+b64(part)+'?=');
+  // Use the original Gmail thread and RFC message identity, not a guessed subject.
+  var lines=[
+    'From: KLG Campus Residence <'+ARCHIVE_ACCOUNT+'>','To: '+from,
+    'Subject: '+words.join('\r\n '),
+    'In-Reply-To: '+originalId,'References: '+references.join('\r\n '),
+    'Message-ID: <klgcr-ack-'+job.id+'@klgresidence.com>',
+    'Auto-Submitted: auto-replied','MIME-Version: 1.0',
+    'Content-Type: multipart/alternative; boundary="'+boundary+'"','',
+    '--'+boundary,'Content-Type: text/plain; charset=UTF-8','Content-Transfer-Encoding: base64','',wrap(job.text),
+    '--'+boundary,'Content-Type: text/html; charset=UTF-8','Content-Transfer-Encoding: base64','',wrap(job.html),
+    '--'+boundary+'--',''
+  ];
+  return {raw:Utilities.base64EncodeWebSafe(lines.join('\r\n'),Utilities.Charset.UTF_8),threadId:message.threadId};
+}
+function archiveAcknowledgement_() {
+  var job=archivePost_({op:'reply-claim',mailbox:ARCHIVE_ACCOUNT}).job;
+  if(!job){console.log('Supplier acknowledgement queue checked: no pending reply.');return;}
+  var result={op:'reply-result',mailbox:ARCHIVE_ACCOUNT,id:job.id,claimToken:job.claimToken,status:'blocked'};
+  var began=false;
+  try {
+    var message=Gmail.Users.Messages.get('me',job.id,{format:'metadata',metadataHeaders:['From','Reply-To','Subject','Message-ID','References','Auto-Submitted','Precedence']});
+    var mime=archiveAcknowledgementMime_(job,message);
+    if(mime) {
+      // Never resend this claim automatically if the API response is uncertain.
+      began=true;
+      var sent=Gmail.Users.Messages.send(mime,'me');
+      if(sent&&sent.id&&sent.threadId===message.threadId){result.status='sent';result.gmailId=sent.id;}
+      else result.status='uncertain';
+    }
+  } catch(error){result.status=began?'uncertain':'blocked';}
+  // The persisted claim survives a failed status callback; no blind resend.
+  archivePost_(result);
+  console.log('Supplier acknowledgement result recorded: '+result.status);
 }

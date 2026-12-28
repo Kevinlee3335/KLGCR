@@ -12,5 +12,6 @@ export async function acknowledgeIncomingEmail(sourceKind: 'supplier' | 'payment
   const db = await createClient();
   const {data,error} = await db.rpc('acknowledge_incoming_email',{p_source_kind:sourceKind,p_source_id:sourceId});
   if(error || !Array.isArray(data)) throw Error('Unable to acknowledge this email. Please try again.');
-  return {owner:profile.id,ids:data as string[]};
+  const reply=sourceKind==='supplier'?await db.from('supplier_acknowledgement_outbox').select('status').eq('message_id',sourceId).maybeSingle():null;
+  return {owner:profile.id,ids:data as string[],replyStatus:reply?.error?'unavailable':reply?.data?.status??null};
 }

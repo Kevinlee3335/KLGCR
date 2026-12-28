@@ -152,6 +152,7 @@ jobs:
             src/lib/supplier-quotation-review-artifact.test.ts \
             src/lib/compliance-approval-delivery.test.ts \
             src/lib/supplier-invoice-destination.database.test.ts \
+            src/lib/supplier-acknowledgement.database.test.ts \
             src/components/supplier-quotation-action.test.tsx \
             'src/app/(dashboard)/documents/suppliers/actions.test.ts' \
             'src/app/(dashboard)/documents/suppliers/[company]/page.test.tsx' \
