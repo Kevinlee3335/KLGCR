@@ -145,6 +145,16 @@ jobs:
             src/lib/supplier-quotation-reviewed-pdf.test.ts \
             src/lib/membership-profile.database.test.ts \
             src/components/membership-renewal-details.test.tsx
+      - name: Check all signed supplier document reviews and safe email delivery
+        run: |
+          npm test -- --maxWorkers=2 --testTimeout=120000 \
+            src/lib/supplier-quotation-signatures.database.test.ts \
+            src/lib/supplier-quotation-review-artifact.test.ts \
+            src/lib/compliance-approval-delivery.test.ts \
+            src/components/supplier-quotation-action.test.tsx \
+            'src/app/(dashboard)/documents/suppliers/actions.test.ts' \
+            'src/app/(dashboard)/documents/suppliers/[company]/page.test.tsx' \
+            'src/app/api/supplier-mail/documents/[id]/route.test.ts'
       - name: Check Gym expiry schedules, card returns and private renewal emails
         run: |
           npm test -- --maxWorkers=2 --testTimeout=15000 \

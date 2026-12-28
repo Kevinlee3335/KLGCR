@@ -181,7 +181,7 @@ it('automatically embeds the exact original quotation before review status finis
  expect(await done).toContain('>Verify</button>');
  expect(reads('supplier_mail_attachments')).toHaveLength(1);
 });
-it('keeps non-quotation attachments on the existing layout without embedding a PDF',async()=>{
+it('keeps service report attachments on the existing layout without embedding a PDF',async()=>{
  const html=await stream(SupplierEmail({params:Promise.resolve({company,id})}),()=>{});
  expect(html).toContain('Open PDF');expect(html).not.toContain('<iframe');
 });
@@ -229,4 +229,18 @@ it('keeps an in-flight quotation protected from a second retry action while show
  compliance_document_delivery:{status:'sending',recipient:null,error:'Connection check in progress.'}};
  const html=await stream(CompanyArchive({params:Promise.resolve({company}),searchParams:Promise.resolve({folder:'Quotation'})}),()=>{});
  expect(html).toContain('Connection check in progress.');expect(html).not.toContain('>Retry email</button>');
+});
+
+it('displays the supplier invoice preview and correct reviewer controls without requiring a service cycle',async()=>{
+ archiveDocument.folder='Invoice';
+ mocks.role.mockResolvedValue({id:'7a40e00f-2e95-4c27-83d9-0f7dba788b77',role:'admin'});
+ const page=()=>SupplierEmail({params:Promise.resolve({company,id})});
+ const verified=await stream(page(),()=>{});
+ expect(verified).toContain('Invoice PDF');expect(verified).toContain('>Verify</button>');
+ expect(verified).not.toContain('agree with the quotation and price');
+ quotationReview={id:'review',supplier_document_id:archiveDocument.id,source_message_id:id,kind:'supplier_document',supplier_review_folder:'Invoice',source:'supplier_email',review_stage:'james',cycle:null,
+ kevin_verified_at:'2026-12-28T03:00:00Z',fikri_verified_at:null,james_approved_at:null,compliance_document_delivery:null};
+ mocks.role.mockResolvedValue({id:'eeab5f04-30c3-42bd-a095-58e56c814358',role:'admin'});
+ const awaiting=await stream(page(),()=>{});
+ expect(awaiting).toContain('Awaiting James Approve');expect(awaiting).toContain('>Approve</button>');
 });

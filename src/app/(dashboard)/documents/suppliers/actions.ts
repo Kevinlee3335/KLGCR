@@ -23,9 +23,9 @@ export async function supplierDocumentUrl(id: string) {
   const db = await createClient();
   const doc = await db.from('supplier_mail_documents').select('storage_path,file_name,folder').eq('id',id).single();
   if (doc.error || !doc.data) throw new Error('Document not found.');
-  if (doc.data.folder === 'Quotation') {
+  {
     const review = await db.from('compliance_cycle_documents').select('source_message_id')
-      .eq('supplier_document_id',id).eq('kind','quotation').eq('source','supplier_email')
+      .eq('supplier_document_id',id).in('kind',['quotation','supplier_document']).eq('source','supplier_email')
       .in('review_stage',['james','approved']).order('created_at').limit(1).maybeSingle();
     if (review.error) throw new Error('Unable to read the quotation review.');
     if (review.data?.source_message_id) return `/api/supplier-mail/documents/${id}?${new URLSearchParams({messageId:review.data.source_message_id})}`;
@@ -64,11 +64,11 @@ export async function reviewSupplierQuotation(documentId: string, sourceMessageI
   const db = createAdminClient();
   const {supplierQuotationReviewSignature} = await import('@/lib/supplier-quotation-review-signature');
   const signature = await supplierQuotationReviewSignature(actor.id);
-  const result = await db.rpc('review_signed_supplier_quotation', {
+  const result = await db.rpc('review_signed_supplier_document', {
     p_actor_id:actor.id,p_supplier_document_id:documentId,p_source_message_id:sourceMessageId,p_action:action,
     p_signature:signature,
   });
-  if (result.error || !result.data) throw Error('Unable to save this review. Refresh and check the quotation and original email.');
+  if (result.error || !result.data) throw Error('Unable to save this review. Refresh and check the supplier document and original email.');
   const { after } = await import('next/server');
   const { dispatchComplianceApprovalEmail } = await import('@/lib/compliance-approval-delivery');
   const { dispatchDocumentReviewPushes } = await import('@/lib/document-review-notifications');
@@ -83,7 +83,7 @@ export async function retrySupplierQuotationMail(documentId: string) {
   if(documentReviewerStage(actor.id)!=='james')throw Error('Only James can retry an approved quotation email.');
   if(!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(documentId))throw Error('Invalid quotation.');
   const {data,error}=await createAdminClient().from('compliance_cycle_documents').select('id')
-    .eq('id',documentId).eq('kind','quotation').eq('source','supplier_email').eq('review_stage','approved').maybeSingle();
+    .eq('id',documentId).in('kind',['quotation','supplier_document']).eq('source','supplier_email').eq('review_stage','approved').maybeSingle();
   if(error||!data)throw Error('James must approve this quotation before delivery.');
   const {dispatchComplianceApprovalEmail}=await import('@/lib/compliance-approval-delivery');
   await dispatchComplianceApprovalEmail(documentId);

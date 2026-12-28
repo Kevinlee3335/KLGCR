@@ -172,3 +172,15 @@ it('rejects a stale v1 marker misplaced at the v2 path instead of silently showi
   await expect(ensureSupplierQuotationReviewArtifact(s.db, review, original)).rejects.toThrow('does not match this review');
   expect(mocks.render).not.toHaveBeenCalled(); expect(s.upload).not.toHaveBeenCalled();
 });
+
+it('separates the standalone invoice fingerprint and immutable PDF from quotation artifacts',async()=>{
+ const invoice={...review,kind:'supplier_document',supplier_review_folder:'Invoice'};
+ expect(supplierQuotationArtifactFingerprint(invoice)).not.toBe(supplierQuotationArtifactFingerprint(review));
+ const s=storage();
+ const first=await ensureSupplierQuotationReviewArtifact(s.db,invoice,original);
+ const second=await ensureSupplierQuotationReviewArtifact(s.db,invoice,original);
+ expect(first.storagePath).toContain('supplier-documents/');
+ expect(second.sha256).toBe(first.sha256);
+ expect(mocks.render.mock.calls[0][2]).toBe('invoice');
+ expect(()=>supplierQuotationArtifactFingerprint({...invoice,supplier_review_folder:null})).toThrow();
+});

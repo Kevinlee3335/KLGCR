@@ -2,12 +2,13 @@ import { createHash } from 'node:crypto';
 import { gmailGateway } from './billing-mail';
 import { BILLING_MAIL_FROM, BILLING_MAIL_TO } from './billing-mail-settings';
 import { documentReviewers } from './document-review-status';
-import { mailbox, supplierForSender } from './supplier-mail/rules';
+import { mailbox, supplierForSender, supplierReviewLabel } from './supplier-mail/rules';
 import { createAdminClient } from './supabase/admin';
 import { ensureSupplierQuotationReviewArtifact, supplierQuotationArtifactFingerprint, type SupplierQuotationArtifactReview } from './supplier-quotation-review-artifact';
 
 type AdminClient = ReturnType<typeof createAdminClient>;
-type DocumentKind = 'quotation' | 'invoice';
+type GatewayKind = 'quotation' | 'invoice';
+type DocumentKind = GatewayKind | 'supplier_document';
 type ApprovalDocument = {
   id: string;
   cycle_id: string | null;
@@ -66,7 +67,7 @@ async function resolveDestination(db: AdminClient, document: ApprovalDocument): 
     if (record.error) throw Error('Unable to read the related compliance record.');
     company = record.data.supplier_key;
     sender = record.data.contact_email;
-  } else if (document.kind !== 'quotation' || document.source !== 'supplier_email' || !document.supplier_document_id) {
+  } else if (!['quotation','supplier_document'].includes(document.kind) || document.source !== 'supplier_email' || !document.supplier_document_id) {
     return null;
   }
   let bucket = 'compliance-documents';
@@ -78,6 +79,13 @@ async function resolveDestination(db: AdminClient, document: ApprovalDocument): 
       db.from('supplier_mail_documents').select('company,storage_path,content_hash').eq('id', document.supplier_document_id).single(),
       db.from('supplier_emails').select('company,sender').eq('id', document.source_message_id).single(),
     ]);
+    if (document.kind === 'supplier_document') {
+      const link = await db.from('supplier_mail_attachments').select('document_id')
+        .eq('document_id', document.supplier_document_id).eq('message_id', document.source_message_id)
+        .is('issue', null).limit(1).maybeSingle();
+      if (link.error) throw Error('Unable to verify the original supplier email attachment.');
+      if (!link.data) return null;
+    }
     if (archived.error || message.error) throw Error('Unable to read the original supplier attachment.');
     if (
       archived.data.company !== message.data.company
@@ -101,7 +109,7 @@ async function resolveDestination(db: AdminClient, document: ApprovalDocument): 
 
 type GatewayReadiness = { ready: true } | { ready: false; error: string };
 
-async function gatewayReady(kind: DocumentKind): Promise<GatewayReadiness> {
+async function gatewayReady(kind: GatewayKind): Promise<GatewayReadiness> {
   const waiting = (reason: string): GatewayReadiness => ({
     ready: false,
     error: reason + ' Delivery will retry automatically after the connection is ready.',
@@ -143,9 +151,9 @@ export async function dispatchComplianceApprovalEmail(documentId: string): Promi
   if (!UUID.test(documentId)) return { status: 'blocked', error: 'Invalid compliance document.' };
   const db = createAdminClient();
   const [review, job] = await Promise.all([
-    db.from('compliance_cycle_documents').select('id,cycle_id,kind,source,source_message_id,supplier_document_id,storage_path,size_bytes,sha256,file_name,review_stage,fikri_verified_by,fikri_verified_at,kevin_verified_by,kevin_verified_at,james_approved_by,james_approved_at,review_signatures')
+    db.from('compliance_cycle_documents').select('id,cycle_id,kind,source,source_message_id,supplier_document_id,storage_path,size_bytes,sha256,file_name,review_stage,fikri_verified_by,fikri_verified_at,kevin_verified_by,kevin_verified_at,james_approved_by,james_approved_at,review_signatures,supplier_review_folder')
       .eq('id', documentId).eq('review_stage', 'approved').eq('james_approved_by', documentReviewers[2].id)
-      .in('kind', ['quotation', 'invoice']).maybeSingle(),
+      .in('kind', ['quotation', 'invoice', 'supplier_document']).maybeSingle(),
     db.from('compliance_document_delivery').select('document_id,status,recipient,attempted_at,attachment_sha256,attachment_storage_path').eq('document_id', documentId).maybeSingle(),
   ]);
   if (review.error || job.error) throw Error('Unable to load the compliance approval delivery.');
@@ -171,7 +179,11 @@ export async function dispatchComplianceApprovalEmail(documentId: string): Promi
   let sentAt: string | null = null;
   let started = false;
   const previousUncertain = event.status === 'uncertain' || event.status === 'sending';
-  const signedQuotation = document.kind === 'quotation' && document.source === 'supplier_email';
+  const signedQuotation = ['quotation','supplier_document'].includes(document.kind) && document.source === 'supplier_email';
+  // The existing gateway's no-CC supplier transport is retained; business type,
+  // PDF label and email subject still reflect the genuine archived document.
+  const gatewayKind: GatewayKind = document.kind === 'supplier_document' ? 'quotation' : document.kind;
+  const label = document.kind === 'supplier_document' ? supplierReviewLabel(document.supplier_review_folder) : document.kind;
   try {
     result = await (async (): Promise<DeliveryResult> => {
       if (signedQuotation) {
@@ -181,7 +193,7 @@ export async function dispatchComplianceApprovalEmail(documentId: string): Promi
       const destination = await resolveDestination(db, document);
       if (!destination || (recipient && recipient !== destination.recipient)) return { status: 'blocked', error: RECIPIENT_REQUIRED };
       if (document.size_bytes > MAX_PDF_BYTES) return { status: 'blocked', error: 'The original PDF exceeds the Gmail gateway attachment limit.' };
-      const readiness = await gatewayReady(document.kind);
+      const readiness = await gatewayReady(gatewayKind);
       if (!readiness.ready) return { status: 'pending', error: readiness.error };
       const attachment = await db.storage.from(destination.bucket).download(destination.path);
       const original = attachment.data && Buffer.from(await attachment.data.arrayBuffer());
@@ -207,7 +219,7 @@ export async function dispatchComplianceApprovalEmail(documentId: string): Promi
       recipient = destination.recipient;
       const cc = document.kind === 'invoice' ? [BILLING_MAIL_TO] : [];
       let correction = false;
-      if (signed) {
+      if (signed && document.kind === 'quotation') {
         const originalReceipt = await db.from('compliance_document_delivery_history').select('document_id')
           .eq('document_id', documentId).eq('delivery_kind', 'original').limit(1).maybeSingle();
         if (originalReceipt.error) throw Error('Unable to check the original quotation delivery receipt.');
@@ -215,21 +227,21 @@ export async function dispatchComplianceApprovalEmail(documentId: string): Promi
       }
       // Signed corrections deliberately use a different PDF hash from the old
       // unsigned original; retries always reuse the same immutable signed bytes.
-      const key = 'compliance_' + sha256([document.kind, recipient, attachmentHash].join('\n'));
+      const key = 'compliance_' + sha256([gatewayKind, recipient, attachmentHash].join('\n'));
       const text = [
         'Dear Supplier,',
-        'KLG Campus Residence management has approved the attached ' + document.kind + (document.kind === 'invoice' ? ' for processing.' : '.'),
+        'KLG Campus Residence management has approved the attached ' + label + (document.kind === 'invoice' ? ' for processing.' : '.'),
         correction ? 'Please use the attached signed quotation in place of our earlier unsigned attachment. The quotation and approval remain unchanged.'
-          : signed ? 'The verified and approved quotation PDF, including the genuine review signatures, is attached for your reference.' : 'The original PDF is attached for your reference.',
+          : signed ? `The verified and approved ${label} PDF, including the genuine review signatures, is attached for your reference.` : 'The original PDF is attached for your reference.',
         'Thank you,\nKLG Campus Residence Management',
       ].join('\n\n');
       started = true;
       const response = await gmailGateway({
-        action: 'compliance-send', key, kind: document.kind, from: BILLING_MAIL_FROM, to: recipient, cc,
-        subject: correction ? 'Corrected approved supplier quotation | KLG Campus Residence' : 'Approved supplier ' + document.kind + ' | KLG Campus Residence',
+        action: 'compliance-send', key, kind: gatewayKind, from: BILLING_MAIL_FROM, to: recipient, cc,
+        subject: correction ? 'Corrected approved supplier quotation | KLG Campus Residence' : 'Approved supplier ' + label + ' | KLG Campus Residence',
         text, fileName: signed?.fileName ?? document.file_name, sha256: attachmentHash, pdfBase64: pdf.toString('base64'),
       }, 25_000);
-      if (response.ok === true && response.status === 'sent' && response.key === key && response.kind === document.kind
+      if (response.ok === true && response.status === 'sent' && response.key === key && response.kind === gatewayKind
           && response.sender === BILLING_MAIL_FROM && response.to === recipient
           && JSON.stringify(response.cc) === JSON.stringify(cc) && response.sha256 === attachmentHash
           && typeof response.sentAt === 'string' && Number.isFinite(Date.parse(response.sentAt))) {
@@ -280,7 +292,7 @@ export async function retryQueuedSupplierQuotations() {
   const staleBefore=new Date(Date.now()-ATTEMPT_LEASE_MS).toISOString();
   const queue=await createAdminClient().from('compliance_document_delivery')
     .select('document_id,compliance_cycle_documents!inner(kind,source,review_stage)')
-    .eq('compliance_cycle_documents.kind','quotation').eq('compliance_cycle_documents.source','supplier_email')
+    .in('compliance_cycle_documents.kind',['quotation','supplier_document']).eq('compliance_cycle_documents.source','supplier_email')
     .eq('compliance_cycle_documents.review_stage','approved')
     .or('status.eq.pending,and(status.eq.sending,attempted_at.lte.'+staleBefore+')')
     .order('created_at').order('document_id').limit(2);

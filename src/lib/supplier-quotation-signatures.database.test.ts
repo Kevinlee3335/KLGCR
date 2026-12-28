@@ -13,12 +13,12 @@ const hash='a'.repeat(64);
 let db:PGlite,sequence=0;
 let restored:string,tooNew:string;
 
-async function quote(){
+async function quote(folder="Quotation"){
  sequence++;
  const id=`80000000-0000-4000-8000-${String(sequence).padStart(12,'0')}`;
  const email=`1234567890abc${String(sequence).padStart(3,'0')}`;
  await db.exec('reset role');
- await db.query("insert into supplier_mail_documents(id,company,content_hash,file_name,folder,storage_path,size_bytes) values($1,'mfe',$2,'Quotation.pdf','Quotation',$3,100)",[id,String(sequence).padStart(64,'0'),`mfe/${id}.pdf`]);
+ await db.query("insert into supplier_mail_documents(id,company,content_hash,file_name,folder,storage_path,size_bytes) values($1,'mfe',$2,$4,$5,$3,100)",[id,String(sequence).padStart(64,'0'),`mfe/${id}.pdf`,folder+'.pdf',folder]);
  await db.query("insert into supplier_emails(id,company,sender,subject,received_at) values($1,'mfe','mfetsb@gmail.com','Quotation',now())",[email]);
  await db.query("insert into supplier_mail_attachments(message_id,part_id,file_name,document_id) values($1,'1','Quotation.pdf',$2)",[email,id]);
  await db.exec('set role service_role');return {id,email};
@@ -85,6 +85,7 @@ beforeAll(async()=>{
  await db.query("update compliance_cycle_documents set kevin_verified_at=case when kevin_verified_at is null then null else '2026-12-01T07:48:56Z'::timestamptz end,fikri_verified_at=case when fikri_verified_at is null then null else '2026-12-01T07:48:56Z'::timestamptz end,james_approved_at='2026-12-01T07:53:05Z' where id in ($1,$2)",[restored,tooNew]);
  await db.query("update user_e_signatures set updated_at='2026-12-03T00:00:00Z' where user_id=$1",[fikri]);
  await db.exec(readFileSync('supabase/migrations/20261202040742_supplier_quotation_signed_pdf.sql','utf8'));
+ await db.exec(readFileSync('supabase/migrations/20261228035500_supplier_document_review.sql','utf8'));
  await db.exec('set role service_role');
 });
 afterAll(async()=>{await db?.close();});
@@ -191,5 +192,37 @@ describe('signed correction delivery audit',()=>{
   await db.exec("select set_config('test.management','true',false)");
   expect((await db.query('select * from compliance_document_delivery_history where document_id=$1',[id])).rows).toHaveLength(1);
   await db.exec('set role service_role');
+ });
+});
+
+
+describe('standalone supplier document approvals',()=>{
+ async function reviewDocument(actor:string,q:{id:string;email:string},action='verify',ink:unknown=signature){
+  return (await db.query<{id:string}>('select review_signed_supplier_document($1,$2,$3,$4,$5::jsonb) id',[actor,q.id,q.email,action,JSON.stringify(ink)])).rows[0].id;
+ }
+ it.each([[fikri,'Invoice'],[kevin,'Invoice'],[kevin,'Service Report'],[fikri,'Agreement'],[kevin,'Other Documents']])('uses one verifier and authentic James approval for %s %s',async(actor,folder)=>{
+  const q=await quote(folder);
+  await expect(reviewDocument(james,q,'approve')).rejects.toThrow('Verification is required');
+  const other=await quote(folder);
+  await expect(reviewDocument(actor,{id:q.id,email:other.email})).rejects.toThrow('does not match');
+  await expect(reviewDocument(worker,q)).rejects.toThrow('Admin account');
+  await expect(reviewDocument(actor,q,'verify',{})).rejects.toThrow('E-signature');
+  const id=await reviewDocument(actor,q),verified=await state(id);
+  expect(verified).toMatchObject({kind:'supplier_document',supplier_review_folder:folder,cycle_id:null,review_stage:'james',review_signatures:{[actor===fikri?'fikri':'kevin']:signature}});
+  expect((await db.query('select status from compliance_document_delivery where document_id=$1',[id])).rows).toEqual([]);
+  expect(await reviewDocument(actor===fikri?kevin:fikri,q,'verify',replacement)).toBe(id);
+  await reviewDocument(james,q,'approve',replacement);
+  const done=await state(id);
+  expect(done.review_stage).toBe('approved');
+  expect(done.review_signatures).toEqual({...verified.review_signatures,james:replacement});
+  await reviewDocument(james,q,'approve',signature);
+  expect((await state(id)).review_signatures).toEqual(done.review_signatures);
+  expect((await db.query('select status from compliance_document_delivery where document_id=$1',[id])).rows).toEqual([{status:'pending'}]);
+  if(folder!=='Agreement') await expect(db.query("update compliance_cycle_documents set supplier_review_folder='Agreement' where id=$1",[id])).rejects.toThrow('cannot be replaced');
+ });
+ it('preserves quotation kind and verifies it with the same generic entry point',async()=>{
+  const q=await quote();
+  const id=await reviewDocument(kevin,q);
+  expect(await state(id)).toMatchObject({kind:'quotation',supplier_review_folder:null,review_stage:'james'});
  });
 });

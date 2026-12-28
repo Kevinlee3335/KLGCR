@@ -21,7 +21,7 @@ it.each([0,1])('captures the single actual verifier signature in the atomic revi
   const actor=documentReviewers[index];mocks.role.mockResolvedValue({id:actor.id,role:'admin'});
   await reviewSupplierQuotation(id,message,'verify');
   expect(mocks.signature).toHaveBeenCalledExactlyOnceWith(actor.id);
-  expect(mocks.rpc).toHaveBeenCalledExactlyOnceWith('review_signed_supplier_quotation',{
+  expect(mocks.rpc).toHaveBeenCalledExactlyOnceWith('review_signed_supplier_document',{
     p_actor_id:actor.id,p_supplier_document_id:id,p_source_message_id:message,p_action:'verify',p_signature:signature,
   });
   expect(mocks.after).toHaveBeenCalledOnce();expect(mocks.revalidate).toHaveBeenCalledWith('/admin');

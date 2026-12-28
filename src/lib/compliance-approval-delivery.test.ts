@@ -56,6 +56,7 @@ type DatabaseOptions = {
   historyError?: boolean;
   originalHistory?: boolean;
   historyReadError?: boolean;
+  missingAttachment?: boolean;
 };
 function database(options: DatabaseOptions = {}) {
   const queries: Query[] = [];
@@ -70,6 +71,7 @@ function database(options: DatabaseOptions = {}) {
         return call.write ? (options.skipClaim ? null : { document_id: documentId }) : (options.event ?? event);
       case 'compliance_cycles': return { record_id: 'record' };
       case 'compliance_records': return options.record ?? record;
+      case 'supplier_mail_attachments': return options.missingAttachment ? null : {document_id: 'supplier-document'};
       case 'supplier_mail_documents': return archived;
       case 'supplier_emails': return options.message ?? message;
       case 'supplier_mail_sender_rules': return [senderRule];
@@ -112,7 +114,7 @@ it('requires the James approval row before delivery and makes no gateway call fo
   const { queries } = database({ approval: null });
   expect(await dispatchComplianceApprovalEmail(documentId)).toMatchObject({ status: 'blocked' });
   expect(queries[0].filters).toEqual(expect.arrayContaining([
-    ['eq', 'review_stage', 'approved'], ['eq', 'james_approved_by', documentReviewers[2].id], ['in', 'kind', ['quotation', 'invoice']],
+    ['eq', 'review_stage', 'approved'], ['eq', 'james_approved_by', documentReviewers[2].id], ['in', 'kind', ['quotation', 'invoice','supplier_document']],
   ]));
   expect(mocks.gateway).not.toHaveBeenCalled();
 });
@@ -224,7 +226,7 @@ it('limits automatic quotation retries to approved supplier email quotations',as
  await retryQueuedSupplierQuotations();
  const queue=queries.find(q=>q.filters.some(f=>f[0]==='or'))!;
  expect(queue.filters).toEqual(expect.arrayContaining([
- ['eq','compliance_cycle_documents.kind','quotation'],['eq','compliance_cycle_documents.source','supplier_email'],
+ ['in','compliance_cycle_documents.kind',['quotation','supplier_document']],['eq','compliance_cycle_documents.source','supplier_email'],
  ['eq','compliance_cycle_documents.review_stage','approved'],['limit',2],
  ]));
  expect(mocks.gateway.mock.calls[1][0]).toMatchObject({kind:'quotation',cc:[]});
@@ -387,4 +389,17 @@ it('does not send if the original-versus-correction delivery history cannot be c
   database({ approval: quotation, historyReadError: true });
   expect(await dispatchComplianceApprovalEmail(documentId)).toMatchObject({ status: 'failed' });
   expect(mocks.gateway.mock.calls.map(([request]) => request.action)).toEqual(['compliance-capabilities']);
+});
+
+it('returns an approved standalone invoice with a signed PDF to its registered sender and no HQ CC',async()=>{
+ const invoice={...quotation,kind:'supplier_document',supplier_review_folder:'Invoice'};
+ database({approval:invoice});
+ expect(await dispatchComplianceApprovalEmail(documentId)).toEqual({status:'sent'});
+ expect(mocks.gateway.mock.calls[1][0]).toMatchObject({to:recipient,cc:[],kind:'quotation',subject:'Approved supplier invoice | KLG Campus Residence',sha256:signedHash,fileName:'Original-Verified-Approved.pdf'});
+ expect(mocks.artifact).toHaveBeenCalled();
+});
+it('blocks delivery if the standalone invoice is not attached to the original supplier email',async()=>{
+ database({approval:{...quotation,kind:'supplier_document',supplier_review_folder:'Invoice'},missingAttachment:true});
+ expect((await dispatchComplianceApprovalEmail(documentId)).status).toBe('blocked');
+ expect(mocks.gateway).not.toHaveBeenCalled();
 });

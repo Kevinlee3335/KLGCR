@@ -61,7 +61,7 @@ async function ArchiveResults({ db, company, folder, q, page, isAdmin, userId }:
         <div className="supplier-file-actions">
           <SupplierDocumentFolder id={row.id} folder={row.folder}/>
           <SupplierDocumentButton id={row.id}/>
-          <SupplierComplianceLinks id={row.id} sourceMessageId={row.supplier_mail_attachments.length===1?row.supplier_mail_attachments[0].message_id:undefined} isAdmin={isAdmin} userId={userId} isQuotation={row.folder==='Quotation'} links={links}/>
+          <SupplierComplianceLinks id={row.id} sourceMessageId={row.supplier_mail_attachments.length===1?row.supplier_mail_attachments[0].message_id:undefined} isAdmin={isAdmin} userId={userId} isQuotation={row.folder==='Quotation'} reviewFolder={folder} links={links}/>
         </div>
       </article>:<p className="supplier-email-row" key={row.id}><DirectPageLink href={`/documents/suppliers/${company}/emails/${row.id}`}>{row.subject || '(No subject)'}</DirectPageLink><br/><small>{new Date(row.received_at).toLocaleString('en-MY',{timeZone:'Asia/Kuala_Lumpur'})}</small></p>)}
       <footer className="supplier-pagination"><span>{result.count || 0} total · Page {page}</span><div>{page>1&&<DirectPageLink href={url(page-1)}>← Previous</DirectPageLink>}{(result.count || 0)>offset+50&&<DirectPageLink href={url(page+1)}>Next →</DirectPageLink>}</div></footer>

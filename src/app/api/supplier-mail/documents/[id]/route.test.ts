@@ -128,10 +128,9 @@ describe('private supplier quotation preview', () => {
   it.each([
     { document: null, email: validSource.email },
     { document: validSource.document, email: null },
-    { document: { ...validSource.document, folder: 'Invoice' }, email: validSource.email },
     { document: { ...validSource.document, storage_path: null }, email: validSource.email },
     { document: validSource.document, email: { company: 'sigma' } },
-  ])('refuses an incomplete, non-quotation or cross-supplier source association', async source => {
+  ])('refuses an incomplete or cross-supplier source association', async source => {
     const db = database();
     db.maybeSingle.mockResolvedValue({ data: source, error: null });
     expect((await request()).status).toBe(404);
@@ -155,7 +154,7 @@ describe('private supplier quotation preview', () => {
     expect(response.headers.get('cache-control')).toBe('private, no-store');
     expect(response.headers.get('content-disposition')).toContain('Quote-Verified-Approved.pdf');
     expect(await response.text()).toBe('%PDF-reviewed');
-    expect(db.reviewQuery.eq.mock.calls).toEqual([['supplier_document_id',documentId],['source_message_id',messageId],['kind','quotation'],['source','supplier_email']]);
+    expect(db.reviewQuery.eq.mock.calls).toEqual([['supplier_document_id',documentId],['source_message_id',messageId],['source','supplier_email']]);
     expect(mocks.artifact).toHaveBeenCalledExactlyOnceWith({kind:'artifact-storage'},reviewed,expect.any(Uint8Array));
     expect(db.sign).not.toHaveBeenCalled();
     for(const mutation of [db.query.insert,db.query.update,db.query.upsert,db.query.delete])expect(mutation).not.toHaveBeenCalled();
@@ -179,4 +178,9 @@ describe('private supplier quotation preview', () => {
     const response=await request();expect(response.status).toBe(503);expect(await response.text()).not.toContain('private database error');
     expect(db.sign).not.toHaveBeenCalled();expect(mocks.artifact).not.toHaveBeenCalled();
   });
+});
+
+it('permits the original invoice attachment for management',async()=>{
+ const db=database();db.maybeSingle.mockResolvedValue({data:{document:{...validSource.document,folder:'Invoice'},email:validSource.email},error:null});
+ expect((await request()).status).toBe(307);expect(db.sign).toHaveBeenCalled();
 });

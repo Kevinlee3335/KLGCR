@@ -4,6 +4,7 @@ import '../../../supplier-mail.css';
 import { notFound } from 'next/navigation';
 import { AppShell } from '@/components/app-shell';
 import { SupplierDocumentButton } from '@/components/supplier-document-button';
+import { folders } from '@/lib/supplier-mail/rules';
 import { SupplierComplianceLinks, supplierComplianceLinks } from '@/components/supplier-compliance-links';
 import { SupplierEmailRead } from '@/components/supplier-email-read';
 import { AcknowledgeIncomingEmail } from '@/components/acknowledge-incoming-email';
@@ -52,21 +53,22 @@ async function Attachments({ db, id, isAdmin, userId }: { db: Awaited<ReturnType
           {!attachments.data?.length&&<p>No archived PDF attachments yet. Synchronization may still be processing this email.</p>}
           {attachments.data?.map((file,i)=>{
             const document=Array.isArray(file.supplier_mail_documents)?file.supplier_mail_documents[0]:file.supplier_mail_documents;
-            const isQuotation=Boolean(file.document_id && document?.folder==='Quotation');
+            const reviewFolder= file.document_id && !file.issue ? folders.find(f=>f===document?.folder) : undefined;
+            const isQuotation=reviewFolder==='Quotation';
             const actions=file.document_id?<div className="supplier-file-actions">
               <SupplierDocumentButton id={file.document_id}/>
-              <SupplierComplianceLinks id={file.document_id} sourceMessageId={id} isAdmin={isAdmin} userId={userId} isQuotation={isQuotation} links={links}/>
+              <SupplierComplianceLinks id={file.document_id} sourceMessageId={id} isAdmin={isAdmin} userId={userId} isQuotation={isQuotation} reviewFolder={reviewFolder} links={links}/>
             </div>:<span>{file.issue || 'Awaiting download'}</span>;
-            if(isQuotation){
+            if(isQuotation || reviewFolder==='Invoice'){
               const previewUrl=`/api/supplier-mail/documents/${file.document_id}?${new URLSearchParams({messageId:id})}`;
               return <article className="supplier-quotation-attachment" key={`${file.document_id}-${i}`}>
                 <h3>{file.file_name}</h3>
                 <div className="supplier-quotation-preview-grid">
                   <div className={paymentStyles.preview}>
-                    <iframe src={previewUrl} title={`Quotation preview: ${file.file_name}`} loading={i===0?'eager':'lazy'} referrerPolicy="no-referrer"/>
-                    <div className={paymentStyles.previewLink}><span>Quotation PDF</span><a className={paymentStyles.link} href={`${previewUrl}&original=1`} target="_blank" rel="noopener noreferrer">Open original</a></div>
+                    <iframe src={previewUrl} title={`${reviewFolder} preview: ${file.file_name}`} loading={i===0?'eager':'lazy'} referrerPolicy="no-referrer"/>
+                    <div className={paymentStyles.previewLink}><span>{`${reviewFolder} PDF`}</span><a className={paymentStyles.link} href={`${previewUrl}&original=1`} target="_blank" rel="noopener noreferrer">Open original</a></div>
                   </div>
-                  <aside aria-label={`Review quotation: ${file.file_name}`}>{actions}</aside>
+                  <aside aria-label={`Review ${reviewFolder.toLowerCase()}: ${file.file_name}`}>{actions}</aside>
                 </div>
               </article>;
             }

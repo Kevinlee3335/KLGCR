@@ -25,13 +25,13 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
     .eq('document_id', id).eq('message_id', messageId).is('issue', null).limit(1).maybeSingle();
   const document = Array.isArray(data?.document) ? data.document[0] : data?.document;
   const email = Array.isArray(data?.email) ? data.email[0] : data?.email;
-  if (error || document?.folder !== 'Quotation' || !document.storage_path || !email?.company || document.company !== email.company) {
+  if (error || !document?.storage_path || !email?.company || document.company !== email.company) {
     return fail('Quotation not found in this source email.', 404);
   }
   if (new URL(request.url).searchParams.get('original') !== '1') {
     const review = await db.from('compliance_cycle_documents')
-      .select('id,kind,source,file_name,sha256,review_stage,fikri_verified_by,fikri_verified_at,kevin_verified_by,kevin_verified_at,james_approved_by,james_approved_at,review_signatures')
-      .eq('supplier_document_id',id).eq('source_message_id',messageId).eq('kind','quotation').eq('source','supplier_email')
+      .select('id,kind,source,file_name,sha256,review_stage,fikri_verified_by,fikri_verified_at,kevin_verified_by,kevin_verified_at,james_approved_by,james_approved_at,review_signatures,supplier_review_folder')
+      .eq('supplier_document_id',id).eq('source_message_id',messageId).in('kind',['quotation','supplier_document']).eq('source','supplier_email')
       .in('review_stage',['james','approved']).order('review_stage').order('created_at').limit(1).maybeSingle();
     if (review.error) return fail('Unable to load the quotation signatures. Please refresh.',503);
     if (review.data) {

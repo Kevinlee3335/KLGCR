@@ -374,3 +374,16 @@ it('falls back when the new chop area is occupied, and preserves that source mar
   expect(pixelBounds(await raster(pending.bytes), { x: 490, top: 685, width: 12, height: 10 }).pixels)
     .toBe(pixelBounds(await raster(source), { x: 490, top: 685, width: 12, height: 10 }).pixels);
 });
+
+it('keeps the complete original supplier invoice and appends an invoice-labelled genuine approval page',async()=>{
+ const source=await original({pages:2});
+ const signed=await supplierQuotationReviewedPdf(source,review,'invoice');
+ expect(signed.placement).toBe('approval-page');
+ const a=await PDFDocument.load(source), b=await PDFDocument.load(signed.bytes);
+ expect(b.getPageCount()).toBe(3);
+ for(let i=0;i<2;i++)expect(sourcePageContent(b,i)).toEqual(sourcePageContent(a,i));
+ const pages=await text(signed.bytes);
+ expect(pages[2]).toContain('Supplier invoice review');
+ expect(pages[2]).toContain('Approved by James');
+ expect(pages[2]).not.toContain('Supplier quotation review');
+});

@@ -40,3 +40,14 @@ export function inImportRange(date: string) {
   const time = Date.parse(date);
   return Number.isFinite(time) && time >= Date.parse(startDate) && time <= Date.now() + 5 * 60_000;
 }
+
+export type SupplierReviewLabel = 'quotation' | 'invoice' | 'service report' | 'agreement' | 'document';
+export function supplierReviewLabel(folder: string | null | undefined): SupplierReviewLabel {
+  switch (folder) {
+    case 'Quotation': return 'quotation';
+    case 'Invoice': return 'invoice';
+    case 'Service Report': return 'service report';
+    case 'Agreement': return 'agreement';
+    default: return 'document';
+  }
+}

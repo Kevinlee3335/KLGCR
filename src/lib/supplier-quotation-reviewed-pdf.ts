@@ -4,6 +4,7 @@ import {
 } from 'pdf-lib';
 import { PNG } from 'pdf-lib/cjs/utils/png';
 import { signaturePhotoBounds } from './signature-image-layout';
+import type { SupplierReviewLabel } from './supplier-mail/rules';
 import { companySealDataUrl } from './company-seal';
 import { signatureSchema, type Signature } from './purchase-orders/signature';
 import { smoothSignatureStroke } from './purchase-orders/signature-drawing';
@@ -199,7 +200,7 @@ async function safeMfeTemplate(bytes: Uint8Array, source: PDFDocument, hasApprov
 }
 
 /** Render only saved review evidence; this function never creates an approval. */
-export async function supplierQuotationReviewedPdf(original: Uint8Array, review: SupplierQuotationReview): Promise<{
+export async function supplierQuotationReviewedPdf(original: Uint8Array, review: SupplierQuotationReview, label: SupplierReviewLabel = 'quotation'): Promise<{
   bytes: Uint8Array; placement: 'mfe-original' | 'approval-page';
 }> {
   const { verifier, approver } = savedReview(review);
@@ -211,7 +212,7 @@ export async function supplierQuotationReviewedPdf(original: Uint8Array, review:
   catch { throw Error('The saved review name cannot be printed safely.'); }
   const title = 'Verified by ' + (verifier.key === 'kevin' ? 'Kevin' : 'Fikri');
   const fits = regular.widthOfTextAtSize(verifier.name, 8) <= 132 && (!approver || regular.widthOfTextAtSize(approver.name, 8) <= 171);
-  if (fits && await safeMfeTemplate(original, pdf, !!approver)) {
+  if (label === 'quotation' && fits && await safeMfeTemplate(original, pdf, !!approver)) {
     const page = pdf.getPage(0);
     text(page, bold, title, 214, 645, 9);
     await signature(pdf, page, verifier.signature, verifierInk);
@@ -231,8 +232,8 @@ export async function supplierQuotationReviewedPdf(original: Uint8Array, review:
   // terms and supplier signatures. Review evidence is a separate final page.
   const page = pdf.addPage([612, 792]);
   text(page, bold, 'KLG CAMPUS RESIDENCE', 42, 40, 13);
-  text(page, bold, 'Supplier quotation review', 42, 70, 18);
-  text(page, regular, 'This review accompanies the original quotation on the preceding page(s).', 42, 106, 10);
+  text(page, bold, `Supplier ${label} review`, 42, 70, 18);
+  text(page, regular, `This review accompanies the original ${label} on the preceding page(s).`, 42, 106, 10);
   page.drawLine({ start: { x: 42, y: 664 }, end: { x: 570, y: 664 }, color: gold, thickness: 1 });
   for (const [index, signer] of [verifier, approver].entries()) {
     const top = 166 + index * 225;

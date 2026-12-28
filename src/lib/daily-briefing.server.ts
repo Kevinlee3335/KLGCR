@@ -99,10 +99,10 @@ export async function loadDailyBriefing(profile:Profile):Promise<DailyBriefingDa
   const stages=stage==='james'?['james']:['verification',stage];
   const [unifi,supplier,compliance]=await Promise.all([
    count(admin.from('unifi_invoices').select('id',head).in('review_stage',stages)),
-   count(db.from('compliance_cycle_documents').select('id',head).is('cycle_id',null).eq('kind','quotation').eq('source','supplier_email').in('review_stage',stages)),
+   count(db.from('compliance_cycle_documents').select('id',head).is('cycle_id',null).in('kind',['quotation','supplier_document']).eq('source','supplier_email').in('review_stage',stages)),
    count(db.from('compliance_cycle_documents').select('id',head).not('cycle_id','is',null).in('review_stage',stages)),
   ]);
-  items.push({label:'Unifi bills',count:unifi,href:'/admin/unifi-invoices'},{label:'Supplier quotations',count:supplier,href:'/documents/suppliers'},{label:'Cert & Servicing documents',count:compliance,href:'/admin/cert-servicing'});
+  items.push({label:'Unifi bills',count:unifi,href:'/admin/unifi-invoices'},{label:'Supplier documents',count:supplier,href:'/documents/suppliers'},{label:'Cert & Servicing documents',count:compliance,href:'/admin/cert-servicing'});
   if(stage==='james')items.push({label:'Purchase orders',count:await count(db.from('inventory_purchase_orders').select('id',head).is('approved_at',null)),href:'/admin/inventory/purchase-orders'});
   return items;
  }));
