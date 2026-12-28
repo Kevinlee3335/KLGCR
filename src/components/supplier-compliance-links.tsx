@@ -92,12 +92,12 @@ async function QuotationReview({id,sourceMessageId,userId,isAdmin,links,folder}:
  const date=(s:string)=>new Date(s).toLocaleString('en-MY',{timeZone:'Asia/Kuala_Lumpur'});
  return <div className="supplier-quotation-review" id={`quotation-${id}`}>
  <strong>{stage==='approved'?'Approved by James':stage==='james'?'Awaiting James Approve':'Awaiting Kevin or Fikri Verify'}</strong>
- {review?.source_email?.sender&&<small>Reply to: {review.source_email.sender}</small>}
+ {label==='invoice'?<small>Send to: Joey (account1@keanlenggroup.com)</small>:review?.source_email?.sender&&<small>Reply to: {review.source_email.sender}</small>}
  {stamp&&<small>Verified by {stamp[0]} · {date(stamp[1])}</small>}
  {review?.james_approved_at&&<small>Approved · {date(review.james_approved_at)}</small>}
  {stage==='verification'&&<small>{label==='quotation'?'Verify only when you agree with the quotation and price. Revised quotations remain separate.':'Verify only after checking this supplier document and its contents. Revisions remain separate.'}</small>}
  {stage==='approved'&&<>
- <small>{delivery?.status==='sent'?`Email sent to ${delivery.recipient}`:delivery?.status==='pending'||delivery?.status==='sending'?'Supplier email queued':delivery?.error??'Supplier email status unavailable — refresh to check.'}</small>
+ <small>{delivery?.status==='sent'?`Email sent to ${delivery.recipient}`:delivery?.status==='pending'||delivery?.status==='sending'?label==='invoice'?'Invoice email to Joey queued':'Supplier email queued':delivery?.error??'Supplier email status unavailable — refresh to check.'}</small>
  {delivery?.error&&['pending','sending'].includes(delivery.status)&&<small role="status">{delivery.error}</small>}
  </>}
  {isAdmin&&reviewer&&source&&matchesSource&&((stage==='verification'&&reviewer!=='james')||(stage==='james'&&reviewer==='james'))&&

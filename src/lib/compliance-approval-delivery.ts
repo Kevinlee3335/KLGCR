@@ -57,6 +57,10 @@ function supplierReplyAddress(sender: string | null | undefined) {
   return address;
 }
 
+function isSupplierInvoice(document: ApprovalDocument) {
+  return document.source === 'supplier_email' && (document.kind === 'invoice' || (document.kind === 'supplier_document' && document.supplier_review_folder === 'Invoice'));
+}
+
 async function resolveDestination(db: AdminClient, document: ApprovalDocument): Promise<Destination | null> {
   let company: string | null = null;
   let sender: string | null = null;
@@ -104,28 +108,28 @@ async function resolveDestination(db: AdminClient, document: ApprovalDocument): 
   if (!company || !recipient || !path) return null;
   const rules = await db.from('supplier_mail_sender_rules').select('rule,supplier_id').eq('supplier_id', company);
   if (rules.error) throw Error('Unable to check the supplier sender registry.');
-  return supplierForSender(recipient, rules.data) === company ? { recipient, bucket, path } : null;
+  return supplierForSender(recipient, rules.data) === company ? { recipient: isSupplierInvoice(document) ? BILLING_MAIL_TO : recipient, bucket, path } : null;
 }
 
 type GatewayReadiness = { ready: true } | { ready: false; error: string };
 
-async function gatewayReady(kind: GatewayKind): Promise<GatewayReadiness> {
+async function gatewayReady(kind: GatewayKind, joeyOnly = false): Promise<GatewayReadiness> {
   const waiting = (reason: string): GatewayReadiness => ({
     ready: false,
     error: reason + ' Delivery will retry automatically after the connection is ready.',
   });
   try {
-    const result = await gmailGateway({ action: 'compliance-capabilities' }, 12_000);
+    const result = await gmailGateway({ action: joeyOnly ? 'finance-capabilities' : 'compliance-capabilities' }, 12_000);
     if (result.status === 'rejected' || result.error === 'Unauthorized') {
       return waiting('The company Gmail gateway rejected its connection check. Check the existing website connection key and Web App deployment.');
     }
     if (typeof result.sender === 'string' && result.sender !== BILLING_MAIL_FROM) {
       return waiting('The company Gmail gateway is using the wrong sender. Redeploy the existing Web App as ' + BILLING_MAIL_FROM + '.');
     }
-    if (!Array.isArray(result.capabilities) || !['compliancePdf', 'idempotency'].every(value => result.capabilities.includes(value))) {
+    if (!Array.isArray(result.capabilities) || !(joeyOnly ? ['financePdf', 'customerInvoicePdf', 'idempotency'] : ['compliancePdf', 'idempotency']).every(value => result.capabilities.includes(value))) {
       return waiting('The company Gmail gateway does not support approved supplier ' + kind + ' PDF emails yet. Update the existing Web App to the current version.');
     }
-    if (kind === 'invoice' && (result.invoiceCc !== BILLING_MAIL_TO || !result.capabilities.includes('invoiceCc'))) {
+    if (!joeyOnly && kind === 'invoice' && (result.invoiceCc !== BILLING_MAIL_TO || !result.capabilities.includes('invoiceCc'))) {
       return waiting('The company Gmail gateway has not confirmed the required invoice CC. Update the existing Web App before retrying.');
     }
     if (result.ok !== true || result.sender !== BILLING_MAIL_FROM) {
@@ -179,7 +183,10 @@ export async function dispatchComplianceApprovalEmail(documentId: string): Promi
   let sentAt: string | null = null;
   let started = false;
   const previousUncertain = event.status === 'uncertain' || event.status === 'sending';
-  const signedQuotation = ['quotation','supplier_document'].includes(document.kind) && document.source === 'supplier_email';
+  const joeyOnly = isSupplierInvoice(document);
+  const signedQuotation = (['quotation','supplier_document'].includes(document.kind) || joeyOnly) && document.source === 'supplier_email';
+  const artifactReview: SupplierQuotationArtifactReview = joeyOnly && document.kind === 'invoice'
+    ? { ...document, kind: 'supplier_document', supplier_review_folder: 'Invoice' } : document;
   // The existing gateway's no-CC supplier transport is retained; business type,
   // PDF label and email subject still reflect the genuine archived document.
   const gatewayKind: GatewayKind = document.kind === 'supplier_document' ? 'quotation' : document.kind;
@@ -187,23 +194,24 @@ export async function dispatchComplianceApprovalEmail(documentId: string): Promi
   try {
     result = await (async (): Promise<DeliveryResult> => {
       if (signedQuotation) {
-        try { supplierQuotationArtifactFingerprint(document); }
+        try { supplierQuotationArtifactFingerprint(artifactReview); }
         catch { return { status: 'blocked', error: 'The genuine verifier and James approval signatures are missing or invalid. The quotation email was not sent.' }; }
       }
       const destination = await resolveDestination(db, document);
       if (!destination || (recipient && recipient !== destination.recipient)) return { status: 'blocked', error: RECIPIENT_REQUIRED };
       if (document.size_bytes > MAX_PDF_BYTES) return { status: 'blocked', error: 'The original PDF exceeds the Gmail gateway attachment limit.' };
-      const readiness = await gatewayReady(gatewayKind);
+      const readiness = await gatewayReady(gatewayKind, joeyOnly);
       if (!readiness.ready) return { status: 'pending', error: readiness.error };
       const attachment = await db.storage.from(destination.bucket).download(destination.path);
       const original = attachment.data && Buffer.from(await attachment.data.arrayBuffer());
       if (attachment.error || !original || original.length > MAX_PDF_BYTES || !original.subarray(0, 1024).includes('%PDF-') || sha256(original) !== document.sha256) {
         return { status: 'failed', error: 'The original PDF is missing, too large or could not be verified.' };
       }
-      const signed = signedQuotation ? await ensureSupplierQuotationReviewArtifact(db, document, original) : null;
+      const signed = signedQuotation ? await ensureSupplierQuotationReviewArtifact(db, artifactReview, original) : null;
       const pdf = signed ? Buffer.from(signed.bytes) : original;
       const attachmentHash = signed?.sha256 ?? document.sha256;
       const attachmentPath = signed?.storagePath ?? null;
+      if (joeyOnly && (!signed || pdf.subarray(0,5).toString() !== '%PDF-')) return { status: 'blocked', error: 'The signed invoice is invalid; no email was sent.' };
       if (pdf.length > MAX_PDF_BYTES) return { status: 'blocked', error: 'The signed PDF exceeds the Gmail gateway attachment limit.' };
       if (signedQuotation && ((event.attachment_sha256 && event.attachment_sha256 !== attachmentHash)
           || (event.attachment_storage_path && event.attachment_storage_path !== attachmentPath))) {
@@ -217,7 +225,7 @@ export async function dispatchComplianceApprovalEmail(documentId: string): Promi
       }).eq('document_id', documentId).eq('status', 'sending').eq('attempted_at', attemptedAt).select('document_id').maybeSingle();
       if (pinned.error || !pinned.data) throw Error('Unable to save the supplier reply address and attachment.');
       recipient = destination.recipient;
-      const cc = document.kind === 'invoice' ? [BILLING_MAIL_TO] : [];
+      const cc = !joeyOnly && document.kind === 'invoice' ? [BILLING_MAIL_TO] : [];
       let correction = false;
       if (signed && document.kind === 'quotation') {
         const originalReceipt = await db.from('compliance_document_delivery_history').select('document_id')
@@ -227,23 +235,23 @@ export async function dispatchComplianceApprovalEmail(documentId: string): Promi
       }
       // Signed corrections deliberately use a different PDF hash from the old
       // unsigned original; retries always reuse the same immutable signed bytes.
-      const key = 'compliance_' + sha256([gatewayKind, recipient, attachmentHash].join('\n'));
+      const key = joeyOnly ? 'invoice_' + document.id : 'compliance_' + sha256([gatewayKind, recipient, attachmentHash].join('\n'));
       const text = [
-        'Dear Supplier,',
-        'KLG Campus Residence management has approved the attached ' + label + (document.kind === 'invoice' ? ' for processing.' : '.'),
+        joeyOnly ? 'Dear Joey,' : 'Dear Supplier,',
+        'KLG Campus Residence management has approved the attached ' + label + (label === 'invoice' ? ' for processing.' : '.'),
         correction ? 'Please use the attached signed quotation in place of our earlier unsigned attachment. The quotation and approval remain unchanged.'
           : signed ? `The verified and approved ${label} PDF, including the genuine review signatures, is attached for your reference.` : 'The original PDF is attached for your reference.',
         'Thank you,\nKLG Campus Residence Management',
       ].join('\n\n');
       started = true;
       const response = await gmailGateway({
-        action: 'compliance-send', key, kind: gatewayKind, from: BILLING_MAIL_FROM, to: recipient, cc,
+        action: joeyOnly ? 'finance-send' : 'compliance-send', key, ...(joeyOnly ? {} : { kind: gatewayKind, cc }), from: BILLING_MAIL_FROM, to: recipient,
         subject: correction ? 'Corrected approved supplier quotation | KLG Campus Residence' : 'Approved supplier ' + label + ' | KLG Campus Residence',
         text, fileName: signed?.fileName ?? document.file_name, sha256: attachmentHash, pdfBase64: pdf.toString('base64'),
       }, 25_000);
-      if (response.ok === true && response.status === 'sent' && response.key === key && response.kind === gatewayKind
+      if (response.ok === true && response.status === 'sent' && response.key === key && (joeyOnly || response.kind === gatewayKind)
           && response.sender === BILLING_MAIL_FROM && response.to === recipient
-          && JSON.stringify(response.cc) === JSON.stringify(cc) && response.sha256 === attachmentHash
+          && (joeyOnly || (JSON.stringify(response.cc) === JSON.stringify(cc) && response.sha256 === attachmentHash))
           && typeof response.sentAt === 'string' && Number.isFinite(Date.parse(response.sentAt))) {
         sentAt = response.sentAt;
         if (signed) {

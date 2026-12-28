@@ -22,12 +22,16 @@ const senderRule = { supplier_id: 'supplier', rule: recipient };
 const record = { supplier_key: 'supplier', contact_email: recipient };
 const archived = { company: 'supplier', storage_path: 'supplier/original.pdf', content_hash: hash };
 const message = { company: 'supplier', sender: 'Supplier <' + recipient + '>' };
+const signature = { strokes: [[[0.1, 0.2], [0.5, 0.8]]] };
 const approval = {
   id: documentId, cycle_id: 'cycle', kind: 'invoice', source: 'supplier_email',
   source_message_id: 'supplier-message', supplier_document_id: 'supplier-document',
   storage_path: archived.storage_path, size_bytes: pdf.length, sha256: hash, file_name: 'Original.pdf',
+  review_stage: 'approved', fikri_verified_at: null, fikri_verified_by: null,
+  kevin_verified_at:'2026-11-10T08:00:00Z', kevin_verified_by:documentReviewers[1].id,
+  james_approved_at:'2026-11-11T08:00:00Z', james_approved_by:documentReviewers[2].id,
+  review_signatures:{kevin:signature,james:signature},
 };
-const signature = { strokes: [[[0.1, 0.2], [0.5, 0.8]]] };
 const signedPdf = Buffer.from('%PDF-1.7 signed supplier quotation');
 const signedHash = createHash('sha256').update(signedPdf).digest('hex');
 const signedPath = 'supplier-quotations/' + documentId + '/review-fingerprint.pdf';
@@ -43,6 +47,8 @@ const capabilities = {
   ok: true, sender: BILLING_MAIL_FROM, invoiceCc: BILLING_MAIL_TO,
   capabilities: ['compliancePdf', 'invoiceCc', 'idempotency'],
 };
+
+const financeCapabilities = {ok:true,sender:BILLING_MAIL_FROM,capabilities:['financePdf','customerInvoicePdf','idempotency']};
 
 type Query = { table: string; filters: unknown[][]; write?: unknown };
 type DatabaseOptions = {
@@ -104,7 +110,7 @@ function database(options: DatabaseOptions = {}) {
 beforeEach(() => {
   vi.resetAllMocks();
   mocks.artifact.mockResolvedValue({ bytes: signedPdf, sha256: signedHash, storagePath: signedPath, fileName: 'Original-Verified-Approved.pdf', fingerprint: 'review-fingerprint', placement: 'approval-page' });
-  mocks.gateway.mockImplementation(async request => request.action === 'compliance-capabilities' ? capabilities : {
+  mocks.gateway.mockImplementation(async request => request.action === 'compliance-capabilities' ? capabilities : request.action === 'finance-capabilities' ? financeCapabilities : {
     ok: true, status: 'sent', sender: request.from, key: request.key, kind: request.kind, to: request.to,
     cc: request.cc, sha256: request.sha256, sentAt: '2026-11-12T08:00:00Z',
   });
@@ -119,16 +125,17 @@ it('requires the James approval row before delivery and makes no gateway call fo
   expect(mocks.gateway).not.toHaveBeenCalled();
 });
 
-it('emails the verified original supplier invoice PDF and copies Joey', async () => {
+it('emails the genuinely signed linked invoice PDF only to Joey', async () => {
   const { queries, download, storage } = database();
   expect(await dispatchComplianceApprovalEmail(documentId)).toEqual({ status: 'sent' });
   expect(storage).toHaveBeenCalledWith('supplier-mail');
   expect(download).toHaveBeenCalledWith(archived.storage_path);
   expect(mocks.gateway.mock.calls[1][0]).toMatchObject({
-    action: 'compliance-send', kind: 'invoice', from: BILLING_MAIL_FROM, to: recipient,
-    cc: [BILLING_MAIL_TO], sha256: hash, pdfBase64: pdf.toString('base64'),
+    action: 'finance-send', from: BILLING_MAIL_FROM, to: BILLING_MAIL_TO,
+    sha256: signedHash, pdfBase64: signedPdf.toString('base64'),
   });
-  expect(queries.at(-1)?.write).toMatchObject({ status: 'sent', recipient, sent_at: '2026-11-12T08:00:00Z' });
+  expect(mocks.gateway.mock.calls[1][0]).not.toHaveProperty('cc');
+  expect(queries.at(-1)?.write).toMatchObject({ status: 'sent', recipient:BILLING_MAIL_TO, sent_at: '2026-11-12T08:00:00Z' });
 });
 
 it('sends an uploaded quotation only to the explicitly configured verified contact', async () => {
@@ -155,9 +162,9 @@ it('blocks different companies, a changed pinned destination, and an invalid ori
   expect(mocks.gateway).toHaveBeenCalledOnce();
 });
 
-it('does not send without confirmed invoice CC support or when the delivery is already claimed', async () => {
+it('does not send without confirmed finance PDF support or when the delivery is already claimed', async () => {
   const { queries } = database();
-  mocks.gateway.mockResolvedValueOnce({ ...capabilities, invoiceCc: 'someone-else@example.com' });
+  mocks.gateway.mockResolvedValueOnce({ ...financeCapabilities, capabilities: ['idempotency'] });
   expect(await dispatchComplianceApprovalEmail(documentId)).toMatchObject({ status: 'pending' });
   expect(queries.at(-1)?.write).toMatchObject({ status: 'pending', sent_at: null });
   expect(mocks.gateway).toHaveBeenCalledOnce();
@@ -174,15 +181,15 @@ it('automatically retries a queued approval after the noreply gateway becomes av
     status: 'pending', error: expect.stringContaining('Delivery will retry automatically'),
   });
   expect(waiting.queries.at(-1)?.write).toMatchObject({ status: 'pending', sent_at: null });
-  expect(mocks.gateway.mock.calls.map(([request]) => request.action)).toEqual(['compliance-capabilities']);
+  expect(mocks.gateway.mock.calls.map(([request]) => request.action)).toEqual(['finance-capabilities']);
 
   const ready = database({ queued: [documentId] });
   await retryQueuedComplianceMail();
   expect(ready.queries[0].filters).toContainEqual(['or', expect.stringContaining('status.eq.pending')]);
   expect(mocks.gateway.mock.calls.map(([request]) => request.action)).toEqual([
-    'compliance-capabilities', 'compliance-capabilities', 'compliance-send',
+    'finance-capabilities', 'finance-capabilities', 'finance-send',
   ]);
-  expect(ready.queries.at(-1)?.write).toMatchObject({ status: 'sent', recipient });
+  expect(ready.queries.at(-1)?.write).toMatchObject({ status: 'sent', recipient:BILLING_MAIL_TO });
 });
 
 it('keeps a busy gateway in the queue and blocks oversized PDF downloads', async () => {
@@ -191,19 +198,19 @@ it('keeps a busy gateway in the queue and blocks oversized PDF downloads', async
   expect(download).not.toHaveBeenCalled();
   expect(mocks.gateway).not.toHaveBeenCalled();
   const { queries } = database();
-  mocks.gateway.mockResolvedValueOnce(capabilities).mockResolvedValueOnce({ status: 'busy' });
+  mocks.gateway.mockResolvedValueOnce(financeCapabilities).mockResolvedValueOnce({ status: 'busy' });
   expect(await dispatchComplianceApprovalEmail(documentId)).toMatchObject({ status: 'pending' });
   expect(queries.at(-1)?.write).toMatchObject({ status: 'pending', sent_at: null });
 });
 
-it('retains the same gateway key across an interrupted request and a second cycle using the same PDF', async () => {
+it('retains the same gateway key across an interrupted invoice request and retry', async () => {
   const { queries } = database();
-  mocks.gateway.mockResolvedValueOnce(capabilities).mockRejectedValueOnce(Error('connection interrupted'));
+  mocks.gateway.mockResolvedValueOnce(financeCapabilities).mockRejectedValueOnce(Error('connection interrupted'));
   expect(await dispatchComplianceApprovalEmail(documentId)).toMatchObject({ status: 'uncertain' });
-  expect(queries.at(-1)?.write).toMatchObject({ status: 'uncertain', sent_at: null, recipient });
+  expect(queries.at(-1)?.write).toMatchObject({ status: 'uncertain', sent_at: null, recipient:BILLING_MAIL_TO });
   const firstKey = mocks.gateway.mock.calls[1][0].key;
-  database({ approval: { ...approval, id: otherDocumentId, cycle_id: 'second-cycle' } });
-  expect(await dispatchComplianceApprovalEmail(otherDocumentId)).toMatchObject({ status: 'sent' });
+  database({ event:{...event,status:'uncertain',recipient:BILLING_MAIL_TO,attachment_sha256:signedHash,attachment_storage_path:signedPath} });
+  expect(await dispatchComplianceApprovalEmail(documentId)).toMatchObject({ status: 'sent' });
   expect(mocks.gateway.mock.calls[3][0].key).toBe(firstKey);
 });
 
@@ -278,7 +285,7 @@ it.each(['sent', 'sending'])('does not make a second send when a %s delivery is 
 });
 
 it.each(['uncertain', 'sending'])('preserves a previous %s send attempt when a subsequent readiness check fails', async status => {
-  const { queries, download } = database({ event: { ...event, status, recipient, attempted_at: '2026-01-01T00:00:00Z' } });
+  const { queries, download } = database({ approval:quotation,event: { ...event, status, recipient, attempted_at: '2026-01-01T00:00:00Z' } });
   mocks.gateway.mockResolvedValueOnce({ ok: false, capabilities: ['billing'] });
   expect(await dispatchComplianceApprovalEmail(documentId)).toMatchObject({ status: 'uncertain' });
   expect(queries.at(-1)?.write).toMatchObject({ status: 'uncertain', recipient, sent_at: null });
@@ -391,15 +398,24 @@ it('does not send if the original-versus-correction delivery history cannot be c
   expect(mocks.gateway.mock.calls.map(([request]) => request.action)).toEqual(['compliance-capabilities']);
 });
 
-it('returns an approved standalone invoice with a signed PDF to its registered sender and no HQ CC',async()=>{
+it('sends approved standalone invoice (including SIGMA) with its signed PDF only to Joey',async()=>{
  const invoice={...quotation,kind:'supplier_document',supplier_review_folder:'Invoice'};
- database({approval:invoice});
+ database({approval:invoice,event:{...event,recipient:BILLING_MAIL_TO}});
  expect(await dispatchComplianceApprovalEmail(documentId)).toEqual({status:'sent'});
- expect(mocks.gateway.mock.calls[1][0]).toMatchObject({to:recipient,cc:[],kind:'quotation',subject:'Approved supplier invoice | KLG Campus Residence',sha256:signedHash,fileName:'Original-Verified-Approved.pdf'});
+ expect(mocks.gateway.mock.calls[1][0]).toMatchObject({to:BILLING_MAIL_TO,action:'finance-send',key:'invoice_'+documentId,subject:'Approved supplier invoice | KLG Campus Residence',sha256:signedHash,fileName:'Original-Verified-Approved.pdf'});
+ expect(mocks.gateway.mock.calls[1][0]).not.toHaveProperty('cc');
  expect(mocks.artifact).toHaveBeenCalled();
 });
 it('blocks delivery if the standalone invoice is not attached to the original supplier email',async()=>{
  database({approval:{...quotation,kind:'supplier_document',supplier_review_folder:'Invoice'},missingAttachment:true});
  expect((await dispatchComplianceApprovalEmail(documentId)).status).toBe('blocked');
+ expect(mocks.gateway).not.toHaveBeenCalled();
+});
+
+it('blocks the already verified SIGMA until James actually approves and does not send any supplier invoice to the old recipient',async()=>{
+ database({approval:null,event:{...event,recipient:BILLING_MAIL_TO}});
+ expect(await dispatchComplianceApprovalEmail(documentId)).toMatchObject({status:'blocked'});
+ database({approval:{...quotation,kind:'supplier_document',supplier_review_folder:'Invoice'},event:{...event,recipient}});
+ expect(await dispatchComplianceApprovalEmail(documentId)).toMatchObject({status:'blocked'});
  expect(mocks.gateway).not.toHaveBeenCalled();
 });
