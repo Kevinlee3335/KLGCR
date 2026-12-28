@@ -14,7 +14,6 @@ vi.mock('./supplier-quotation-review-artifact', async importOriginal => ({
 import { dispatchComplianceApprovalEmail, retryQueuedComplianceMail, retryQueuedSupplierQuotations } from './compliance-approval-delivery';
 
 const documentId = '11111111-1111-4111-8111-111111111111';
-const otherDocumentId = '22222222-2222-4222-8222-222222222222';
 const recipient = 'accounts@supplier.example.com';
 const pdf = Buffer.from('%PDF-1.7 unmodified supplier document');
 const hash = createHash('sha256').update(pdf).digest('hex');

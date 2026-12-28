@@ -108,12 +108,12 @@ describe('raw Gmail attachment download',()=>{
 describe('acknowledgement email transport',()=>{
   it('sends only the approved text as a same-thread reply, without a PDF or CC',()=>{
     const {ctx}=script();
-    const sent:any[]=[],posts:any[]=[];
+    const sent:{raw:string;threadId:string}[]=[],posts:Record<string,unknown>[]=[];
     const id='1a2baad1031b9435',recipient='customercare.my@sigmamy.com';
     const job={id,claimToken:'11111111-1111-4111-8111-111111111111',recipient,text:'Dear Sir/Madam,\n\nThank you for your email. We have noted the contents and will review them accordingly.\n\nBest regards,\nManagement\nKLG Campus Residence',html:'<p>Approved acknowledgement</p>'};
-    const gmail=ctx.Gmail as any;
+    const gmail=ctx.Gmail as {Users:{Messages:{get:()=>unknown;send:(message:{raw:string;threadId:string})=>unknown}}};
     gmail.Users.Messages.get=()=>({threadId:'thread-original',id,payload:{headers:[{name:'From',value:'Supplier <'+recipient+'>'},{name:'Subject',value:'Invoice'},{name:'Message-ID',value:'<actual@sigmamy.com>'}]}});
-    gmail.Users.Messages.send=(message:any)=>{sent.push(message);return {id:'1234567890abcdef',threadId:'thread-original'};};
+    gmail.Users.Messages.send=(message:{raw:string;threadId:string})=>{sent.push(message);return {id:'1234567890abcdef',threadId:'thread-original'};};
     ctx.Utilities={Charset:{UTF_8:'utf8'},base64Encode:(v:string)=>Buffer.from(v).toString('base64'),base64EncodeWebSafe:(v:string)=>Buffer.from(v).toString('base64url')};
     ctx.UrlFetchApp={fetch:(_url:string,args:{payload:string})=>{const post=JSON.parse(args.payload);posts.push(post);return {getResponseCode:()=>200,getContentText:()=>JSON.stringify(post.op==='reply-claim'?{job}:{ok:true})};}};
     vm.runInContext('archiveAcknowledgement_()',ctx);
