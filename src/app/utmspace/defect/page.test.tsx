@@ -14,7 +14,7 @@ const data={...job,kind:"job",submitted_at:null,linked_complaint:{...complaint,r
 const params={kind:"job",reference:jobNo,context:"maintenance_jobs"};
 const page=(param:Record<string,string|string[]|undefined>=params)=>Page({searchParams:Promise.resolve(param)});
 
-const submittedPhoto={id:"original-1",reference:complaintNo,jobReference:null,createdAt:null,completionAt:null,caption:null,kind:"original",display:"link",url:"/api/utmspace/photo?scope=defect&kind=job&reference=KLGCR-JOB-2026-0412&context=maintenance_jobs&id=original-KLGCR-CMP-2026-0001"};
+const submittedPhoto={id:"original-1",reference:complaintNo,jobReference:null,createdAt:null,completionAt:null,caption:null,kind:"original",display:"image",url:"/api/utmspace/photo?scope=defect&kind=job&reference=KLGCR-JOB-2026-0412&context=maintenance_jobs&id=original-KLGCR-CMP-2026-0001"};
 const completionPhoto={id:"completion-1",reference:jobNo,jobReference:jobNo,createdAt:time,completionAt:null,caption:null,kind:"completion",display:"image",url:"/api/utmspace/photo?scope=defect&kind=job&reference=KLGCR-JOB-2026-0412&context=maintenance_jobs&id=12345678-1234-1234-1234-123456789abc"};
 beforeEach(()=>{vi.resetAllMocks();mocks.requireRole.mockResolvedValue({});mocks.loadPhotos.mockResolvedValue([]);});
 
@@ -229,10 +229,10 @@ describe("UTMSPACE read-only Defect Form",()=>{
     expect(mocks.requireRole.mock.invocationCallOrder[0]).toBeLessThan(mocks.loadPhotos.mock.invocationCallOrder[0]);
     expect(mocks.rpc.mock.invocationCallOrder[0]).toBeLessThan(mocks.loadPhotos.mock.invocationCallOrder[0]);
     const original=within(screen.getByRole("region",{name:"Student-submitted photos"}));
-    expect(original.getByRole("link",{name:"Open Complaint Photo ↗"})).toHaveAttribute("href",submittedPhoto.url);
-    expect(original.getByRole("link")).toHaveAttribute("target","_blank");
-    expect(original.queryByRole("img")).toBeNull(); // existing Google Drive authorization, not a broken embedded image
-    expect(original.getByText("Google Drive access may be required.")).toBeVisible();
+    expect(original.getByRole("img",{name:"Complaint photo 1"})).toHaveAttribute("src",submittedPhoto.url);
+    expect(original.getByRole("button",{name:"Enlarge photo 1"})).toBeVisible();
+    expect(original.queryByRole("link")).toBeNull();
+    expect(original.queryByText(/Google Drive/)).toBeNull();
     const completed=within(screen.getByRole("region",{name:"Maintenance completion photos"}));
     expect(completed.getByRole("img",{name:"Maintenance completion photo"})).toHaveAttribute("src",completionPhoto.url);
     expect(completed.getByRole("link")).toHaveAttribute("href",completionPhoto.url);
@@ -241,7 +241,7 @@ describe("UTMSPACE read-only Defect Form",()=>{
     expect(completed.getByRole("img")).toHaveAttribute("loading","lazy");
     expect(completed.getByText(/Recorded 15 Dec 2026.*1:30 pm/i)).toBeVisible();
     expect(within(screen.getByRole("region",{name:"Job Activity Timeline"})).queryByRole("img")).toBeNull(); // no guessed event association
-    expect(container.querySelector('[src*="private-photo"],[href*="private-photo"],form,input,button')).toBeNull();
+    expect(container.querySelector('[src*="private-photo"],[href*="private-photo"],form,input')).toBeNull();
   });
   it("shows only the selected complaint evidence and groups actual linked maintenance job photos by reference",async()=>{
     const secondJob={...job,reference:"KLGCR-JOB-2026-0413"};
@@ -250,7 +250,7 @@ describe("UTMSPACE read-only Defect Form",()=>{
     mocks.loadPhotos.mockResolvedValue([submittedPhoto,completionPhoto,{...completionPhoto,id:"completion-2",reference:secondJob.reference,jobReference:secondJob.reference,url:"/api/utmspace/photo?scope=defect&kind=complaint&reference=KLGCR-CMP-2026-0001&context=intake_today&id=12345678-1234-1234-1234-123456789def"}]);
     render(await page({kind:"complaint",reference:complaintNo,context:"intake_today"}));
     expect(mocks.loadPhotos).toHaveBeenCalledWith({kind:"complaint",reference:complaintNo,context:"intake_today"});
-    expect(within(screen.getByRole("region",{name:"Student-submitted photos"})).getByRole("link")).toHaveAttribute("href",submittedPhoto.url);
+    expect(within(screen.getByRole("region",{name:"Student-submitted photos"})).getByRole("img")).toHaveAttribute("src",submittedPhoto.url);
     const completed=screen.getByRole("region",{name:"Maintenance completion photos"});
     expect(within(completed).getByRole("heading",{name:jobNo})).toBeVisible();
     expect(within(completed).getByRole("heading",{name:secondJob.reference})).toBeVisible();
@@ -263,8 +263,8 @@ describe("UTMSPACE read-only Defect Form",()=>{
     mocks.loadPhotos.mockResolvedValue([{...submittedPhoto,display:"image"}]);
     render(await page());
     const original=within(screen.getByRole("region",{name:"Student-submitted photos"}));
-    expect(original.getByRole("img",{name:"Student-submitted complaint photo"})).toHaveAttribute("src",submittedPhoto.url);
-    expect(original.getByRole("link")).toHaveAttribute("href",submittedPhoto.url);
+    expect(original.getByRole("img",{name:"Complaint photo 1"})).toHaveAttribute("src",submittedPhoto.url);
+    expect(original.queryByRole("link")).toBeNull();
     expect(original.queryByText(/Google Drive/)).toBeNull();
   });
   it("distinguishes an empty evidence result from an unavailable proof projection",async()=>{

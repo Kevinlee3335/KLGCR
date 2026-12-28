@@ -88,7 +88,7 @@ export async function readUtmspacePhotoMetadata(db:PhotoClient,scope:UtmspacePho
         createdAt:created_at,
         caption,
         url:photoHref(scope,id),
-        display:scope.scope==="defect"&&kind==="original"?"link":"image"
+        display:"image"
       });
       ids.add(id);
     }
@@ -123,9 +123,8 @@ export async function readUtmspacePhotoLocator(db:PhotoClient,scope:UtmspacePhot
   const {bucket,storage_path,external_url}=row;
   if(scope.scope==="defect" && (row.id!==photo.id||row.kind!==photo.kind||row.reference!==photo.reference)) return null;
   if(photo.kind==="original"&&scope.scope==="defect") {
-    // Existing Admin behavior opens the enrolled Google Form evidence URL. Do
-    // not proxy Drive, grant permissions, follow arbitrary links, or fetch
-    // from a host selected by a caller. The original Drive ACL still applies.
+    // Exact original source locator is used solely to match the private archive.
+    // Never redirect, proxy arbitrary Drive URLs or change Drive sharing.
     if(bucket!=null||storage_path!=null||typeof external_url!=="string"||
       !/^https:\/\/drive\.google\.com\/open\?id=[A-Za-z0-9_-]{20,80}$/.test(external_url)) return null;
     return {kind:"drive",url:external_url};

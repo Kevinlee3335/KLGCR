@@ -1,3 +1,5 @@
+import { complaintDriveIds } from "@/lib/complaint-photo-source";
+import { archivedComplaintBlob,inlineComplaintImage } from "@/lib/complaint-photo-server";
 import { getSessionProfile } from "@/lib/auth";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
@@ -31,7 +33,15 @@ export async function GET(request:Request) {
     const admin=createAdminClient();
     const locator=await readUtmspacePhotoLocator(admin,selection.scope,photo,profile.id);
     if(!locator)return unavailable();
-    if(locator.kind==="drive")return new Response(null,{status:302,headers:{...PRIVATE_HEADERS,Location:locator.url}});
+    if(locator.kind==="drive"){
+      // Retain both exact scoped authorizations above. Resolve only this approved
+      // source complaint's enrolled original, never a URL supplied by the viewer.
+      const source=await admin.from("complaints").select("id,source,photo_url").eq("complaint_no",photo.reference).maybeSingle();
+      const file=complaintDriveIds(locator.url)[0];
+      if(source.error||source.data?.source!=="google_form"||!file||!complaintDriveIds(source.data.photo_url).includes(file))return unavailable();
+      const original=await archivedComplaintBlob(admin,source.data.id,file);
+      return original?inlineComplaintImage(original.blob,original.mime):unavailable();
+    }
     const {data,error}=await admin.storage.from(locator.bucket).download(locator.path);
     if(error||!data||!await isSafeUtmspacePhoto(data,locator.mime))return unavailable();
     return new Response(data.stream(),{status:200,headers:{

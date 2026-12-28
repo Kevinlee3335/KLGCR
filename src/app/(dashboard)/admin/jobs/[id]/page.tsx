@@ -1,3 +1,5 @@
+import { ComplaintPhotoGallery } from "@/components/complaint-photo-gallery";
+import { complaintPhotoUrls } from "@/lib/complaint-photo-source";
 import { SuperAdminJobForm } from "@/components/super-admin-job-form";
 import { JobCheckoutNotice } from "@/components/job-checkout-notice";
 import { JobKivNotice } from "@/components/job-kiv-notice";
@@ -22,7 +24,7 @@ export default async function AdminJobDetail({ params, searchParams }: { params:
   const message: {error?:string;appointment?:string;followUp?:string;superAdminUpdated?:string} = await (searchParams ?? Promise.resolve({}));
   const supabase = await createClient();
   const { data, error } = await supabase.from("maintenance_jobs")
-    .select("id,job_no,room_no,category,description,priority,status,assigned_at,updated_at,started_at,completed_at,action_taken,monitoring_note,monitoring_started_at,monitoring_review_at,pending_material_note,checkout_date,checkout_note,kiv_note,kiv_started_at,kiv_previous_status,block:blocks!block_id(id,code),assignee:profiles!assigned_to(id,full_name),complaint:complaints!complaint_id(complaint_no,complainant_name,complainant_contact,reporter_name,reporter_phone,reporter_email,availability_date,availability_time,room_access_permission,submitted_at,reviewed_at,reviewer:profiles!reviewed_by(full_name))")
+    .select("id,job_no,room_no,category,description,priority,status,assigned_at,updated_at,started_at,completed_at,action_taken,monitoring_note,monitoring_started_at,monitoring_review_at,pending_material_note,checkout_date,checkout_note,kiv_note,kiv_started_at,kiv_previous_status,block:blocks!block_id(id,code),assignee:profiles!assigned_to(id,full_name),complaint:complaints!complaint_id(id,source,photo_url,complaint_no,complainant_name,complainant_contact,reporter_name,reporter_phone,reporter_email,availability_date,availability_time,room_access_permission,submitted_at,reviewed_at,reviewer:profiles!reviewed_by(full_name))")
     .eq("id", id).maybeSingle();
   if (error) throw new Error(`Unable to load maintenance job: ${error.message}`);
   if (!data) notFound();
@@ -53,6 +55,7 @@ export default async function AdminJobDetail({ params, searchParams }: { params:
   return <AppShell profile={profile} title="Maintenance Job Detail">
     <div className="section-head"><div><p className="eyebrow">{job.job_no}</p><h2>Block {job.block?.code} · {job.room_no}</h2><p className="subtle">Assigned {formatDate(job.assigned_at)}</p></div><div className="actions"><PriorityBadge value={job.priority}/><StatusBadge value={job.status}/></div></div>
     <section className="panel detail-grid" style={{marginBottom:18}}><div><span>Complaint</span><strong>{job.complaint?.complaint_no}</strong></div><div><span>Assigned Staff</span><strong>{job.assignee?.full_name||"—"}</strong></div><div><span>Category</span><strong>{job.category}</strong></div><div className="field-wide"><span>Description</span><p>{job.description}</p></div></section>
+    {job.complaint?.id&&<ComplaintPhotoGallery urls={complaintPhotoUrls(job.complaint.id,job.complaint.source,job.complaint.photo_url)} hasSource={Boolean(job.complaint.photo_url)}/>}
     {job.status === "waiting_checkout" && <JobCheckoutNotice date={job.checkout_date} note={job.checkout_note}/>}
     {job.status === "kiv" && <JobKivNotice note={job.kiv_note} startedAt={job.kiv_started_at} previousStatus={job.kiv_previous_status}/>}
     {profile.role === "admin" && !["completed","cancelled","kiv"].includes(job.status) && <section className="panel"><h3>Transfer task</h3><form action={transferJob.bind(null,id)} className="form-grid"><label className="field">Assign to<select name="staffId" required defaultValue=""><option value="">Choose employee</option>{staff?.filter(person => person.id !== job.assignee?.id && person.profile_blocks.some(block => block.block_id === job.block?.id)).map(person => <option key={person.id} value={person.id}>{person.full_name}</option>)}</select></label><label className="field">Reason<input name="reason" required maxLength={1000}/></label><button className="button">Transfer task</button></form></section>}

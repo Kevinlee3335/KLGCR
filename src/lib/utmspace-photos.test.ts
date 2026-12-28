@@ -1,4 +1,6 @@
 // @vitest-environment node
+import sharp from "sharp";
+import { createHash } from "node:crypto";
 import { beforeEach,describe,expect,it,vi } from "vitest";
 import { GET } from "@/app/api/utmspace/photo/route";
 import { utmspaceRouteAllowed } from "./utmspace-access";
@@ -11,7 +13,7 @@ import {
   parseUtmspacePhotoQuery,
 } from "./utmspace-photos";
 
-const h=vi.hoisted(()=>({getProfile:vi.fn(),userRpc:vi.fn(),adminRpc:vi.fn(),adminClient:vi.fn(),from:vi.fn(),download:vi.fn()}));
+const h=vi.hoisted(()=>({getProfile:vi.fn(),userRpc:vi.fn(),adminRpc:vi.fn(),adminClient:vi.fn(),from:vi.fn(),table:vi.fn(),download:vi.fn()}));
 vi.mock("@/lib/auth",()=>({getSessionProfile:h.getProfile}));
 vi.mock("@/lib/supabase/server",()=>({createClient:async()=>({rpc:h.userRpc})}));
 vi.mock("@/lib/supabase/admin",()=>({createAdminClient:h.adminClient}));
@@ -42,7 +44,7 @@ const checkoutLocator=(path=modernPath)=>[{bucket:"checkout-evidence",storage_pa
 beforeEach(()=>{
   vi.resetAllMocks();
   h.getProfile.mockResolvedValue({id:actor,role:"utmspace_viewer",is_active:true,deleted_at:null});
-  h.adminClient.mockReturnValue({rpc:h.adminRpc,storage:{from:h.from}});
+  h.adminClient.mockReturnValue({rpc:h.adminRpc,from:h.table,storage:{from:h.from}});
   h.from.mockReturnValue({download:h.download});
   h.download.mockResolvedValue({data:jpg,error:null});
 });
@@ -97,7 +99,7 @@ describe("scoped photo metadata",()=>{
       id:uuid,kind:"completion",reference:job,jobReference:job,completionAt:null,createdAt:timestamp,
       caption:null,display:"image",url:new URL(defectRequest().url).pathname+new URL(defectRequest().url).search
     });
-    expect(rows?.[1].display).toBe("link");
+    expect(rows?.[1].display).toBe("image");
     expect(JSON.stringify(rows)).not.toMatch(/secret|private|storage_path|maintenance-evidence|https:\/\/bad/);
     expect(h.userRpc).toHaveBeenCalledWith("utmspace_defect_photos",{p_kind:"job",p_reference:job,p_context:"maintenance_jobs"});
   });
@@ -146,15 +148,23 @@ describe("private photo delivery",()=>{
     }
     expect(h.download).not.toHaveBeenCalled();
   });
-  it("redirects only to the known stored canonical Drive URL after scope membership; never downloads or proxies Drive",async()=>{
+  it("streams only the exact private archived original after both UTMSPACE scope checks, never redirects",async()=>{
     setMeta([{id:originalId,kind:"original",created_at:timestamp,reference:complaint}]);
     const drive="https://drive.google.com/open?id=abcdefghijklmnopQRSTUVwxYZ_123456";
     const locate=(external_url:string)=>({id:originalId,kind:"original",reference:complaint,bucket:null,storage_path:null,external_url});
+    const bytes=await sharp({create:{width:4,height:4,channels:3,background:"red"}}).jpeg().toBuffer();
+    const sha=createHash("sha256").update(bytes).digest("hex");
+    const path=`${room}/abcdefghijklmnopQRSTUVwxYZ_123456/${sha}.jpg`;
+    const q=(data:unknown)=>{const b={select:vi.fn(),eq:vi.fn(),maybeSingle:vi.fn().mockResolvedValue({data,error:null})};b.select.mockReturnValue(b);b.eq.mockReturnValue(b);return b;};
+    h.table.mockImplementation((t:string)=>q(t==="complaints"?{id:room,source:"google_form",photo_url:drive}:{mime_type:"image/jpeg",storage_path:path,sha256:sha,byte_size:bytes.length}));
+    h.download.mockResolvedValue({data:new Blob([new Uint8Array(bytes)],{type:"image/jpeg"}),error:null});
     setLocator(locate(drive));
     const response=await GET(defectRequest(originalId));
-    expect(response.status).toBe(302);
-    expect(response.headers.get("Location")).toBe(drive);
-    expect(response.headers.get("Cache-Control")).toContain("no-store");
+    expect(response.status).toBe(200);
+    expect(response.headers.get("Location")).toBeNull();
+    expect(response.headers.get("Content-Type")).toBe("image/jpeg");
+    expect(h.from).toHaveBeenLastCalledWith("complaint-original-photos");
+    h.download.mockClear();
     for(const invalid of ["https://drive.google.com.evil.test/open?id=abcdefghijklmnopqrstuvwxyz","https://drive.google.com/open?id=abcdefghijklmnopqrstuvwxyz&x=1","http://drive.google.com/open?id=abcdefghijklmnopqrstuvwxyz","https://drive.google.com@evil.test/open?id=abcdefghijklmnopqrstuvwxyz","https://drive.google.com/file/d/abcdefghijklmnopqrstuvwxyz","https://evil.test/secret"]){
       setLocator(locate(invalid));expect((await GET(defectRequest(originalId))).status).toBe(404);
     }

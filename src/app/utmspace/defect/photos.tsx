@@ -1,6 +1,7 @@
 // Keep private, authenticated evidence requests on the same origin. The Next
 // optimizer must not fetch these routes without the signed-in user's session.
 /* eslint-disable @next/next/no-img-element */
+import { ComplaintPhotoGallery } from "@/components/complaint-photo-gallery";
 import { formatDate } from "@/lib/phase2";
 import type { UtmspaceDefectDetail } from "@/lib/utmspace-defect";
 import type { UtmspacePhoto } from "@/lib/utmspace-photos";
@@ -26,19 +27,8 @@ export function UtmspaceDefectPhotos({detail,photos}:{detail:UtmspaceDefectDetai
   }
   const originals=photos.filter(photo=>photo.kind==="original");
   const completions=photos.filter(photo=>photo.kind==="completion");
-  const originalLinks=originals.filter(photo=>photo.display==="link");
-  const originalImages=originals.filter(photo=>photo.display==="image");
   return <>
-    <section className="panel utm-defect-evidence" aria-labelledby="utm-student-photo-heading">
-      <h3 id="utm-student-photo-heading">Student-submitted photos</h3>
-      {originals.length ? <>
-        {originalImages.length>0 && <div className="photo-grid utm-original-photo-grid">{originalImages.map(photo=><a key={photo.id} href={photo.url} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer"><img src={photo.url} alt="Student-submitted complaint photo" width={240} height={180} loading="lazy" decoding="async" referrerPolicy="no-referrer" style={{objectFit:"cover"}}/></a>)}</div>}
-        {originalLinks.length>0 && <div className="utm-original-photo-links">
-          {originalLinks.map(photo=><a key={photo.id} className="button secondary button-link" href={photo.url} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer">Open Complaint Photo ↗</a>)}
-          <p className="subtle">Google Drive access may be required.</p>
-        </div>}
-      </> : <p className="subtle">No original complaint photo recorded.</p>}
-    </section>
+    <ComplaintPhotoGallery heading="Student-submitted photos" urls={originals.map(photo=>photo.url)} emptyText="No original complaint photo recorded."/>
     <section className="panel utm-defect-evidence" aria-labelledby="utm-completion-photo-heading">
       <h3 id="utm-completion-photo-heading">Maintenance completion photos</h3>
       {completions.length ? <div className="utm-completion-groups">
