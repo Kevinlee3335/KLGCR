@@ -23,7 +23,7 @@ it("uses the existing form secret for the exact queue and uploads the actual byt
   const lock={tryLock:()=>true,releaseLock:vi.fn()};
   const out=vi.fn();
   runInNewContext(script+"\nsyncComplaintPhotos();",{
-    LockService:{getScriptLock:()=>lock},PropertiesService:{getScriptProperties:()=>({getProperty:(key:string)=>key==="KLGCR_WEBHOOK_URL"?"https://klgcr-maintenance-system.vercel.app/api/google-form/webhook":"test-only"})},
+    LockService:{getScriptLock:()=>lock},PropertiesService:{getScriptProperties:()=>({getProperty:(key:string)=>key==="KLGCR_WEBHOOK_SECRET"?"test-only":"https://legacy-intake.example.test/api/form"})},
     UrlFetchApp:{fetch},DriveApp:{getFileById:drive},Utilities:{DigestAlgorithm:{SHA_256:"sha256"},computeDigest:()=>Array.from(Buffer.from(hash,"hex"))},
     console:{log:out}
   });

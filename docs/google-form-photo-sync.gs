@@ -7,9 +7,9 @@ function syncComplaintPhotos() {
   var started=Date.now(), archived=0, failed=0;
   try {
     var props=PropertiesService.getScriptProperties();
-    var original=props.getProperty('KLGCR_WEBHOOK_URL');
     var secret=props.getProperty('KLGCR_WEBHOOK_SECRET');
-    if (original!=='https://klgcr-maintenance-system.vercel.app/api/google-form/webhook'||!secret) throw new Error('Existing form configuration unavailable');
+    // The photo destination is fixed; do not depend on the legacy intake URL or forward the secret elsewhere.
+    if (!secret) throw new Error('Existing form secret unavailable');
     var endpoint='https://klgcr-maintenance-system.vercel.app/api/google-form/complaint-photos';
     function call(body) {
       var res=UrlFetchApp.fetch(endpoint,{method:'post',contentType:'application/json',headers:{'x-klgcr-form-secret':secret},payload:JSON.stringify(body),muteHttpExceptions:true,followRedirects:false});
