@@ -21,10 +21,9 @@ export default async function SupplierEmail({params,searchParams}:{params:Promis
   const {company,id}=await params;
   if(!/^[0-9a-f]{10,40}$/.test(id))notFound();
   const db=await createClient();
-  const [supplier,result,reply]=await Promise.all([
+  const [supplier,result]=await Promise.all([
     getSupplierCompany(company,db),
     db.from('supplier_emails').select('subject,sender,received_at,body_text').eq('company',company).eq('id',id).maybeSingle(),
-    profile.role==='admin'?db.from('supplier_acknowledgement_outbox').select('status').eq('message_id',id).maybeSingle():Promise.resolve(null),
   ]);
   if(!supplier)notFound();
   if(result.error)return <AppShell profile={profile} title="Supplier email"><p role="alert">Unable to load email.</p></AppShell>;
@@ -50,7 +49,7 @@ export default async function SupplierEmail({params,searchParams}:{params:Promis
             </div>
             <div className="supplier-message-actions">
               <a className="supplier-small-action" href={`https://mail.google.com/mail/u/?authuser=${encodeURIComponent(mailbox)}#all/${id}`} target="_blank" rel="noreferrer"><ExternalLink size={14}/> Open original in Gmail</a>
-              {profile.role==='admin' && <AcknowledgeIncomingEmail sourceKind="supplier" sourceId={id} initialReplyStatus={reply?.error?'unavailable':reply?.data?.status}/>}
+              {profile.role==='admin' && <Suspense fallback={<span>Loading acknowledgement…</span>}><SupplierAcknowledgement db={db} id={id}/></Suspense>}
               <a className="supplier-small-action" href="#supplier-attachments"><Paperclip size={14}/> Attachments</a>
             </div>
           </header>
@@ -66,6 +65,11 @@ export default async function SupplierEmail({params,searchParams}:{params:Promis
       </div>
     </div>
   </AppShell>;
+}
+
+async function SupplierAcknowledgement({db,id}:{db:Awaited<ReturnType<typeof createClient>>;id:string}){
+  const reply=await db.from('supplier_acknowledgement_outbox').select('status').eq('message_id',id).maybeSingle();
+  return <AcknowledgeIncomingEmail sourceKind="supplier" sourceId={id} initialReplyStatus={reply.error?'unavailable':reply.data?.status}/>;
 }
 
 async function Attachments({ db, id, isAdmin, userId }: { db: Awaited<ReturnType<typeof createClient>>; id: string; isAdmin: boolean; userId: string }) {

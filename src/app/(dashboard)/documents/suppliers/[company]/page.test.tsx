@@ -46,6 +46,8 @@ beforeEach(() => {
       requests.push(url);
       await gates.get(table);
       switch (table) {
+        case "supplier_acknowledgement_outbox":
+          return Response.json([{status:"pending"}]);
         case "supplier_mail_review_candidates":
           return Response.json(candidates??[{document_id:archiveDocument.id,source_message_id:id}]);
         case "supplier_mail_suppliers":
@@ -80,6 +82,7 @@ async function stream(content: Promise<React.ReactNode>, onChunk: (html: string)
 
 it("shows email content first and lets readers open a PDF before its cert links finish loading", async () => {
   const releaseFiles = pause("supplier_mail_attachments");
+  const releaseReply = pause("supplier_acknowledgement_outbox");
   const releaseLinks = pause("compliance_cycle_documents");
   let emitted = "";
   const done = stream(SupplierEmail({ params: Promise.resolve({ company, id }) }), html => { emitted = html; });
@@ -91,7 +94,7 @@ it("shows email content first and lets readers open a PDF before its cert links 
     await vi.waitFor(() => expect(emitted).toContain("Open PDF"));
     expect(emitted).toContain(archiveDocument.file_name);
     expect(emitted).not.toContain("Lift verification");
-  } finally { releaseFiles(); releaseLinks(); }
+  } finally { releaseFiles(); releaseLinks(); releaseReply(); }
   expect(await done).toContain("Lift verification");
   expect(reads("supplier_mail_attachments")[0].searchParams.get("message_id")).toBe("eq." + id);
   expect(mocks.role).toHaveBeenCalledWith(["admin", "management_viewer"]);
