@@ -1,6 +1,6 @@
--- DRAFT: single-verifier approval policy confirmed by Kevin, 29 Dec 2026.
+-- Single-verifier approval policy confirmed by Kevin, 29 Dec 2026.
 -- Existing approved documents, verifier evidence, signature validation and delivery keys are retained.
--- Do not apply before coordinated application and regression acceptance.
+-- Isolated SQL and application regression tests passed on 29 December 2026.
 alter table public.compliance_cycle_documents
  drop constraint compliance_document_fikri_signature_check,
  drop constraint compliance_document_kevin_signature_check,
