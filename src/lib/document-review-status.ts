@@ -30,7 +30,7 @@ export function documentVerificationSlots<T extends {user_id:string}>(entries: r
 
 export function pendingDocumentReviewers(entries: readonly {user_id:string}[]) {
  const [fikri, kevin] = documentVerificationSlots(entries);
- if (fikri && kevin) return [documentReviewers[2]];
+ if (fikri || kevin) return [documentReviewers[2]];
  return documentReviewers.slice(0, 2).filter((_, index) => index === 0 ? !fikri : !kevin);
 }
 
@@ -39,10 +39,10 @@ export function documentReviewStatus(verifiedCount=0,approved=false,verifiedBy?:
  if(verifiedBy){
   const pending=pendingDocumentReviewers(verifiedBy.map(user_id=>({user_id})));
   if(pending[0]===documentReviewers[2])return 'Pending James Approval';
-  return 'Pending '+pending.map(reviewer=>reviewer.name).join(' and ')+' Verification';
+  return 'Pending Fikri or Kevin Verification';
  }
- if(verifiedCount>=2)return 'Pending James Approval';
- return verifiedCount===1?'Pending remaining verification':'Pending Fikri and Kevin Verification';
+ if(verifiedCount>=1)return 'Pending James Approval';
+ return 'Pending Fikri or Kevin Verification';
 }
 
 export function isDocumentReviewTarget(type: string, id: string): type is 'billing' | 'gym' {

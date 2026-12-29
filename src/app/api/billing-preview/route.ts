@@ -112,5 +112,5 @@ if(res.error?.code==='23505'){
 }
 if(res.error)return reply({error:"Unable to save invoice pack"},500);
 after(()=>dispatchDocumentReviewPushes(res.data.id).catch(error=>console.error('Document phone notification pending retry',error)));
-return reply({ok:true,id:res.data.id,snapshot,reviewStatus:'Pending Fikri and Kevin Verification',printStatus:"Manual printing only — no printer contacted"})
+return reply({ok:true,id:res.data.id,snapshot,reviewStatus:'Pending Fikri or Kevin Verification',printStatus:"Manual printing only — no printer contacted"})
 }catch(e){return reply({error:e instanceof z.ZodError?"Invalid billing input":e instanceof Error?e.message:"Request failed"},400)}}

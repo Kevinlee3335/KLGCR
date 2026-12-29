@@ -87,8 +87,8 @@ describe("document approval and delivery", () => {
     expect(mocks.deliverGymReport).toHaveBeenCalledWith(id);
   });
 
-  it("does not schedule email before both verifications or a successful save", async () => {
-    mocks.verification.mockResolvedValue(entries.slice(0, 1));
+  it("does not schedule email before a valid verification or a successful save", async () => {
+    mocks.verification.mockResolvedValue([]);
     await expect(advanceDocumentReview(form("gym"))).rejects.toThrow("another reviewer");
 
     mocks.verification.mockResolvedValue(entries);
@@ -125,7 +125,7 @@ describe("document approval and delivery", () => {
     expect(mocks.push).toHaveBeenCalledWith(id);
   });
 
-  it.each([[0, []], [1, []], [0, [entries[1]]], [1, [entries[0]]]] as const)("returns after reviewer %i verifies and schedules the phone alert", async (stage, signatures) => {
+  it.each([[0, []], [1, []]] as const)("returns after reviewer %i verifies and schedules the phone alert", async (stage, signatures) => {
     mocks.requireRole.mockResolvedValue({ id: documentReviewers[stage].id });
     mocks.verification.mockResolvedValue(signatures);
 

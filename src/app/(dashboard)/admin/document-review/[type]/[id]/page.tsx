@@ -50,7 +50,7 @@ export default async function Page({params}:{params:Promise<{type:string;id:stri
  const pending=pendingDocumentReviewers(entries);
  const signatures=documentVerificationSlots(entries);
  const approving=user.id===documentReviewers[2].id;
- return <AppShell profile={user} title="Document review"><style>{`.report-entries-grid th,.report-entries-grid td{border:1px solid #b8ae96}.report-entries-grid{border-collapse:collapse}`}</style><div className="section-head"><div><p className="eyebrow">{period} · DOCUMENT REVIEW</p><h2>{title}</h2><p className="subtle">Fikri and Kevin verify in either order. James approves after both.</p></div><div style={{display:"flex",gap:8,flexWrap:"wrap"}}><a className="button secondary" href={'/api/document-review/'+type+'/'+id+'/preview'} target="_blank" rel="noopener noreferrer">{type==='billing'?'Preview Invoice':'Preview Report'}</a>{type==='gym'&&doc.kind==='payments'&&<a className="button secondary" href={'/admin/document-review/gym/'+id+'/supporting-documents'}>Receipts &amp; payment proofs</a>}<DirectPageLink className="button secondary" href="/admin">Back to Dashboard</DirectPageLink></div></div>
+ return <AppShell profile={user} title="Document review"><style>{`.report-entries-grid th,.report-entries-grid td{border:1px solid #b8ae96}.report-entries-grid{border-collapse:collapse}`}</style><div className="section-head"><div><p className="eyebrow">{period} · DOCUMENT REVIEW</p><h2>{title}</h2><p className="subtle">Either Fikri or Kevin verifies once. James then approves.</p></div><div style={{display:"flex",gap:8,flexWrap:"wrap"}}><a className="button secondary" href={'/api/document-review/'+type+'/'+id+'/preview'} target="_blank" rel="noopener noreferrer">{type==='billing'?'Preview Invoice':'Preview Report'}</a>{type==='gym'&&doc.kind==='payments'&&<a className="button secondary" href={'/admin/document-review/gym/'+id+'/supporting-documents'}>Receipts &amp; payment proofs</a>}<DirectPageLink className="button secondary" href="/admin">Back to Dashboard</DirectPageLink></div></div>
  <section className="panel"><h3>{documentReviewStatus(entries.length,Boolean(approved),entries.map(entry=>entry.user_id))}</h3>
  <div className="table-wrap"><table className="table report-entries-grid">
   <thead><tr><th>Verified by Fikri</th><th>Verified by Kevin</th><th>Approved by James</th></tr></thead>
@@ -60,7 +60,7 @@ export default async function Page({params}:{params:Promise<{type:string;id:stri
     <SignatureImage signature={i < 2 ? signatures[i]?.signature : approved?.signature}/>
     {i === 2 && approved && <img src={companySealDataUrl} alt="Company seal" style={{width:55,height:55,objectFit:'contain'}}/>}
     <div style={{borderTop:"1px solid #555",marginTop:8,maxWidth:210}}/>
-    <p className="subtle">{timestamp ? new Date(timestamp).toLocaleString('en-GB',{timeZone:'Asia/Kuala_Lumpur'})+' MYT' : 'Pending'}</p>
+    <p className="subtle">{timestamp ? new Date(timestamp).toLocaleString('en-GB',{timeZone:'Asia/Kuala_Lumpur'})+' MYT' : i < 2 && (signatures[0] || signatures[1]) ? 'Not required' : 'Pending'}</p>
    </td>;
   })}</tr></tbody>
  </table></div>

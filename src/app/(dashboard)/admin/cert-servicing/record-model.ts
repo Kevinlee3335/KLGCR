@@ -98,7 +98,7 @@ export type ComplianceCycle = {
 };
 
 export const reviewLabels = {
-  verification: "Awaiting Fikri and Kevin Verify",
+  verification: "Awaiting Fikri or Kevin Verify",
   fikri: "Awaiting Fikri Verify",
   kevin: "Awaiting Kevin Verify",
   james: "Awaiting James Approve",
@@ -164,7 +164,8 @@ export function timestampLabel(value: string) {
 }
 
 export function completionStage(document: ComplianceDocument) {
-  if (document.kind === "quotation" || document.kind === "invoice") return document.review_stage === "approved";
+  if (document.kind === "quotation") return document.review_stage === "approved" || document.review_stage === "verified";
+  if (document.kind === "invoice") return document.review_stage === "approved";
   if (document.kind === "service_report") return document.review_stage === "verified";
   return document.review_stage === "filed";
 }

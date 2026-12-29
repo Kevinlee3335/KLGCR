@@ -17,8 +17,8 @@ const gatewayNotReady = "The company Gmail gateway has not enabled Flex emails w
 type FlexMailClaim = {
   period: string;
   recipient: string;
-  kevin_verified_at: string;
-  fikri_verified_at: string;
+  kevin_verified_at: string | null;
+  fikri_verified_at: string | null;
 };
 
 type FlexMailOutcome = {
@@ -32,7 +32,7 @@ function matchesFlexRecipients(result: { to?: unknown; cc?: unknown }, { to, cc 
     && result.cc.length === cc.length && result.cc.every((email, index) => email === cc[index]);
 }
 
-async function sendInspectionReport(period: string, recipients: FlexInspectionMailRecipients): Promise<FlexMailOutcome> {
+async function sendInspectionReport(period: string, recipients: FlexInspectionMailRecipients, verifiedBy: string): Promise<FlexMailOutcome> {
   try {
     const gateway = await gmailGateway({ action: "flex-inspection-capabilities" }, 10_000);
     if (gateway.ok !== true || gateway.sender !== BILLING_MAIL_FROM
@@ -69,7 +69,7 @@ async function sendInspectionReport(period: string, recipients: FlexInspectionMa
       text: [
         "Dear Flex team,",
         `Attached are the fire extinguisher, exit sign and emergency light inspection reports for Blocks C and D for ${period}.`,
-        "The inspection has been verified by Kevin and Fikri.",
+        `The inspection has been verified by ${verifiedBy}.`,
         "KLG Campus Residence Management",
       ].join("\n\n"),
       fileName: `Flex-Fire-Safety-Inspection-${period}.pdf`,
@@ -110,9 +110,9 @@ async function dispatchFlexInspectionMailTo(period: string, recipients: FlexInsp
     p_recipient: recipients.to,
   }).maybeSingle<FlexMailClaim>();
   if (error) throw Error("Unable to claim the Flex inspection email.");
-  if (!claim || claim.period !== period || claim.recipient !== recipients.to || !claim.kevin_verified_at || !claim.fikri_verified_at) return;
+  if (!claim || claim.period !== period || claim.recipient !== recipients.to || (!claim.kevin_verified_at && !claim.fikri_verified_at)) return;
 
-  const outcome = await sendInspectionReport(period, recipients);
+  const outcome = await sendInspectionReport(period, recipients, [claim.kevin_verified_at ? 'Kevin' : '', claim.fikri_verified_at ? 'Fikri' : ''].filter(Boolean).join(' and '));
   const saved = await db.from(deliveryTable).update({ ...outcome, claim_token: null, locked_until: null })
     .eq("period", period).eq("status", "sending").eq("claim_token", token).select("period").maybeSingle();
   if (saved.error || !saved.data) throw Error("Unable to save the Flex inspection email status.");
@@ -125,7 +125,7 @@ export async function retryQueuedFlexInspectionMail(now = new Date()) {
 
   const result = await createAdminClient().from(deliveryTable).select("period")
     .lte("period", latestDueFlexInspectionPeriod(malaysiaDate(now)))
-    .not("kevin_verified_at", "is", null).not("fikri_verified_at", "is", null)
+    .or("kevin_verified_at.not.is.null,fikri_verified_at.not.is.null")
     .or(`status.in.(pending,failed,uncertain),and(status.eq.sending,locked_until.lte.${now.toISOString()})`)
     .order("attempted_at", { nullsFirst: true }).order("period").limit(4);
   if (result.error) throw Error("Unable to read the Flex inspection email queue.");

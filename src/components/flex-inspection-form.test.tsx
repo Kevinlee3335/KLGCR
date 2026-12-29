@@ -127,7 +127,7 @@ it("saves a draft with a pending remark and preserves changes when a newer revis
   expect(screen.getByRole("button", { name: "Save draft" })).toBeDisabled();
 });
 
-it("lets the trial simulate both verifications in either order, including after a reload", async () => {
+it("lets the trial simulate a single verification, including after a reload", async () => {
   const completed = {
     ...inspection, revision: 1, inspectionDate: today, inspectedByName: "Trial Inspector",
     completedAt: today + "T03:00:00Z",
@@ -147,12 +147,12 @@ it("lets the trial simulate both verifications in either order, including after 
   expect(verification.getByText(recipients.cc[0])).toBeInTheDocument();
   expect(verification.getByText(recipients.cc[1])).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Verify as Fikri" }));
-  expect(screen.getByText(/both verifications are required/i)).toBeInTheDocument();
+  expect(screen.getByText(/email is simulated/i)).toBeInTheDocument();
   first.unmount();
 
   render(trial);
   expect(screen.queryByRole("button", { name: "Verify as Fikri" })).not.toBeInTheDocument();
-  fireEvent.click(await screen.findByRole("button", { name: "Verify as Kevin" }));
+  expect(screen.queryByRole("button", { name: "Verify as Kevin" })).not.toBeInTheDocument();
   expect(screen.getByText(/email is simulated/i)).toBeInTheDocument();
   expect(verify).not.toHaveBeenCalled();
 });

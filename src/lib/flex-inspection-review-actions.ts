@@ -24,7 +24,7 @@ export async function verifyFlexInspection(period: string): Promise<FlexReviewRe
   }
 
   const review = toFlexReview(data);
-  if (review.kevinVerifiedAt && review.fikriVerifiedAt && review.mailStatus === "pending" && process.env.VERCEL_ENV === "production") {
+  if ((review.kevinVerifiedAt || review.fikriVerifiedAt) && review.mailStatus === "pending" && process.env.VERCEL_ENV === "production") {
     after(async () => {
       try {
         await dispatchFlexInspectionMail(period);

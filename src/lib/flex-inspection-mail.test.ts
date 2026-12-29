@@ -123,7 +123,7 @@ it("does not claim a delivery with fewer than two CC contacts or with duplicate 
   expect(mocks.gateway).not.toHaveBeenCalled();
 });
 
-it("does not load or send the PDFs until both reviewers have verified", async () => {
+it("does not load or send the PDFs before any verification", async () => {
   mocks.claim.mockResolvedValueOnce({ data: null, error: null });
   await dispatchFlexInspectionMail(period);
   expect(mocks.inspection).not.toHaveBeenCalled();

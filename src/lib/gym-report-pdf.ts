@@ -142,8 +142,9 @@ export async function gymReportPdf(input:ReportInput){
    y-=committee?18:34;
    const verified=input.verifications||[];
    const [fikri,kevin]=documentVerificationSlots(verified);
-   const slots=[{label:'Verified by Fikri',date:fikri?.verified_at,signature:fikri?.signature},{label:'Verified by Kevin',date:kevin?.verified_at,signature:kevin?.signature},{label:'Approved by James',date:input.approved_at,signature:input.approved_at?input.signature:undefined}];
-   const cellWidth=width/3;
+   const verifierSlots=[...(fikri?[{label:'Verified by Fikri',date:fikri.verified_at,signature:fikri.signature}]:[]),...(kevin?[{label:'Verified by Kevin',date:kevin.verified_at,signature:kevin.signature}]:[])];
+   const slots=[...(verifierSlots.length?verifierSlots:[{label:'Verified by Fikri or Kevin',date:undefined,signature:undefined}]),{label:'Approved by James',date:input.approved_at,signature:input.approved_at?input.signature:undefined}];
+   const cellWidth=width/slots.length;
    for(const [i,slot] of slots.entries()){
      const x=margin+i*cellWidth,parsed=signatureSchema.safeParse(slot.signature);
      const sig=parsed.success?parsed.data:null;

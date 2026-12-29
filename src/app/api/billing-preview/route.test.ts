@@ -65,7 +65,7 @@ describe('confirmed utilities submission',()=>{
   mocks.db.mockResolvedValue({from:(table:string)=>({select(){return this},is(){return this},eq(){return this},insert(value:Record<string,unknown>){inserted=value;return this},maybeSingle:async()=>({data:null,error:null}),single:async()=>({data:table==='billing_preview_settings'?{config}:{id:'saved-pack'},error:null})})});
   const response=await POST(new NextRequest('https://example.test/api/billing-preview',{method:'POST',headers:{origin:'https://example.test'},body:JSON.stringify({action:'submit',kind:'utility',period:config.utilityPeriod})}));
   expect(response.status).toBe(200);expect(inserted?.issue_date).toBe(malaysiaClock().date);
-  expect(await response.json()).toMatchObject({id:'saved-pack',reviewStatus:'Pending Fikri and Kevin Verification'});
+  expect(await response.json()).toMatchObject({id:'saved-pack',reviewStatus:'Pending Fikri or Kevin Verification'});
   expect(dispatchDocumentReviewPushes).toHaveBeenCalledWith('saved-pack');
  });
  it('rejects unconfirmed meters before creating any invoice pack',async()=>{

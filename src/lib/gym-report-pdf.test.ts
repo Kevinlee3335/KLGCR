@@ -72,7 +72,7 @@ it.each(['2026-12-01','2027-01-01'])('uses only Salim bank instructions for %s e
  expect(pages[0].text).toContain('00000000000000');
  expect(pages[0].text).toContain('RM 640.00');
  expect(pages[0].text).not.toMatch(/Muhammad Muhammad|A13124209|25108500025654|Allocation:|Daily rate:/);
- expect(pages[0].text.match(/Pending/g)).toHaveLength(3);
+ expect(pages[0].text.match(/Pending/g)).toHaveLength(2);
  withinPaper(pages);
 });
 
@@ -106,9 +106,9 @@ it('preserves the monthly payment list, receipt references, dates, totals and pe
  const pages=await extract(await gymReportPdf({kind:'payments',month:'2026-11-01',snapshot}));
  expect(pages).toHaveLength(1);
  for(const value of ['Monthly Payment List','KLGMR-2600042','Payment Member','GYM26-0042','Total collection RM 40.00',
-  'Verified by Fikri','Verified by Kevin','Approved by James'])expect(pages[0].text).toContain(value);
+  'Verified by Fikri or Kevin','Approved by James'])expect(pages[0].text).toContain(value);
  expect(pages[0].text.replace(/\s/g,'')).toContain('10/11/2026');
- expect(pages[0].text.match(/Pending/g)).toHaveLength(3);
+ expect(pages[0].text.match(/Pending/g)).toHaveLength(2);
  expect(pages[0].text).not.toMatch(/PAYMENT TO BE MADE TO|Salim Nura|Muhammad Muhammad|Passport:/);
  withinPaper(pages);
 });

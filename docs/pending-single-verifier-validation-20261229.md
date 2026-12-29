@@ -1,0 +1,5 @@
+# Single verifier draft — not production
+
+Kevin confirmed one of Kevin or Fikri verifies, then James if already required. No James added to verification-only processes. Uploaded Winner quotation per-document waiver was independently applied, immutable migration 20261229071539.
+
+This development checkpoint includes frontend/PDF/notification changes and the draft hosted SQL migration in docs (not executable migration directory). The isolated PGlite test against current hosted function definitions passed: Kevin or Fikri first, second blocked/idempotent, James cannot approve before verification, actual James then approve, verified-only service report, Flex claim with one verifier. Targeted TypeScript transpile/syntax check passed; full source TypeScript, full regression, hosted DB migration, authenticated desktop/mobile, real PDF generation, notification and release acceptance remain open. Do not merge or apply until these gates pass. Review all remaining code paths, old tests, exact current main and migration naming before proceeding.

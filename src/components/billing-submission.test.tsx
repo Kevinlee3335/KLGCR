@@ -23,15 +23,15 @@ it('saves confirmed readings before submitting for verification, then shows the 
  render(<BillingPanel initialData={state}/>);
  fireEvent.click(screen.getByRole('button',{name:'Utility readings'}));
  fireEvent.click(screen.getByRole('button',{name:'Submit for Verification'}));
- await screen.findByText(/Submitted · Pending Fikri and Kevin Verification/);
+ await screen.findByText(/Submitted · Pending Fikri or Kevin Verification/);
  expect(actions).toEqual([expect.objectContaining({action:'save',revision:4}),{action:'submit',kind:'utility',period:config.utilityPeriod}]);
  expect(await screen.findByRole('link',{name:'Open review status'})).toHaveAttribute('href','/admin/document-review/billing/new-pack');
- expect(screen.getByText(/Invoice date:.*Pending Fikri and Kevin Verification/)).toBeInTheDocument();
+ expect(screen.getByText(/Invoice date:.*Pending Fikri or Kevin Verification/)).toBeInTheDocument();
 });
 it.each([
- [[], 'Pending Fikri and Kevin Verification'],
- [[documentReviewers[0].id], 'Pending Kevin Verification'],
- [[documentReviewers[1].id], 'Pending Fikri Verification'],
+ [[], 'Pending Fikri or Kevin Verification'],
+ [[documentReviewers[0].id], 'Pending James Approval'],
+ [[documentReviewers[1].id], 'Pending James Approval'],
  [[documentReviewers[1].id, documentReviewers[0].id], 'Pending James Approval'],
 ] as const)('loads the review status for signatures %j',async(verifiedBy,label)=>{
  const config=configSchema.parse({...defaultBillingConfig,...fixture});
@@ -82,9 +82,9 @@ it('defaults rental to the current Malaysia month and saves only tenancies befor
  expect(screen.getByLabelText('Billing month')).toHaveValue('2026-12');
  expect(screen.getByText(/Rental invoices are generated automatically/)).toBeInTheDocument();
  fireEvent.click(screen.getByRole('button',{name:'Submit for Verification'}));
- expect(await screen.findByText(/Submitted · Pending Fikri and Kevin Verification/)).toBeInTheDocument();
+ expect(await screen.findByText(/Submitted · Pending Fikri or Kevin Verification/)).toBeInTheDocument();
  expect(screen.getByRole('link',{name:'Open verification & approval'})).toHaveAttribute('href','/admin/document-review/billing/december-pack');
- expect(await screen.findByText(/Invoice date:.*Pending Fikri and Kevin Verification/)).toBeInTheDocument();
+ expect(await screen.findByText(/Invoice date:.*Pending Fikri or Kevin Verification/)).toBeInTheDocument();
  expect(screen.getByRole('button',{name:'Invoice history'})).toBeEnabled();
  expect(actions).toEqual([
   {action:'save_rental',tenants:config.tenants,revision:194},

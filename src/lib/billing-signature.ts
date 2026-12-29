@@ -10,21 +10,22 @@ export function billingSignatureSvg(snapshot:BillingSnapshot,box?:{x:number;y:nu
  const approval=snapshot.approval,parsed=signatureSchema.safeParse(approval?.signature);
  const approved=approval?.approved_by_user===BILLING_APPROVER_ID&&Number.isFinite(Date.parse(approval.approved_at))&&parsed.success;
  if(!approved&&verifications===undefined)return '';
- if(approval?.verifications?.length===2||verifications!==undefined){
+ if((approval?.verifications?.length??0)>0||verifications!==undefined){
    const verified=approved?approval?.verifications||[]:verifications||[];
    const [fikri,kevin]=documentVerificationSlots(verified);
-   const slots=[{name:'Verified by Fikri',date:fikri?.verified_at,signature:fikri?.signature},{name:'Verified by Kevin',date:kevin?.verified_at,signature:kevin?.signature},{name:'Approved by James',date:approved?approval?.approved_at:undefined,signature:approved&&parsed.success?parsed.data:undefined}];
+   const verifiedSlots=[...(fikri?[{name:'Verified by Fikri',date:fikri.verified_at,signature:fikri.signature}]:[]),...(kevin?[{name:'Verified by Kevin',date:kevin.verified_at,signature:kevin.signature}]:[])];
+   const slots=[...(verifiedSlots.length?verifiedSlots:[{name:'Verified by Fikri or Kevin',date:undefined,signature:undefined}]),{name:'Approved by James',date:approved?approval?.approved_at:undefined,signature:approved&&parsed.success?parsed.data:undefined}];
    const blocks=slots.map((slot,i)=>{
      const valid=signatureSchema.safeParse(slot.signature);
      const x=i*600;
-     if(!valid.success)return `<text x="${x}" y="30" font-family="Arial" font-size="26">${esc(slot.name)}</text><text x="${x}" y="145" font-family="Arial" font-size="22">Pending</text>${i===2&&box?'':`<path d="M${x} 205H${x+565}" fill="none" stroke="#333" stroke-width="1.5"/>`}`;
+     if(!valid.success)return `<text x="${x}" y="30" font-family="Arial" font-size="26">${esc(slot.name)}</text><text x="${x}" y="145" font-family="Arial" font-size="22">Pending</text>${i===slots.length-1&&box?'':`<path d="M${x} 205H${x+565}" fill="none" stroke="#333" stroke-width="1.5"/>`}`;
      const sig=valid.data;
      const bounds=sig.imageDataUrl?signaturePhotoBounds(sig.imageDataUrl):null;
      const ink=sig.imageDataUrl&&bounds?`<svg x="${x}" y="55" width="420" height="140" viewBox="${bounds.left} ${bounds.top} ${bounds.width} ${bounds.height}" preserveAspectRatio="xMidYMid meet"><image href="${esc(sig.imageDataUrl)}" width="${bounds.imageWidth}" height="${bounds.imageHeight}"/></svg>`:sig.strokes.map(stroke=>`<polyline points="${stroke.map(([px,py])=>`${x+px*420},${55+py*140}`).join(' ')}" fill="none" stroke="black" stroke-width="2.4"/>`).join('');
-     return `<text x="${x}" y="30" font-family="Arial" font-size="26">${esc(slot.name)}</text>${ink}${i===2&&box?'':`<path d="M${x} 205H${x+565}" fill="none" stroke="#333" stroke-width="1.5"/>`}<text x="${x}" y="235" font-family="Arial" font-size="22">${esc(new Date(slot.date!).toLocaleDateString('en-GB',{timeZone:'Asia/Kuala_Lumpur'}))}</text>${i===2&&approved?`<image href="${companySealDataUrl}" x="${x+430}" y="55" width="135" height="135"/>`:''}`;
+     return `<text x="${x}" y="30" font-family="Arial" font-size="26">${esc(slot.name)}</text>${ink}${i===slots.length-1&&box?'':`<path d="M${x} 205H${x+565}" fill="none" stroke="#333" stroke-width="1.5"/>`}<text x="${x}" y="235" font-family="Arial" font-size="22">${esc(new Date(slot.date!).toLocaleDateString('en-GB',{timeZone:'Asia/Kuala_Lumpur'}))}</text>${i===slots.length-1&&approved?`<image href="${companySealDataUrl}" x="${x+430}" y="55" width="135" height="135"/>`:''}`;
    }).join('');
    const position=box?`x="${Math.max(25,box.x-330)}" y="${box.y}" width="${box.width+330}" height="${Math.max(60,box.height)}"`:'style="display:block;width:100%;height:100%"';
-   return `<svg xmlns="http://www.w3.org/2000/svg" ${position} viewBox="0 0 1800 250" role="img" aria-label="Fikri and Kevin verification, James approval">${blocks}</svg>`;
+   return `<svg xmlns="http://www.w3.org/2000/svg" ${position} viewBox="0 0 ${slots.length*600} 250" role="img" aria-label="Verification and James approval">${blocks}</svg>`;
  }
  if(!parsed.success)return '';
  const sig=parsed.data,content=sig.imageDataUrl?`<image href="${esc(sig.imageDataUrl)}" x="0" y="0" width="600" height="180" preserveAspectRatio="xMidYMid meet"/>`:sig.strokes.map(s=>`<polyline points="${s.map(([x,y])=>`${x*600},${y*180}`).join(' ')}" fill="none" stroke="#17212c" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>`).join('');

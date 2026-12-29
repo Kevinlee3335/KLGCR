@@ -92,8 +92,8 @@ it.each([false, true])("does not load the schedule for Fikri when this month's p
 
 it.each([
   [[], [true, true, false]],
-  [[documentReviewers[1].id], [true, false, false]],
-  [[documentReviewers[0].id], [false, true, false]],
+  [[documentReviewers[1].id], [false, false, true]],
+  [[documentReviewers[0].id], [false, false, true]],
   [[documentReviewers[1].id, documentReviewers[0].id], [false, false, true]],
 ] as const)("shows a review only for the accounts that can act with signatures %j", async (signed, visibility) => {
   for (const [index, reviewer] of documentReviewers.entries()) {
