@@ -58,10 +58,19 @@ function supplierReplyAddress(sender: string | null | undefined) {
 }
 
 function isSupplierInvoice(document: ApprovalDocument) {
-  return document.source === 'supplier_email' && (document.kind === 'invoice' || (document.kind === 'supplier_document' && document.supplier_review_folder === 'Invoice'));
+  return (document.kind === 'invoice' && ['upload','supplier_email'].includes(document.source)) || (document.source === 'supplier_email' && document.kind === 'supplier_document' && document.supplier_review_folder === 'Invoice');
 }
 
 async function resolveDestination(db: AdminClient, document: ApprovalDocument): Promise<Destination | null> {
+  // Uploaded invoices are internal accounts documents. Their exact original
+  // upload path and real approved review are verified, independently of any
+  // supplier contact or incoming message. Never send the invoice externally.
+  if (document.source === 'upload' && document.kind === 'invoice') {
+    const path = document.storage_path;
+    if (!document.cycle_id || document.supplier_document_id || document.source_message_id ||
+      path !== `${document.cycle_id}/${document.sha256}.pdf`) return null;
+    return {recipient:BILLING_MAIL_TO,bucket:'compliance-documents',path};
+  }
   let company: string | null = null;
   let sender: string | null = null;
   if (document.cycle_id) {
@@ -184,8 +193,8 @@ export async function dispatchComplianceApprovalEmail(documentId: string): Promi
   let started = false;
   const previousUncertain = event.status === 'uncertain' || event.status === 'sending';
   const joeyOnly = isSupplierInvoice(document);
-  const signedQuotation = (['quotation','supplier_document'].includes(document.kind) || joeyOnly) && document.source === 'supplier_email';
-  const artifactReview: SupplierQuotationArtifactReview = joeyOnly && document.kind === 'invoice'
+  const signedQuotation = (['quotation','supplier_document'].includes(document.kind) || joeyOnly) && ['supplier_email','upload'].includes(document.source);
+  const artifactReview: SupplierQuotationArtifactReview = joeyOnly && document.kind === 'invoice' && document.source === 'supplier_email'
     ? { ...document, kind: 'supplier_document', supplier_review_folder: 'Invoice' } : document;
   // The existing gateway's no-CC supplier transport is retained; business type,
   // PDF label and email subject still reflect the genuine archived document.
@@ -195,7 +204,7 @@ export async function dispatchComplianceApprovalEmail(documentId: string): Promi
     result = await (async (): Promise<DeliveryResult> => {
       if (signedQuotation) {
         try { supplierQuotationArtifactFingerprint(artifactReview); }
-        catch { return { status: 'blocked', error: 'The genuine verifier and James approval signatures are missing or invalid. The quotation email was not sent.' }; }
+        catch { return { status: 'blocked', error: 'The genuine verifier and James approval signatures are missing or invalid. The approval email was not sent.' }; }
       }
       const destination = await resolveDestination(db, document);
       if (!destination || (recipient && recipient !== destination.recipient)) return { status: 'blocked', error: RECIPIENT_REQUIRED };
@@ -307,3 +316,4 @@ export async function retryQueuedSupplierQuotations() {
   if(queue.error)throw Error('Unable to read supplier quotation delivery queue.');
   for(const {document_id} of queue.data)await dispatchComplianceApprovalEmail(document_id);
 }
+

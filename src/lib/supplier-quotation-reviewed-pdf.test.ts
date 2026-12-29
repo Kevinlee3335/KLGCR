@@ -387,3 +387,20 @@ it('keeps the complete original supplier invoice and appends an invoice-labelled
  expect(pages[2]).toContain('Approved by James');
  expect(pages[2]).not.toContain('Supplier quotation review');
 });
+
+
+it('renders both genuine historical verifiers and James on a new invoice approval page without changing the original pages', async () => {
+  const sourceBytes=await original({pages:2});
+  const source=await PDFDocument.load(sourceBytes);
+  const result=await supplierQuotationReviewedPdf(sourceBytes,{...review,additionalVerifier:{key:'fikri',name:'Fikri',at:'2026-11-29T07:00:00Z',signature:ink}},'invoice',true);
+  const output=await PDFDocument.load(result.bytes);
+  expect(output.getPageCount()).toBe(3);
+  expect(sourcePageContent(output,0)).toEqual(sourcePageContent(source,0));
+  expect(sourcePageContent(output,1)).toEqual(sourcePageContent(source,1));
+  const approval=(await text(result.bytes)).at(-1)!;
+  expect(approval).toContain('Supplier invoice review');
+  expect(approval).toContain('Kevin Lee');
+  expect(approval).toContain('Fikri');
+  expect(approval).toContain('Approved by James');
+  expect(await sealImageCount(result.bytes)).toBeGreaterThan(0);
+});

@@ -47,28 +47,34 @@ function validAt(value: string | null): value is string {
   return typeof value === 'string' && Number.isFinite(Date.parse(value));
 }
 function artifactVersion(review: SupplierQuotationArtifactReview) {
-  return review.kind === 'supplier_document' ? 'supplier-document-signatures-v1' : ARTIFACT_VERSION;
+  return review.source === 'upload' ? 'uploaded-document-signatures-v1' : review.kind === 'supplier_document' ? 'supplier-document-signatures-v1' : ARTIFACT_VERSION;
 }
 function snapshot(review: SupplierQuotationArtifactReview) {
-  if (!UUID.test(review.id) || !HASH.test(review.sha256) || !(review.kind === 'quotation' || (review.kind === 'supplier_document' && folders.some(f => f !== 'Quotation' && f === review.supplier_review_folder))) || review.source !== 'supplier_email'
+  const upload = review.source === 'upload' && (review.kind === 'invoice' || review.kind === 'quotation');
+  const supplier = review.source === 'supplier_email' && (review.kind === 'quotation' || (review.kind === 'supplier_document' && folders.some(f => f !== 'Quotation' && f === review.supplier_review_folder)));
+  if (!UUID.test(review.id) || !HASH.test(review.sha256) || !(upload || supplier)
       || !['james', 'approved'].includes(review.review_stage)) throw Error('This supplier quotation has not been verified.');
   const signatures = review.review_signatures && typeof review.review_signatures === 'object' && !Array.isArray(review.review_signatures)
     ? review.review_signatures as Record<string, unknown> : {};
   const verifiers = (['fikri', 'kevin'] as const).filter(key => review[`${key}_verified_at`] !== null || review[`${key}_verified_by`] !== null);
-  if (verifiers.length !== 1) throw Error(MISSING_SIGNATURE);
-  const key = verifiers[0], at = review[`${key}_verified_at`], userId = review[`${key}_verified_by`];
-  const verifierSignature = signatureSchema.safeParse(signatures[key]);
-  if (userId !== documentReviewerForStage[key].id || !validAt(at) || !verifierSignature.success) throw Error(MISSING_SIGNATURE);
+  if (!verifiers.length || (!upload && verifiers.length !== 1)) throw Error(MISSING_SIGNATURE);
+  const validVerifiers = verifiers.map(key => {
+    const at = review[`${key}_verified_at`], userId = review[`${key}_verified_by`];
+    const verifierSignature = signatureSchema.safeParse(signatures[key]);
+    if (userId !== documentReviewerForStage[key].id || !validAt(at) || !verifierSignature.success) throw Error(MISSING_SIGNATURE);
+    return {key,name:documentReviewerForStage[key].name,at,signature:verifierSignature.data};
+  });
+  const [verifier, additionalVerifier] = validVerifiers.sort((a,b)=>Date.parse(a.at)-Date.parse(b.at));
   let approver: { key: 'james'; name: string; at: string; signature: Signature } | null = null;
   if (review.review_stage === 'approved') {
     const approvedSignature = signatureSchema.safeParse(signatures.james);
     if (review.james_approved_by !== documentReviewerForStage.james.id || !validAt(review.james_approved_at)
-        || Date.parse(review.james_approved_at) < Date.parse(at) || !approvedSignature.success) throw Error(MISSING_SIGNATURE);
+        || Date.parse(review.james_approved_at) < Math.max(Date.parse(verifier.at), additionalVerifier ? Date.parse(additionalVerifier.at) : 0) || !approvedSignature.success) throw Error(MISSING_SIGNATURE);
     approver = { key: 'james', name: documentReviewerForStage.james.name, at: review.james_approved_at, signature: approvedSignature.data };
   } else if (review.james_approved_at !== null || review.james_approved_by !== null || signatures.james !== undefined) {
     throw Error('The quotation approval state is inconsistent.');
   }
-  const signed = { verifier: { key, name: documentReviewerForStage[key].name, at, signature: verifierSignature.data }, approver };
+  const signed = { verifier, ...(additionalVerifier ? {additionalVerifier} : {}), approver };
   validateSupplierQuotationReview(signed);
   return signed;
 }
@@ -79,8 +85,9 @@ export function supplierQuotationArtifactFingerprint(review: SupplierQuotationAr
   // JSONB key ordering cannot change the document used by a safe delivery retry.
   const canonicalSignature = (signature: Signature) => ({ strokes: signature.strokes, imageDataUrl: signature.imageDataUrl ?? null });
   return hash(JSON.stringify({
-    version: artifactVersion(review), ...(review.kind === 'supplier_document' ? { folder: review.supplier_review_folder } : {}), id: review.id, sourceSha256: review.sha256, stage: review.review_stage,
+    version: artifactVersion(review), ...(review.source === 'upload' ? {kind:review.kind} : {}), ...(review.kind === 'supplier_document' ? { folder: review.supplier_review_folder } : {}), id: review.id, sourceSha256: review.sha256, stage: review.review_stage,
     verifier: { key: signed.verifier.key, userId: review[`${signed.verifier.key}_verified_by`], at: signed.verifier.at, signature: canonicalSignature(signed.verifier.signature) },
+    ...(signed.additionalVerifier ? {additionalVerifier:{key:signed.additionalVerifier.key,userId:review[`${signed.additionalVerifier.key}_verified_by`],at:signed.additionalVerifier.at,signature:canonicalSignature(signed.additionalVerifier.signature)}} : {}),
     approver: signed.approver && { userId: review.james_approved_by, at: signed.approver.at, signature: canonicalSignature(signed.approver.signature) },
   }));
 }
@@ -111,7 +118,7 @@ export async function ensureSupplierQuotationReviewArtifact(db: StorageClient, r
   if (originalBytes.length > MAX_BYTES || hash(originalBytes) !== review.sha256 || !Buffer.from(originalBytes.subarray(0, 1024)).includes('%PDF-')) {
     throw Error('The original quotation PDF could not be verified.');
   }
-  const storagePath = `${review.kind === 'quotation' ? 'supplier-quotations' : 'supplier-documents'}/${review.id}/${fingerprint}.pdf`;
+  const storagePath = `${review.source === 'upload' ? 'uploaded-reviews' : review.kind === 'quotation' ? 'supplier-quotations' : 'supplier-documents'}/${review.id}/${fingerprint}.pdf`;
   const bucket = db.storage.from(BUCKET);
   const result = (bytes: Uint8Array, placement: SupplierQuotationReviewArtifact['placement']) => ({
     bytes, sha256: hash(bytes), storagePath, fileName: fileName(review), fingerprint, placement,
@@ -123,7 +130,8 @@ export async function ensureSupplierQuotationReviewArtifact(db: StorageClient, r
   }
   if (!missingObject(cached.error)) throw Error('Unable to check the saved signed quotation PDF.');
 
-  const rendered = await supplierQuotationReviewedPdf(originalBytes, signed, review.kind === 'quotation' ? 'quotation' : supplierReviewLabel(review.supplier_review_folder));
+  const label = review.kind === 'invoice' ? 'invoice' : review.kind === 'quotation' ? 'quotation' : supplierReviewLabel(review.supplier_review_folder);
+  const rendered = review.source === 'upload' ? await supplierQuotationReviewedPdf(originalBytes,signed,label,true) : await supplierQuotationReviewedPdf(originalBytes,signed,label);
   const pdf = await PDFDocument.load(rendered.bytes, { updateMetadata: false });
   pdf.setSubject(`${version}:${fingerprint}:${rendered.placement}`);
   const bytes = await pdf.save();
@@ -137,3 +145,4 @@ export async function ensureSupplierQuotationReviewArtifact(db: StorageClient, r
   const saved = new Uint8Array(await winner.data.arrayBuffer());
   return result(saved, await validateArtifact(saved, fingerprint, version));
 }
+

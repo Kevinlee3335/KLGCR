@@ -418,3 +418,21 @@ it('blocks the already verified SIGMA until James actually approves and does not
  expect(await dispatchComplianceApprovalEmail(documentId)).toMatchObject({status:'blocked'});
  expect(mocks.gateway).not.toHaveBeenCalled();
 });
+
+
+it('sends a manually uploaded signed invoice to Joey without requiring a supplier address',async()=>{
+ const manual={...approval,source:'upload',supplier_document_id:null,source_message_id:null,storage_path:'cycle/'+hash+'.pdf',fikri_verified_at:'2026-11-09T08:00:00Z',fikri_verified_by:documentReviewers[0].id,review_signatures:{fikri:signature,kevin:signature,james:signature}};
+ const {queries,download}=database({approval:manual,record:{supplier_key:'supplier',contact_email:null}});
+ expect(await dispatchComplianceApprovalEmail(documentId)).toEqual({status:'sent'});
+ expect(download).toHaveBeenCalledWith(manual.storage_path);
+ expect(queries.some(q=>q.table.startsWith('supplier_') || q.table==='compliance_records')).toBe(false);
+ expect(mocks.gateway.mock.calls.map(([request])=>request.action)).toEqual(['finance-capabilities','finance-send']);
+ expect(mocks.gateway.mock.calls[1][0]).toMatchObject({to:BILLING_MAIL_TO,key:'invoice_'+documentId,sha256:signedHash,pdfBase64:signedPdf.toString('base64')});
+ expect(mocks.gateway.mock.calls[1][0]).not.toHaveProperty('cc');
+ mocks.gateway.mockClear();
+ database({approval:{...manual,review_signatures:{kevin:signature,james:signature}}});
+ expect(await dispatchComplianceApprovalEmail(documentId)).toMatchObject({status:'blocked'});
+ database({approval:manual,event:{...event,recipient}});
+ expect(await dispatchComplianceApprovalEmail(documentId)).toMatchObject({status:'blocked'});
+ expect(mocks.gateway).not.toHaveBeenCalled();
+});

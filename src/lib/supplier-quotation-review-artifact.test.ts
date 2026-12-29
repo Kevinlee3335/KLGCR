@@ -89,7 +89,7 @@ it.each([
   { fikri_verified_at: '2026-11-29T08:00:00Z', fikri_verified_by: documentReviewerForStage.fikri.id },
   { review_stage: 'verification' },
   { kind: 'invoice' },
-  { source: 'upload' },
+  { source: 'unsupported' },
 ])('rejects unsigned, inconsistent or unrelated reviews before touching storage', async change => {
   const s = storage();
   await expect(ensureSupplierQuotationReviewArtifact(s.db, { ...review, ...change }, original)).rejects.toThrow();
@@ -183,4 +183,15 @@ it('separates the standalone invoice fingerprint and immutable PDF from quotatio
  expect(second.sha256).toBe(first.sha256);
  expect(mocks.render.mock.calls[0][2]).toBe('invoice');
  expect(()=>supplierQuotationArtifactFingerprint({...invoice,supplier_review_folder:null})).toThrow();
+});
+
+
+it('preserves both genuine historical upload verifiers and James, with a distinct immutable artifact', async () => {
+  const s = storage();
+  const uploaded = { ...review, source:'upload', kind:'invoice', fikri_verified_at:'2026-11-29T08:00:00Z', fikri_verified_by:documentReviewerForStage.fikri.id, review_signatures:{fikri:signature,kevin:signature,james:signature} };
+  const artifact = await ensureSupplierQuotationReviewArtifact(s.db, uploaded, original);
+  expect(artifact.storagePath).toMatch(/^uploaded-reviews\//);
+  expect(mocks.render.mock.calls[0][1]).toMatchObject({verifier:{key:'fikri'},additionalVerifier:{key:'kevin'},approver:{key:'james'}});
+  expect(mocks.render.mock.calls[0].slice(2)).toEqual(['invoice',true]);
+  expect(()=>supplierQuotationArtifactFingerprint({...uploaded,review_signatures:{kevin:signature,james:signature}})).toThrow();
 });

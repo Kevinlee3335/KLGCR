@@ -12,6 +12,7 @@ import { smoothSignatureStroke } from './purchase-orders/signature-drawing';
 export type SupplierQuotationReview = {
   verifier: { key: 'kevin' | 'fikri'; name: string; at: string; signature: unknown };
   approver: { key: 'james'; name: string; at: string; signature: unknown } | null;
+  additionalVerifier?: { key: 'kevin' | 'fikri'; name: string; at: string; signature: unknown };
 };
 
 type SavedSigner = { key: 'kevin' | 'fikri' | 'james'; name: string; at: string; signature: Signature };
@@ -80,8 +81,10 @@ function savedReview(review: SupplierQuotationReview) {
   const verifier = savedSigner(review?.verifier, 'verifier');
   if (review.approver === undefined) throw Error('The quotation approval snapshot is missing.');
   const approver = review.approver === null ? null : savedSigner(review.approver, 'approver');
-  if (approver && Date.parse(approver.at) < Date.parse(verifier.at)) throw Error('James approval cannot precede quotation verification.');
-  return { verifier, approver };
+  const additionalVerifier = review.additionalVerifier ? savedSigner(review.additionalVerifier, 'verifier') : null;
+  if (additionalVerifier?.key === verifier.key) throw Error('Duplicate verifier signature.');
+  if (approver && Date.parse(approver.at) < Math.max(Date.parse(verifier.at), additionalVerifier ? Date.parse(additionalVerifier.at) : 0)) throw Error('James approval cannot precede quotation verification.');
+  return { verifier, approver, additionalVerifier };
 }
 
 /** Reject incomplete or inconsistent saved evidence before cache/gateway access. */
@@ -200,19 +203,19 @@ async function safeMfeTemplate(bytes: Uint8Array, source: PDFDocument, hasApprov
 }
 
 /** Render only saved review evidence; this function never creates an approval. */
-export async function supplierQuotationReviewedPdf(original: Uint8Array, review: SupplierQuotationReview, label: SupplierReviewLabel = 'quotation'): Promise<{
+export async function supplierQuotationReviewedPdf(original: Uint8Array, review: SupplierQuotationReview, label: SupplierReviewLabel = 'quotation', forceApprovalPage = false): Promise<{
   bytes: Uint8Array; placement: 'mfe-original' | 'approval-page';
 }> {
-  const { verifier, approver } = savedReview(review);
+  const { verifier, approver, additionalVerifier } = savedReview(review);
   const pdf = await PDFDocument.load(original, { updateMetadata: false });
   if (!pdf.getPageCount()) throw Error('The original quotation PDF has no pages.');
   const regular = await pdf.embedFont(StandardFonts.Helvetica), bold = await pdf.embedFont(StandardFonts.HelveticaBold);
   // Unsupported glyphs must not silently change the recorded person's name.
-  try { regular.encodeText(verifier.name); if (approver) regular.encodeText(approver.name); }
+  try { regular.encodeText(verifier.name); if (approver) regular.encodeText(approver.name); if (additionalVerifier) regular.encodeText(additionalVerifier.name); }
   catch { throw Error('The saved review name cannot be printed safely.'); }
   const title = 'Verified by ' + (verifier.key === 'kevin' ? 'Kevin' : 'Fikri');
   const fits = regular.widthOfTextAtSize(verifier.name, 8) <= 132 && (!approver || regular.widthOfTextAtSize(approver.name, 8) <= 171);
-  if (label === 'quotation' && fits && await safeMfeTemplate(original, pdf, !!approver)) {
+  if (!forceApprovalPage && !additionalVerifier && label === 'quotation' && fits && await safeMfeTemplate(original, pdf, !!approver)) {
     const page = pdf.getPage(0);
     text(page, bold, title, 214, 645, 9);
     await signature(pdf, page, verifier.signature, verifierInk);
@@ -235,6 +238,22 @@ export async function supplierQuotationReviewedPdf(original: Uint8Array, review:
   text(page, bold, `Supplier ${label} review`, 42, 70, 18);
   text(page, regular, `This review accompanies the original ${label} on the preceding page(s).`, 42, 106, 10);
   page.drawLine({ start: { x: 42, y: 664 }, end: { x: 570, y: 664 }, color: gold, thickness: 1 });
+  // Historical uploads may have two genuine verifiers. Show both in
+  // independent rows and retain James's actual timestamp and seal.
+  if (additionalVerifier) {
+    for (const [index, signer] of [verifier, additionalVerifier, approver].entries()) {
+      const top = 150 + index * 190;
+      const caption = signer ? (signer.key === 'james' ? 'Approved by James' : 'Verified by ' + (signer.key === 'kevin' ? 'Kevin' : 'Fikri')) : 'Pending James approval';
+      text(page, bold, caption, 42, top, 12);
+      if (!signer) continue;
+      await signature(pdf, page, signer.signature, {x:46,top:top+28,width:250,height:65});
+      if (signer.key === 'james') await seal(pdf,page,{x:350,top:top+28,width:65,height:65});
+      page.drawLine({start:{x:42,y:792-top-102},end:{x:340,y:792-top-102},color:gold,thickness:.6});
+      text(page,regular,signer.name,42,top+109,Math.min(11,528/regular.widthOfTextAtSize(signer.name,1)));
+      text(page,regular,timeLabel(signer.at),42,top+132,10);
+    }
+    return {bytes:await pdf.save(),placement:'approval-page'};
+  }
   for (const [index, signer] of [verifier, approver].entries()) {
     const top = 166 + index * 225;
     text(page, bold, index === 0 ? title : approver ? 'Approved by James' : 'Pending James approval', 42, top, 12);
@@ -248,3 +267,4 @@ export async function supplierQuotationReviewedPdf(original: Uint8Array, review:
   }
   return { bytes: await pdf.save(), placement: 'approval-page' };
 }
+

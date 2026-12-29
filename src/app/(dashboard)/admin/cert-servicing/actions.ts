@@ -217,12 +217,12 @@ export async function reviewComplianceDocument(form: FormData) {
   const document = await documentBelongsToRecord(recordId, documentId);
   if (!document) feedback(back, 'This document is awaiting its assigned reviewer.');
 
-  const signedQuotation = document.kind === 'quotation' && document.source === 'supplier_email';
+  const signedQuotation = ['invoice','quotation'].includes(document.kind) && ['upload','supplier_email'].includes(document.source);
   let signature;
   if (signedQuotation) {
     const {supplierQuotationReviewSignature} = await import('@/lib/supplier-quotation-review-signature');
     try { signature = await supplierQuotationReviewSignature(actor.id); }
-    catch { feedback(back, 'Save your personal E-signature before reviewing this quotation.'); }
+    catch { feedback(back, 'Save your personal E-signature before reviewing this document.'); }
   }
   const { data, error } = await createAdminClient().rpc(signedQuotation ? 'advance_signed_supplier_quotation_review' : 'advance_compliance_document_review', {
     p_actor_id: actor.id,
@@ -323,3 +323,4 @@ export async function completeComplianceCycle(form: FormData) {
   revalidateRecord(recordId);
   redirect(back + '?completed=1');
 }
+

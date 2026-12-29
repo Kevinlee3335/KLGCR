@@ -150,6 +150,7 @@ jobs:
         run: |
           npm test -- --maxWorkers=2 --testTimeout=120000 \
             src/lib/supplier-quotation-signatures.database.test.ts \
+            src/lib/compliance-upload-e-sign.database.test.ts \
             src/lib/supplier-quotation-review-artifact.test.ts \
             src/lib/compliance-approval-delivery.test.ts \
             src/lib/supplier-invoice-destination.database.test.ts \
@@ -267,4 +268,5 @@ jobs:
             src/components/checkout-summary-frame.test.tsx
       - name: Build production application
         run: npm run build
+
 
