@@ -83,6 +83,10 @@ function syncPaymentMail() {
       properties.setProperty(PAYMENT_MAIL_CURSOR, JSON.stringify({connection: cursor.connection, through: cursor.end}));
     }
     paymentMailPost_(config, {op: 'heartbeat', state: 'ok'});
+    // The companion is isolated: its outage does not invalidate the original intake heartbeat.
+    if (typeof syncPaymentJoey_ === 'function') {
+      try { syncPaymentJoey_(config, Date.now() + 90000); } catch (joeyError) { console.error('Joey payment workflow requires attention.'); }
+    }
   } catch (error) {
     if (config) {
       try { paymentMailPost_(config, {op: 'heartbeat', state: 'error'}); } catch (ignored) { /* Retain the original failure. */ }

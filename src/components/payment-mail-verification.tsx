@@ -3,6 +3,7 @@
 import { Suspense, use, useEffect, useRef, useState, type ReactNode } from 'react';
 import { DirectPageLink } from "@/components/direct-page-link";
 import { AlertCircle, ArrowLeft, ArrowUpRight, CheckCircle2, FileText, Inbox, Mail, RefreshCw, ShieldCheck } from 'lucide-react';
+import {joeyCanVerify,joeyStatusText,type JoeyFields} from '@/lib/payment-mail/joey-status';
 import { paymentReadingIssue, paymentReviewReasons } from '@/lib/payment-mail/review-notice';
 import { billingPaymentEligible } from '@/lib/billing-documents';
 import type { OfficialReceipt } from '@/lib/official-receipt';
@@ -39,8 +40,9 @@ function statusInfo(status: string) {
   }
 }
 
-function Status({ status }: { status: string }) {
-  const info = statusInfo(status);
+function Status({ status, item }: { status: string; item?: JoeyFields }) {
+  const joey=item&&['pending_verification','needs_review'].includes(status)?joeyStatusText(item):null;
+  const info = joey ? {label:joey,tone:item?.joey_bank_state==='received'?'success':item?.joey_bank_state==='not_received'?'danger':'pending'}:statusInfo(status);
   return <span className={styles.status} data-tone={info.tone}>{info.label}</span>;
 }
 
@@ -150,8 +152,8 @@ export function PaymentMailVerification({ initialId, initialInbox }: { initialId
             <td><strong>{item.suggested_company_name || 'Company needs matching'}</strong><small>{item.subject || '(No subject)'}</small><small>{item.sender_email}</small></td>
             <td className={styles.number}><strong>{item.suggested_amount == null ? 'Not identified' : money.format(Number(item.suggested_amount))}</strong><small>Check against bank receipt</small></td>
             <td>{received(item.received_at)}</td>
-            <td><Status status={item.status} />{item.review_reasons.length > 0 && pending(item) && <small>{paymentReadingIssue(item.review_reasons) ? 'Automatic reading needs attention' : 'Review payment details'}</small>}</td>
-            <td><button type="button" className={styles.button} onClick={() => select(item.id)} aria-label={`${pending(item) ? 'Verify' : 'View'} ${item.suggested_company_name || item.subject || 'payment email'}`}>{pending(item) ? 'Verify' : 'View'}<ArrowUpRight size={14} aria-hidden="true" /></button></td>
+            <td><Status status={item.status} item={item} />{item.review_reasons.length > 0 && pending(item) && <small>{paymentReadingIssue(item.review_reasons) ? 'Automatic reading needs attention' : 'Review payment details'}</small>}</td>
+            <td><button type="button" className={styles.button} onClick={() => select(item.id)} aria-label={`${pending(item) && joeyCanVerify(item) ? 'Verify' : 'View'} ${item.suggested_company_name || item.subject || 'payment email'}`}>{pending(item) && joeyCanVerify(item) ? 'Verify' : 'View'}<ArrowUpRight size={14} aria-hidden="true" /></button></td>
           </tr>)}</tbody>
         </table>
       </div> : !error && <div className={styles.empty}><Inbox size={28} aria-hidden="true" />{search ? 'No matching emails on this page.' : filter === 'pending' ? 'No payments awaiting verification.' : 'No emails in this view.'}</div>}
@@ -230,6 +232,22 @@ function PaymentReview({ id, onChanged, onOpen }: { id: string; onChanged: () =>
     return () => { stopped = true; controller.abort(); invoiceRequest.current?.abort(); };
   }, [id, reload]);
 
+  const pollJoey = detail?.item.joey_enabled && pending(detail.item);
+  useEffect(() => {
+    if(!pollJoey)return;
+    let stopped=false,running=false; const controller=new AbortController();
+    async function check(){
+      if(stopped||running||document.visibilityState==='hidden')return;
+      running=true;
+      try{
+        const result=await request<PaymentMailDetail>(`/api/payment-mail?id=${encodeURIComponent(id)}`,{signal:controller.signal});
+        if(!stopped)setDetail(previous=>previous?{...previous,item:{...previous.item,joey_enabled:result.item.joey_enabled,joey_bank_state:result.item.joey_bank_state,joey_forward_state:result.item.joey_forward_state,joey_reply_at:result.item.joey_reply_at,joey_notice_state:result.item.joey_notice_state}}:previous);
+      }catch{/* The database gate is authoritative; existing entered fields are retained. */}finally{running=false;}
+    }
+    const timer=window.setInterval(check,30000);window.addEventListener('focus',check);
+    return ()=>{stopped=true;controller.abort();window.clearInterval(timer);window.removeEventListener('focus',check);};
+  },[id,pollJoey]);
+
   function resetConfirmations() { setBankReceived(false); setCompanyConfirmed(false); setError(''); }
 
   async function chooseCompany(key: string) {
@@ -267,6 +285,7 @@ function PaymentReview({ id, onChanged, onOpen }: { id: string; onChanged: () =>
   });
   const remaining = amountCents == null ? null : amountCents - allocatedCents;
   const requirements = [
+    !joeyCanVerify(item) ? 'Wait for Joey to confirm Payment Received.' : '',
     !company ? 'Select the registered company contact.' : '',
     !proof ? 'Select a saved payment proof.' : '',
     amountCents == null || amountCents <= 0 ? 'Enter the actual amount received in the bank.' : '',
@@ -338,13 +357,14 @@ function PaymentReview({ id, onChanged, onOpen }: { id: string; onChanged: () =>
   }
 
   return <div className={styles.spaced}>
-    <header className={styles.reviewHeader}><div className={styles.reviewHeading}><h2>Review payment</h2><Status status={item.status} /></div><span className={styles.subtle}>Received {received(item.received_at)} MYT</span></header>
+    <header className={styles.reviewHeader}><div className={styles.reviewHeading}><h2>Review payment</h2><Status status={item.status} item={item} /></div><span className={styles.subtle}>Received {received(item.received_at)} MYT</span></header>
     {message && <p className={`${styles.notice} ${styles.success}`} role="status"><CheckCircle2 size={18} aria-hidden="true" /><span>{message}</span></p>}
     {error && <p className={`${styles.notice} ${styles.error}`} role="alert"><AlertCircle size={18} aria-hidden="true" /><span>{error}</span></p>}
     {notice.systemIssue && <div className={styles.notice}><AlertCircle size={18} aria-hidden="true" /><div><strong>Automatic reading needs attention</strong><p>{notice.systemIssue}</p><p>Manual checks: confirm the amount, actual payment date and bank reference against the saved proof and your bank account.</p></div></div>}
     {notice.reasons.length > 0 && <div className={styles.notice}><AlertCircle size={18} aria-hidden="true" /><div><strong>Payment details to review</strong><ul>{notice.reasons.map((reason,index)=><li key={`${reason}-${index}`}>{reason}</li>)}</ul></div></div>}
     {isDuplicate && <div className={styles.notice}><AlertCircle size={18} aria-hidden="true" /><div><strong>Duplicate payment proof</strong><p>This email cannot create another Receipt. Review the existing record before handling this copy.</p>{item.duplicate_of && <button type="button" className={styles.button} onClick={() => onOpen(item.duplicate_of!)}>View original payment<ArrowUpRight size={14} aria-hidden="true" /></button>}</div></div>}
-    {item.status === 'rejected' && <p className={`${styles.notice} ${styles.error}`}><AlertCircle size={18} aria-hidden="true" /><span><strong>Rejected:</strong> {item.rejection_reason || 'No reason recorded.'}</span></p>}
+    {item.joey_enabled && isPending && <p className={styles.notice}><Mail size={17} aria-hidden="true"/><span>{joeyStatusText(item)}{item.joey_reply_at ? ` · ${received(item.joey_reply_at)} MYT` : ''}{item.joey_bank_state==='not_received' ? ` · Tenant notification: ${item.joey_notice_state || 'queued'}` : ''}</span></p>}
+     {item.status === 'rejected' && <p className={`${styles.notice} ${styles.error}`}><AlertCircle size={18} aria-hidden="true" /><span><strong>Rejected:</strong> {item.rejection_reason || 'No reason recorded.'}</span></p>}
     <div className={styles.reviewGrid}>
       <div className={styles.column}>
         <section className={styles.card} aria-labelledby="payment-source-title">
@@ -399,7 +419,7 @@ function PaymentReview({ id, onChanged, onOpen }: { id: string; onChanged: () =>
           <div className={styles.allocationSummary}><span>Bank received<strong>{amountCents == null ? 'Not entered' : money.format(amountCents / 100)}</strong></span><span>Allocated<strong>{money.format(allocatedCents / 100)}</strong></span><span data-error={remaining !== null && remaining !== 0}>Difference<strong>{remaining == null ? '—' : money.format(remaining / 100)}</strong></span></div>
           <div className={styles.cardBody}>
             <div className={styles.confirmations}>
-              <label className={styles.confirmation}><input type="checkbox" checked={bankReceived} disabled={Boolean(busy) || amountCents == null || amountCents <= 0 || !paidOn} onChange={event => setBankReceived(event.target.checked)} /><span>I checked the bank account and confirm that <strong>{amountCents == null ? 'the entered amount' : money.format(amountCents / 100)}</strong> was received on <strong>{paidOn || 'the selected date'}</strong>.</span></label>
+              <label className={styles.confirmation}><input type="checkbox" checked={bankReceived} disabled={Boolean(busy) || !joeyCanVerify(item) || amountCents == null || amountCents <= 0 || !paidOn} onChange={event => setBankReceived(event.target.checked)} /><span>{item.joey_enabled ? 'Joey confirmed the bank payment; I confirm that ' : 'I checked the bank account and confirm that '}<strong>{amountCents == null ? 'the entered amount' : money.format(amountCents / 100)}</strong> was received on <strong>{paidOn || 'the selected date'}</strong>.</span></label>
               <label className={styles.confirmation}><input type="checkbox" checked={companyConfirmed} disabled={Boolean(busy) || !company || !selected.length} onChange={event => setCompanyConfirmed(event.target.checked)} /><span>I confirm this payment covers the selected invoices for <strong>{selectedNames.length ? selectedNames.join(' / ') : 'the selected company'}</strong>, and the Receipt should go to <strong>{company?.email || 'the registered contact'}</strong>.</span></label>
             </div>
             {requirements.length > 0 && <ul className={styles.requirements} aria-label="Verification requirements">{requirements.map(requirement => <li key={requirement}>{requirement}</li>)}</ul>}

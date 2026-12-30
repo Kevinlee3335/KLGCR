@@ -217,3 +217,24 @@ it('re-reads saved proof without verifying and keeps entered dates, amount, refe
  expect(actions).toHaveLength(1);expect(actions[0]).toMatchObject({url:'/api/payment-mail/reread',id:item.id,proofId:item.attachments[0].id,requestId:expect.any(String)});
  expect(actions[0]).not.toHaveProperty('action');expect(actions[0]).not.toHaveProperty('amount');
 });
+
+it('locks Verify until Joey replies Received; negative and refreshed positive statuses preserve payment inputs',async()=>{
+ const selectedDetail:PaymentMailDetail={...detail,item:{...item,joey_enabled:true,joey_forward_state:'sent',joey_bank_state:'awaiting'}};
+ const {actions}=mockApi(selectedDetail);
+ await preparePayment();
+ const verify=screen.getByRole('button',{name:'Verify & Email Receipt'});
+ fireEvent.click(screen.getByRole('checkbox',{name:/I confirm this payment covers/}));
+ expect(verify).toBeDisabled();
+ expect(screen.getAllByText('Awaiting Joey Confirmation').length).toBeGreaterThan(0);
+ selectedDetail.item.joey_bank_state='not_received';
+ fireEvent(window,new Event('focus'));
+ await waitFor(()=>expect(screen.getAllByText(/Payment Not Received/).length).toBeGreaterThan(0));
+ expect(verify).toBeDisabled();
+ expect(actions).toEqual([]);
+ selectedDetail.item.joey_bank_state='received';
+ fireEvent(window,new Event('focus'));
+ await waitFor(()=>expect(screen.getByRole('checkbox',{name:/Joey confirmed the bank payment/})).toBeEnabled());
+ expect(screen.getByRole('spinbutton',{name:'Actual amount received (RM)'})).toHaveValue(150);
+ fireEvent.click(screen.getByRole('checkbox',{name:/Joey confirmed the bank payment/}));
+ expect(verify).toBeEnabled();
+});

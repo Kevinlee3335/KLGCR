@@ -157,3 +157,47 @@ it('collects confirmed historical balances without fabricating approval; preserv
     await expect(verify(130,131,1,id(150))).rejects.toThrow('Only approved invoices');
   } finally {await db.close();}
 }, 20_000);
+
+it('candidate Joey gate rolls back receipts and allocations until the exact authenticated reply is recorded; negative notice claims once',async()=>{
+ const db=new PGlite();
+ try{
+   await setup(db);
+   await db.exec(readFileSync('docs/payment-joey/candidate-migration.sql','utf8'));
+   const verify=(m:number,p:number,amount=10)=>db.query<{receipt:{id:string}}>(
+     'select to_jsonb(verify_payment_mail($1,$2,$3,$4,$5,$6,$7,$8,true,true)) receipt',
+     [id(m),admin,recipient,paidOn,amount,'JOEY-TEST-'+m,id(p),JSON.stringify([{run_id:rental,line_index:0,amount}])]);
+   await addProof(db,201,202,'a');await addProof(db,203,204,'b');await addProof(db,205,206,'c');
+   await db.query('update payment_mail_messages set sender_email=$1',[recipient]);
+   await db.exec('set role service_role');
+   const historical=(await verify(201,202)).rows[0].receipt;
+   expect(historical.id).toBeTruthy();
+   expect((await db.query('select claim_joey_payment_job($1,$2) job',['forward',id(280)])).rows).toEqual([{job:null}]);
+   await db.exec('reset role;update payment_joey_control set enabled=true;set role service_role');
+   await expect(verify(203,204)).rejects.toThrow('Wait for Joey');
+   expect((await db.query('select * from official_receipts')).rows).toHaveLength(1);
+   expect((await db.query('select * from billing_payment_allocations')).rows).toHaveLength(1);
+   const claim=(await db.query<{job:{id:string}}>('select claim_joey_payment_job($1,$2) job',['forward',id(280)])).rows[0].job;
+   expect(claim.id).toBe(id(203));
+   await db.query("update payment_joey_confirmations set forward_state='sent',forward_gmail_id='aaa',forward_thread_id='bbb',forward_rfc_id='<exact-a@example.com>',forward_sent_at=now() where message_id=$1",[id(203)]);
+   const confirm=(m:number,gmail:string,thread:string,rfc:string,result:string)=>db.query<{ok:boolean}>('select record_joey_payment_reply($1,$2,$3,$4,$5,now()) ok',[id(m),gmail,thread,rfc,result]);
+   expect((await confirm(203,'aaa1','bbb','<wrong@example.com>','received')).rows).toEqual([{ok:false}]);
+   expect((await confirm(203,'aaa2','bbb','<exact-a@example.com>','not_received')).rows).toEqual([{ok:true}]);
+   expect((await confirm(203,'aaa2','bbb','<exact-a@example.com>','not_received')).rows).toEqual([{ok:false}]);
+   await expect(verify(203,204)).rejects.toThrow('Wait for Joey');
+   expect((await db.query<{job:{id:string}}>('select claim_joey_payment_job($1,$2) job',['notice',id(281)])).rows[0].job.id).toBe(id(203));
+   expect((await db.query('select claim_joey_payment_job($1,$2) job',['notice',id(282)])).rows).toEqual([{job:null}]);
+   const second=(await db.query<{job:{id:string}}>('select claim_joey_payment_job($1,$2) job',['forward',id(283)])).rows[0].job;
+   expect(second.id).toBe(id(205));
+   await db.query("update payment_joey_confirmations set forward_state='sent',forward_gmail_id='ccc',forward_thread_id='ddd',forward_rfc_id='<exact-b@example.com>',forward_sent_at=now() where message_id=$1",[id(205)]);
+   expect((await confirm(205,'ccc1','ddd','<exact-b@example.com>','received')).rows).toEqual([{ok:true}]);
+   const received=(await verify(205,206)).rows[0].receipt;
+   expect((await verify(205,206)).rows[0].receipt.id).toBe(received.id);
+   expect((await verify(201,202)).rows[0].receipt.id).toBe(historical.id);
+   expect((await db.query('select * from official_receipts')).rows).toHaveLength(2);
+   expect((await db.query('select * from billing_payment_allocations')).rows).toHaveLength(2);
+   expect((await db.query('select claim_joey_payment_job($1,$2) job',['forward',id(284)])).rows).toEqual([{job:null}]);
+   await db.exec('reset role;set role authenticated');
+   await expect(db.query('select * from payment_joey_confirmations')).rejects.toThrow('permission denied');
+   await expect(confirm(203,'aaa3','bbb','<exact-a@example.com>','received')).rejects.toThrow('permission denied');
+ }finally{await db.close();}
+},30000);

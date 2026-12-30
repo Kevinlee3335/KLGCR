@@ -100,3 +100,5 @@
     padding-left: 12px;
   }
 }
+
+.confirmed{background:#e7f4e9;color:#237541}.paymentStatus{white-space:normal;overflow-wrap:anywhere}.paymentStatus i{flex-shrink:0}

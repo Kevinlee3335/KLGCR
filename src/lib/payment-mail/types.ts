@@ -1,4 +1,5 @@
 import type {BillingDocumentKind, BillingDocumentRecord} from '@/lib/billing-documents';
+import type {JoeyFields} from './joey-status';
 import type {OfficialReceipt} from '@/lib/official-receipt';
 
 export const receiptListPageSize = 25;
@@ -38,7 +39,7 @@ export type PaymentMailAttachment = {
   created_at: string;
 };
 
-export type PaymentMailItem = {
+export type PaymentMailItem = JoeyFields & {
   id: string;
   mailbox: string;
   gmail_message_id: string;
@@ -82,7 +83,7 @@ export type PaymentMailCompany = {
   accounts: {kind: BillingDocumentKind; account_key: string; account_name: string}[];
 };
 export type PaymentMailInvoice = BillingDocumentRecord & {paid: number; balance: number; customer_package_id?: string};
-export type PaymentMailListItem = Pick<PaymentMailItem, 'id' | 'sender_email' | 'subject' | 'received_at' | 'status'
+export type PaymentMailListItem = JoeyFields & Pick<PaymentMailItem, 'id' | 'sender_email' | 'subject' | 'received_at' | 'status'
   | 'suggested_company_key' | 'suggested_company_name' | 'suggested_amount' | 'suggested_reference' | 'review_reasons'>;
 export type PaymentMailList = {items: PaymentMailListItem[]; total: number};
 export type PaymentMailDetail = {

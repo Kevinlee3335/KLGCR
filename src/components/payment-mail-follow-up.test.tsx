@@ -67,3 +67,12 @@ it('ignores supplier mail while coalescing payment email bursts',async()=>{
  await act(async()=>{signalIncomingMail('/admin/payment-verification?id=1');signalIncomingMail('/admin/payment-verification?id=2');vi.advanceTimersByTime(500);});
  expect(fetcher).toHaveBeenCalledTimes(2);expect(screen.getByText('Example Tenant Sdn Bhd')).toBeInTheDocument();
 });
+
+it('displays Joey bank confirmation in the Dashboard status column without treating acknowledgement as bank confirmation',async()=>{
+ vi.useFakeTimers();
+ vi.stubGlobal('fetch',vi.fn().mockResolvedValueOnce(response([{...pending,joey_enabled:true,joey_forward_state:'sent',joey_bank_state:'not_received'}] as typeof pending[])));
+ render(<PaymentMailFollowUp/>);
+ await act(async()=>{});
+ expect(screen.getByText('Payment Not Received')).toBeInTheDocument();
+ expect(screen.getByRole('link',{name:/Open/})).toHaveAttribute('href','/admin/payment-verification?id=payment-1');
+});

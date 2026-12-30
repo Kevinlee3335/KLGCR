@@ -1,0 +1,33 @@
+// @vitest-environment node
+import {describe,it,expect} from 'vitest';
+import {createHash} from 'node:crypto';
+import {PDFDocument} from 'pdf-lib';
+import {authenticatedJoey,parseJoeyReply,paymentForwardPdf} from './joey-rules';
+import {joeyCanVerify,joeyStatusText} from './joey-status';
+describe('Joey payment safety',()=>{
+ it.each([['Received','received'],['Not Received','not_received'],['Received\n\nOn 30 Dec Joey wrote:\n> Not Received','received'],['Not Received.','not_received'],['not received yet','review'],['Received or Not Received','review'],['Received\nNot Received','review'],['> Received','review'],['','review']])('classifies %s', (body,expected)=>expect(parseJoeyReply(body)).toBe(expected));
+ it('requires exact sender and authenticated domain, rejects auto replies and spoofed domains',()=>{
+  const auth='mx.google.com; dkim=pass; dmarc=pass (p=NONE) header.from=keanlenggroup.com';
+  expect(authenticatedJoey('Joey <account1@keanlenggroup.com>',auth,'')).toBe(true);
+  expect(authenticatedJoey('Joey <bad@example.com>',auth,'')).toBe(false);
+  expect(authenticatedJoey('account1@keanlenggroup.com',auth.replace('dmarc=pass','dmarc=fail'),'')).toBe(false);
+  expect(authenticatedJoey('account1@keanlenggroup.com',auth+'.evil.test','')).toBe(false);
+  expect(authenticatedJoey('account1@keanlenggroup.com',auth,'auto-replied')).toBe(false);
+ });
+ it('keeps verification locked for waiting/not received/review and opens after confirmed sent',()=>{
+  expect(joeyCanVerify({joey_enabled:true})).toBe(false);
+  expect(joeyCanVerify({joey_enabled:true,joey_bank_state:'not_received',joey_forward_state:'sent'})).toBe(false);
+  expect(joeyCanVerify({joey_enabled:true,joey_bank_state:'review',joey_forward_state:'sent'})).toBe(false);
+  expect(joeyCanVerify({joey_enabled:true,joey_bank_state:'received',joey_forward_state:'sent'})).toBe(true);
+  expect(joeyStatusText({joey_enabled:true,joey_bank_state:'not_received'})).toBe('Payment Not Received');
+ });
+ it('preserves one original PDF exactly, combines all original pages, rejects corrupt bytes',async()=>{
+  const pdf=await PDFDocument.create();pdf.addPage();pdf.addPage();const bytes=Buffer.from(await pdf.save());
+  const proof={bytes,mime:'application/pdf',hash:createHash('sha256').update(bytes).digest('hex')};
+  expect(await paymentForwardPdf([proof])).toEqual(bytes);
+  const combined=await paymentForwardPdf([proof,proof]);
+  expect((await PDFDocument.load(combined)).getPageCount()).toBe(4);
+  await expect(paymentForwardPdf([{...proof,hash:'0'.repeat(64)}])).rejects.toThrow();
+  await expect(paymentForwardPdf([])).rejects.toThrow();
+ });
+});

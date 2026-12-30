@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { DashboardActionFollowUp } from './dashboard-action-follow-up';
+import {joeyStatusText} from '@/lib/payment-mail/joey-status';
 import type { PaymentMailList } from '@/lib/payment-mail/types';
 import styles from './monitoring-follow-up.module.css';
 import {incomingMailArea, incomingMailEvent} from '@/lib/incoming-mail-events';
@@ -82,11 +83,13 @@ export function PaymentMailFollowUp() {
       detailColumn="Suggested amount"
       metaColumn="Received · MYT"
       href="/admin/payment-verification"
-      action="Verify"
+      action={data.items.some(item=>item.joey_enabled) ? "Open" : "Verify"}
       items={data.items.slice(0, 10).map(item => ({
         id: item.id,
         name: item.suggested_company_name || 'Company needs matching',
         detail: `${item.suggested_amount == null ? 'Amount needs checking' : `Suggested ${money.format(Number(item.suggested_amount))}`}${item.status === 'needs_review' ? ' · Needs review' : ''}`,
+        statusLabel: joeyStatusText(item)||undefined,
+        statusTone: item.joey_bank_state==='received'?'success':item.joey_bank_state==='not_received'?'danger':'pending',
         meta: receivedDate.format(new Date(item.received_at)),
         href: `/admin/payment-verification?id=${encodeURIComponent(item.id)}`,
       }))}

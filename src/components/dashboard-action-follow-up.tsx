@@ -8,6 +8,8 @@ type Item = {
   detail: string;
   href?: string;
   meta?: string;
+  statusLabel?: string;
+  statusTone?: 'success'|'danger'|'pending';
 };
 
 type Props = {
@@ -57,7 +59,7 @@ export function DashboardActionFollowUp({
               <tr key={item.id}>
                 <td><strong className={styles.room}>{item.name}</strong></td>
                 <td><p className={styles.defect}>{item.detail}</p></td>
-                <td data-label="Status"><span className={`${styles.status} ${styles.today}`}><i />Pending</span></td>
+                <td data-label="Status"><span className={`${styles.status} ${item.statusTone==='success'?styles.confirmed:item.statusTone==='danger'?styles.overdue:styles.today} ${item.statusLabel?styles.paymentStatus:''}`}><i />{item.statusLabel||'Pending'}</span></td>
                 <td data-label={metaColumn} className={item.meta ? undefined : styles.emptyCell}>{item.meta && <span className={styles.staff}>{item.meta}</span>}</td>
                 <td>
                   <DirectPageLink href={item.href || href} className={styles.action}>

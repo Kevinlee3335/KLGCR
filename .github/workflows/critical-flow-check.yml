@@ -109,6 +109,8 @@ jobs:
             src/app/api/payment-mail/reread/route.test.ts \
             src/lib/payment-mail/ingest.test.ts \
             src/lib/payment-mail/verify.database.test.ts \
+            src/lib/payment-mail/joey-rules.test.ts \
+            src/lib/payment-mail/joey-script.test.ts \
             src/lib/payment-mail/resolve-notices.database.test.ts \
             src/components/payment-mail-verification.test.tsx \
             src/lib/fire-safety-scope-follow-ups.database.test.ts \
