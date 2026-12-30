@@ -3,7 +3,7 @@
 import { Suspense, use, useEffect, useRef, useState, type ReactNode } from 'react';
 import { DirectPageLink } from "@/components/direct-page-link";
 import { AlertCircle, ArrowLeft, ArrowUpRight, CheckCircle2, FileText, Inbox, Mail, RefreshCw, ShieldCheck } from 'lucide-react';
-import {joeyCanVerify,joeyStatusText,type JoeyFields} from '@/lib/payment-mail/joey-status';
+import {joeyCanVerify,joeyStatusText,joeyStatusTone,type JoeyFields} from '@/lib/payment-mail/joey-status';
 import { paymentReadingIssue, paymentReviewReasons } from '@/lib/payment-mail/review-notice';
 import { billingPaymentEligible } from '@/lib/billing-documents';
 import type { OfficialReceipt } from '@/lib/official-receipt';
@@ -42,7 +42,7 @@ function statusInfo(status: string) {
 
 function Status({ status, item }: { status: string; item?: JoeyFields }) {
   const joey=item&&['pending_verification','needs_review'].includes(status)?joeyStatusText(item):null;
-  const info = joey ? {label:joey,tone:item?.joey_bank_state==='received'?'success':item?.joey_bank_state==='not_received'?'danger':'pending'}:statusInfo(status);
+  const info = joey && item ? {label:joey,tone:joeyStatusTone(item)}:statusInfo(status);
   return <span className={styles.status} data-tone={info.tone}>{info.label}</span>;
 }
 
@@ -150,9 +150,9 @@ export function PaymentMailVerification({ initialId, initialInbox }: { initialId
           <thead><tr><th scope="col">Company / email</th><th scope="col">Suggested amount</th><th scope="col">Received · MYT</th><th scope="col">Status</th><th scope="col">Review</th></tr></thead>
           <tbody>{shown.map(item => <tr key={item.id} data-selected={selectedId === item.id}>
             <td><strong>{item.suggested_company_name || 'Company needs matching'}</strong><small>{item.subject || '(No subject)'}</small><small>{item.sender_email}</small></td>
-            <td className={styles.number}><strong>{item.suggested_amount == null ? 'Not identified' : money.format(Number(item.suggested_amount))}</strong><small>Check against bank receipt</small></td>
-            <td>{received(item.received_at)}</td>
-            <td><Status status={item.status} item={item} />{item.review_reasons.length > 0 && pending(item) && <small>{paymentReadingIssue(item.review_reasons) ? 'Automatic reading needs attention' : 'Review payment details'}</small>}</td>
+            <td className={styles.number} data-label="Suggested amount"><strong>{item.suggested_amount == null ? 'Not identified' : money.format(Number(item.suggested_amount))}</strong><small>Check against bank receipt</small></td>
+            <td data-label="Received · MYT">{received(item.received_at)}</td>
+            <td data-label="Status"><Status status={item.status} item={item} />{item.review_reasons.length > 0 && pending(item) && <small>{paymentReadingIssue(item.review_reasons) ? 'Automatic reading needs attention' : 'Review payment details'}</small>}</td>
             <td><button type="button" className={styles.button} onClick={() => select(item.id)} aria-label={`${pending(item) && joeyCanVerify(item) ? 'Verify' : 'View'} ${item.suggested_company_name || item.subject || 'payment email'}`}>{pending(item) && joeyCanVerify(item) ? 'Verify' : 'View'}<ArrowUpRight size={14} aria-hidden="true" /></button></td>
           </tr>)}</tbody>
         </table>
@@ -244,8 +244,8 @@ function PaymentReview({ id, onChanged, onOpen }: { id: string; onChanged: () =>
         if(!stopped)setDetail(previous=>previous?{...previous,item:{...previous.item,joey_enabled:result.item.joey_enabled,joey_bank_state:result.item.joey_bank_state,joey_forward_state:result.item.joey_forward_state,joey_reply_at:result.item.joey_reply_at,joey_notice_state:result.item.joey_notice_state}}:previous);
       }catch{/* The database gate is authoritative; existing entered fields are retained. */}finally{running=false;}
     }
-    const timer=window.setInterval(check,30000);window.addEventListener('focus',check);
-    return ()=>{stopped=true;controller.abort();window.clearInterval(timer);window.removeEventListener('focus',check);};
+    const timer=window.setInterval(check,30000);window.addEventListener('focus',check);document.addEventListener('visibilitychange',check);
+    return ()=>{stopped=true;controller.abort();window.clearInterval(timer);window.removeEventListener('focus',check);document.removeEventListener('visibilitychange',check);};
   },[id,pollJoey]);
 
   function resetConfirmations() { setBankReceived(false); setCompanyConfirmed(false); setError(''); }
@@ -363,7 +363,7 @@ function PaymentReview({ id, onChanged, onOpen }: { id: string; onChanged: () =>
     {notice.systemIssue && <div className={styles.notice}><AlertCircle size={18} aria-hidden="true" /><div><strong>Automatic reading needs attention</strong><p>{notice.systemIssue}</p><p>Manual checks: confirm the amount, actual payment date and bank reference against the saved proof and your bank account.</p></div></div>}
     {notice.reasons.length > 0 && <div className={styles.notice}><AlertCircle size={18} aria-hidden="true" /><div><strong>Payment details to review</strong><ul>{notice.reasons.map((reason,index)=><li key={`${reason}-${index}`}>{reason}</li>)}</ul></div></div>}
     {isDuplicate && <div className={styles.notice}><AlertCircle size={18} aria-hidden="true" /><div><strong>Duplicate payment proof</strong><p>This email cannot create another Receipt. Review the existing record before handling this copy.</p>{item.duplicate_of && <button type="button" className={styles.button} onClick={() => onOpen(item.duplicate_of!)}>View original payment<ArrowUpRight size={14} aria-hidden="true" /></button>}</div></div>}
-    {item.joey_enabled && isPending && <p className={styles.notice}><Mail size={17} aria-hidden="true"/><span>{joeyStatusText(item)}{item.joey_reply_at ? ` · ${received(item.joey_reply_at)} MYT` : ''}{item.joey_bank_state==='not_received' ? ` · Tenant notification: ${item.joey_notice_state || 'queued'}` : ''}</span></p>}
+    {item.joey_enabled && isPending && <p className={styles.notice} data-tone={joeyStatusTone(item)} role="status"><Mail size={17} aria-hidden="true"/><span>{joeyStatusText(item)}{item.joey_reply_at ? ` · ${received(item.joey_reply_at)} MYT` : ''}{item.joey_bank_state==='not_received' ? ` · Tenant notification: ${item.joey_notice_state || 'queued'}` : ''}</span></p>}
      {item.status === 'rejected' && <p className={`${styles.notice} ${styles.error}`}><AlertCircle size={18} aria-hidden="true" /><span><strong>Rejected:</strong> {item.rejection_reason || 'No reason recorded.'}</span></p>}
     <div className={styles.reviewGrid}>
       <div className={styles.column}>

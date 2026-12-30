@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { DashboardActionFollowUp } from './dashboard-action-follow-up';
-import {joeyStatusText} from '@/lib/payment-mail/joey-status';
+import {joeyStatusText,joeyStatusTone} from '@/lib/payment-mail/joey-status';
 import type { PaymentMailList } from '@/lib/payment-mail/types';
 import styles from './monitoring-follow-up.module.css';
 import {incomingMailArea, incomingMailEvent} from '@/lib/incoming-mail-events';
@@ -89,7 +89,7 @@ export function PaymentMailFollowUp() {
         name: item.suggested_company_name || 'Company needs matching',
         detail: `${item.suggested_amount == null ? 'Amount needs checking' : `Suggested ${money.format(Number(item.suggested_amount))}`}${item.status === 'needs_review' ? ' · Needs review' : ''}`,
         statusLabel: joeyStatusText(item)||undefined,
-        statusTone: item.joey_bank_state==='received'?'success':item.joey_bank_state==='not_received'?'danger':'pending',
+        statusTone: joeyStatusTone(item),
         meta: receivedDate.format(new Date(item.received_at)),
         href: `/admin/payment-verification?id=${encodeURIComponent(item.id)}`,
       }))}

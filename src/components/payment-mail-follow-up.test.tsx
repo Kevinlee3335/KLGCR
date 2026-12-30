@@ -3,6 +3,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { PaymentMailFollowUp } from './payment-mail-follow-up';
 import type { JoeyFields } from '@/lib/payment-mail/joey-status';
 import {incomingMailEvent,signalIncomingMail} from '@/lib/incoming-mail-events';
+import styles from './monitoring-follow-up.module.css';
 
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); });
 
@@ -76,4 +77,17 @@ it('displays Joey bank confirmation in the Dashboard status column without treat
  await act(async()=>{});
  expect(screen.getByText('Payment Not Received')).toBeInTheDocument();
  expect(screen.getByRole('link',{name:/Open/})).toHaveAttribute('href','/admin/payment-verification?id=payment-1');
+});
+
+it('automatically refreshes gold, green and red Joey status badges on the Dashboard using only GET reads',async()=>{
+ vi.useFakeTimers();
+ const sent={...pending,joey_enabled:true,joey_forward_state:'sent'};
+ const fetcher=vi.fn().mockResolvedValueOnce(response([{...sent,joey_bank_state:'awaiting'}])).mockResolvedValueOnce(response([{...sent,joey_bank_state:'received'}])).mockResolvedValueOnce(response([{...sent,joey_bank_state:'not_received'}]));
+ vi.stubGlobal('fetch',fetcher);render(<PaymentMailFollowUp/>);await act(async()=>{});
+ expect(screen.getByText('Awaiting Joey Confirmation')).toHaveClass(styles.today);
+ await act(async()=>{vi.advanceTimersByTime(30_000);});
+ expect(screen.getByText('Payment Received')).toHaveClass(styles.confirmed);
+ await act(async()=>{vi.advanceTimersByTime(30_000);});
+ expect(screen.getByText('Payment Not Received')).toHaveClass(styles.overdue);
+ expect(fetcher.mock.calls.every(([url,options])=>url==='/api/payment-mail?status=pending&limit=10'&&!options.method)).toBe(true);
 });
