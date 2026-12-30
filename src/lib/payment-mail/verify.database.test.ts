@@ -228,7 +228,7 @@ it('automatically reclassifies only the same sole authenticated ambiguous reply,
    expect(await ok(305,'b305','not_received')).toBe(true);
    await db.query("update payment_joey_confirmations set notice_state='uncertain',notice_attempted_at=now() where message_id=$1",[id(307)]);
    await db.exec('reset role');
-   await db.exec(readFileSync('supabase/migrations/20261230091500_joey_reply_reclassification.sql','utf8'));
+   await db.exec(readFileSync('supabase/migrations/20261230092302_joey_reply_reclassification.sql','utf8'));
    await db.exec('set role authenticated');
    await expect(record(301,'a301','received')).rejects.toThrow('permission denied');
    await expect(db.query('select * from payment_joey_replies')).rejects.toThrow('permission denied');
