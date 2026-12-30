@@ -206,3 +206,56 @@ it('candidate Joey gate rolls back receipts and allocations until the exact auth
    await expect(confirm(203,'aaa3','bbb','<exact-a@example.com>','received')).rejects.toThrow('permission denied');
  }finally{await db.close();}
 },30000);
+
+it('automatically reclassifies only the same sole authenticated ambiguous reply, preserves audit, and never reclaims a forward',async()=>{
+ const db=new PGlite();
+ try{
+   await setup(db);
+   await db.exec(readFileSync('supabase/migrations/20261230070944_payment_joey_confirmation_cutoff.sql','utf8'));
+   for(const [m,p,h] of [[301,302,'a'],[303,304,'b'],[305,306,'c'],[307,308,'d']] as const){
+     await addProof(db,m,p,h);
+     await db.query('update payment_mail_messages set sender_email=$1 where id=$2',[recipient,id(m)]);
+     await db.query(`insert into payment_joey_confirmations(message_id,forward_state,forward_gmail_id,forward_thread_id,forward_rfc_id,forward_attempted_at,forward_sent_at)
+       values($1,'sent',$2,$3,$4,now()-interval '1 minute',now()-interval '30 seconds')`,[id(m),m.toString(16)+'a',m.toString(16)+'b','<reply-'+m+'@example.com>']);
+   }
+   await db.exec("update payment_joey_control set enabled=true;set role service_role");
+   const at=(await db.query<{at:string}>('select now()::text at')).rows[0].at;
+   const record=(m:number,gmail:string,result:string,thread=m.toString(16)+'b',rfc='<reply-'+m+'@example.com>',date=at)=>
+      db.query<{ok:boolean}>('select record_joey_payment_reply($1,$2,$3,$4,$5,$6) ok',[id(m),gmail,thread,rfc,result,date]);
+   const ok=async (...args:Parameters<typeof record>)=>(await record(...args)).rows[0].ok;
+   for(const [m,g] of [[301,'a301'],[303,'a303'],[305,'a305'],[307,'a307']] as const)expect(await ok(m,g,'review')).toBe(true);
+   // Multiple messages and an already attempted notice remain blocked, regardless of classifier changes.
+   expect(await ok(305,'b305','not_received')).toBe(true);
+   await db.query("update payment_joey_confirmations set notice_state='uncertain',notice_attempted_at=now() where message_id=$1",[id(307)]);
+   await db.exec('reset role');
+   await db.exec(readFileSync('supabase/migrations/20261230091500_joey_reply_reclassification.sql','utf8'));
+   await db.exec('set role authenticated');
+   await expect(record(301,'a301','received')).rejects.toThrow('permission denied');
+   await expect(db.query('select * from payment_joey_replies')).rejects.toThrow('permission denied');
+   await db.exec('set role service_role');
+   expect(await ok(301,'a301','received','badthread')).toBe(false);
+   expect(await ok(301,'a301','received','12db','<wrong@example.com>')).toBe(false);
+   expect(await ok(301,'a301','review')).toBe(false);
+   expect(await ok(305,'b305','received')).toBe(false);
+   expect(await ok(307,'a307','received')).toBe(false);
+   expect(await ok(301,'a301','received')).toBe(true);
+   expect(await ok(301,'a301','received')).toBe(false);
+   expect(await ok(301,'a301','not_received')).toBe(false);
+   const audit=(await db.query<{result:string;reclassified_result:string;reclassified_at:unknown}>("select result,reclassified_result,reclassified_at from payment_joey_replies where gmail_id='a301'")).rows[0];
+   expect(audit).toMatchObject({result:'review',reclassified_result:'received'});
+   expect(audit.reclassified_at).toBeTruthy();
+   expect((await db.query("select bank_state,forward_state,notice_state from payment_joey_confirmations where message_id=$1",[id(301)])).rows).toEqual([{bank_state:'received',forward_state:'sent',notice_state:'queued'}]);
+   expect((await db.query('select claim_joey_payment_job($1,$2) job',['forward',id(350)])).rows).toEqual([{job:null}]);
+   expect((await db.query('select claim_joey_payment_job($1,$2) job',['notice',id(351)])).rows).toEqual([{job:null}]);
+   expect(await ok(303,'a303','not_received')).toBe(true);
+   expect((await db.query<{job:{id:string}}>('select claim_joey_payment_job($1,$2) job',['notice',id(352)])).rows[0].job.id).toBe(id(303));
+   expect(await ok(303,'a303','not_received')).toBe(false);
+   expect((await db.query('select claim_joey_payment_job($1,$2) job',['notice',id(353)])).rows).toEqual([{job:null}]);
+   // New contradictory evidence must still lock verification. Replaying the correction cannot unlock it.
+   expect(await ok(301,'b301','not_received')).toBe(true);
+   expect(await ok(301,'a301','received')).toBe(false);
+   expect((await db.query('select bank_state from payment_joey_confirmations where message_id=$1',[id(301)])).rows).toEqual([{bank_state:'review'}]);
+   expect((await db.query('select * from official_receipts')).rows).toHaveLength(0);
+   expect((await db.query('select * from billing_payment_allocations')).rows).toHaveLength(0);
+ }finally{await db.close();}
+},30000);

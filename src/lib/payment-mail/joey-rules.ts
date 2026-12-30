@@ -6,16 +6,28 @@ export const JOEY_REQUEST='Hi Joey,\n\nPlease verify this payment against the ba
 export const TENANT_NOT_RECEIVED='Dear Tenant,\n\nOur Accounts Department has checked and confirmed that the payment has not been received.\n\nKindly recheck your payment transaction and provide us with the updated payment proof.\n\nThank you.';
 
 import type {JoeyStatus} from './joey-status';
-/** Only a direct, standalone reply; never count quoted requests, signatures or auto-replies. */
+/** Parse only explicit bank decisions in Joey's direct reply.
+ * Ignore recognizable quoted history, and allow only known courtesy/Joey sign-off lines.
+ * Never classify by keyword presence or infer a decision from ambiguous prose.
+ */
 export function parseJoeyReply(body:string):JoeyStatus {
- const stripped=body.replace(/\r\n?/g,'\n').trim();
- const lines=stripped.split('\n');
- const match=lines[0]?.trim().match(/^(received|not received)[.!]?$/i);
- if(!match)return 'review';
- const next=lines.slice(1).filter(line=>line.trim());
- // Quoted historical email is permitted only after a recognizable quote boundary.
- if(next.length&&!/^(?:>|On .+wrote:|From:|-----Original Message-----|--\s*$)/i.test(next[0].trim()))return 'review';
- return match[1].toLowerCase()==='received'?'received':'not_received';
+ const lines=body.replace(/\r\n?/g,'\n').split('\n').map(line=>line.trim()).filter(Boolean);
+ // A quoted-only message is not a confirmation. Do not inspect the forwarded request.
+ const quote=lines.findIndex(line=>/^(?:>|On .+wrote:|From:|-----Original Message-----)/i.test(line));
+ const direct=(quote<0?lines:lines.slice(0,quote));
+ if(!direct.length)return 'review';
+ // Permit an ordinary greeting before the one explicit decision.
+ if(/^(?:hi|hello|dear) (?:kevin|fikri|klg|team|all)[,.!]?$/i.test(direct[0]))direct.shift();
+ const courtesy=/^(?:(?:many )?thanks|thank you|(?:best|kind) regards|regards|cheers)(?:[,.!]?\s+Joey)?[,.!]?$/i;
+ const signoff=/^(?:Joey[,.!]?|--|—)$/i;
+ const statement=direct.shift()?.replace(/(?:[,.!]\s*|\s+)(?:(?:many )?thanks|thank you)[,.!]?$/i,'').trim()||'';
+ if(direct.some(line=>!courtesy.test(line)&&!signoff.test(line)))return 'review';
+ const negative=/^(?:no[,.!]?\s+)?(?:(?:the )?payment (?:has not been |not )received|not received(?: it)?|(?:we |i )(?:have )?not received(?: it| the payment)?)[.!]?$/i;
+ // Keep positive and negative matchers disjoint; never let a negative match positive.
+ if(negative.test(statement))return 'not_received';
+ const positive=/^(?:yes[,.!]?\s+)?(?:received(?: it| the payment)?|(?:the )?payment (?:has been )?received|(?:we |i )(?:have )?received(?: it| the payment)?|confirmed received)[.!]?$/i;
+ if(positive.test(statement))return 'received';
+ return 'review';
 }
 
 /** Require the actual receiving Gmail authentication result, not a quoted or relayed header.

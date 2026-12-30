@@ -6,6 +6,15 @@ import {authenticatedJoey,parseJoeyReply,paymentForwardPdf} from './joey-rules';
 import {joeyCanVerify,joeyInitialFields,joeyStatusText,joeyStatusTone} from './joey-status';
 describe('Joey payment safety',()=>{
  it.each([['Received','received'],['Not Received','not_received'],['Received\n\nOn 30 Dec Joey wrote:\n> Not Received','received'],['Not Received.','not_received'],['not received yet','review'],['Received or Not Received','review'],['Received\nNot Received','review'],['> Received','review'],['','review']])('classifies %s', (body,expected)=>expect(parseJoeyReply(body)).toBe(expected));
+ it.each([
+ ['Yes, received it.\r\n\r\nthanks\r\nJoey\r\n\r\nOn 2026-12-30 15:20, KLG Campus Residence wrote:\r\n> Received or Not Received','received'],
+ ['Received, thanks.','received'],['Yes, payment received.','received'],['Hi Kevin,\nWe have received the payment.\nBest regards,\nJoey','received'],
+ ['Confirmed received.','received'],['No, not received.\nThanks,\nJoey','not_received'],['Payment has not been received.','not_received'],
+ ['Yes, received it.\nBut not the full amount.','review'],['Received, but not confirmed.','review'],['Received only the proof.','review'],
+ ['Not received yet','review'],['No, received it.','review'],['Yes, not received','review'],['Received?','review'],['Maybe received.','review'],
+ ['Thanks\nJoey\nOn 2026-12-30, KLG wrote:\n> Received','review'],['Received\n--\nNot Received','review'],
+ ['Received\nJoey\nNot received','review'],['Received\nPlease check another payment','review'],['Received or Not Received','review'],
+ ])('recognizes only explicit natural direct replies: %s',(body,expected)=>expect(parseJoeyReply(body)).toBe(expected));
  it('requires exact sender and authenticated domain, rejects auto replies and spoofed domains',()=>{
   const auth='mx.google.com; dkim=pass; dmarc=pass (p=NONE) header.from=keanlenggroup.com';
   expect(authenticatedJoey('Joey <account1@keanlenggroup.com>',auth,'')).toBe(true);
