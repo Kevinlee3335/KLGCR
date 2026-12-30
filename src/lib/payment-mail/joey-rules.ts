@@ -18,13 +18,20 @@ export function parseJoeyReply(body:string):JoeyStatus {
  return match[1].toLowerCase()==='received'?'received':'not_received';
 }
 
-/** Gmail's receiving authentication result must explicitly pass DMARC for Joey's domain. */
+/** Require the actual receiving Gmail authentication result, not a quoted or relayed header.
+ * Joey's historical mail also uses a signing relay without a DMARC result.
+ * That narrowly pinned route is allowed only when both DKIM and exact envelope SPF pass.
+ * Never accept explicit DMARC failure, unaligned SPF, or SPF alone.
+ */
 export function authenticatedJoey(sender:string,auth:string,autoSubmitted:string){
  const email=(sender.trim().match(/^[^<>]*<([^<>]+)>$/)?.[1]||sender).trim().toLowerCase();
- return email===JOEY_EMAIL && (!autoSubmitted||autoSubmitted.toLowerCase()==='no') &&
-  /^mx\.google\.com\s*;/i.test(auth.trim()) &&
-  /(?:^|;|\s)dmarc=pass\b[^;]*\bheader\.from=keanlenggroup\.com\b/i.test(auth) &&
-  !/\bheader\.from=keanlenggroup\.com[.\w-]/i.test(auth);
+ if(email!==JOEY_EMAIL||(autoSubmitted&&autoSubmitted.toLowerCase()!=='no')||!/^mx\.google\.com\s*;/i.test(auth.trim()))return false;
+ const methods=auth.split(';').slice(1).map(part=>part.trim());
+ const dmarc=methods.filter(part=>/^dmarc=/i.test(part));
+ if(dmarc.length)return dmarc.length===1 && /^dmarc=pass\b/i.test(dmarc[0]) && /(?:^|\s)header\.from=keanlenggroup\.com(?:\s|$)/i.test(dmarc[0]);
+ const spf=methods.some(part=>/^spf=pass\b/i.test(part)&&/(?:^|\s)smtp\.mailfrom=account1@keanlenggroup\.com(?:\s|$)/i.test(part));
+ const dkim=methods.some(part=>/^dkim=pass\b/i.test(part)&&/(?:^|\s)header\.i=@(?:keanlenggroup\.com|cpanelfilter\.mschosting\.com)(?:\s|$)/i.test(part));
+ return spf&&dkim;
 }
 export type ArchivedProof={bytes:Buffer;mime:string;hash:string};
 export async function paymentForwardPdf(proofs:ArchivedProof[]){

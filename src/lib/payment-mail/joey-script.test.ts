@@ -16,7 +16,7 @@ function fixture(pdf:Buffer,htmlOnly=false){
  const send=vi.fn(()=>({id:'cc11'}));
  const get=vi.fn((_user:string,id:string)=>id===original.id?original:{id:'cc11',threadId:'dd11',labelIds:['SENT'],payload:{headers:headers({From:'KLG Campus Residence <klgresidenceenquiry@gmail.com>',To:'account1@keanlenggroup.com','Message-ID':'<forward@example.com>'})}});
  const callbacks:Record<string,unknown>[]=[];
- const context=runInNewContext(source+'\n({paymentJoeyPrepared_,paymentJoeyRunJob_,paymentJoeyHtmlQuote_})',{
+ const context=runInNewContext(source+'\n({paymentJoeyPrepared_,paymentJoeyRunJob_,paymentJoeyHtmlQuote_,paymentJoeyReplyText_})',{
   Utilities:{getUuid:randomUUID,base64Encode:(x:number[])=>Buffer.from(x).toString('base64'),base64EncodeWebSafe:(x:number[])=>Buffer.from(x).toString('base64url'),base64Decode:(x:string)=>[...Buffer.from(x,'base64')],DigestAlgorithm:{SHA_256:'sha256'},computeDigest:(_:string,x:number[])=>[...createHash('sha256').update(Buffer.from(x)).digest()],newBlob:(x:string|number[])=>{const b=typeof x==='string'?Buffer.from(x):Buffer.from(x);return {getBytes:()=>[...b],getDataAsString:()=>b.toString('utf8')};}},
   Gmail:{Users:{Messages:{send,get}}},
   UrlFetchApp:{fetch:(url:string,options?:{payload?:string})=>{if(url.includes('/joey')){callbacks.push(JSON.parse(options!.payload!));return {getResponseCode:()=>200,getContentText:()=>'{ "ok": true }'};}return {getResponseCode:()=>200,getContent:()=>[...pdf]};}},
@@ -54,4 +54,12 @@ it('prepares a tenant-only same-thread notification without forwarding the inter
  const result=f.context.paymentJoeyPrepared_({...f.job,kind:'notice',recipient:'tenant@example.com'});
  expect(result).toMatchObject({recipient:'tenant@example.com',threadId:'bb11',inReplyTo:'<tenant@example.com>'});
  expect(result.text).toContain('payment has not been received');expect(result.pdf).toBeUndefined();
+});
+
+it('accepts only the new HTML reply text, never the quoted prior email',async()=>{
+ const doc=await PDFDocument.create();doc.addPage();const f=fixture(Buffer.from(await doc.save()));
+ expect(f.context.paymentJoeyReplyText_({plain:'',html:'<p>Received</p><blockquote>Not Received</blockquote>'})).toBe('Received');
+ expect(f.context.paymentJoeyReplyText_({plain:'',html:'<blockquote>Received</blockquote>'})).toBe('');
+ expect(f.context.paymentJoeyReplyText_({plain:'',html:'<div class="gmail_quote">Received</div>'})).toBe('');
+ expect(f.context.paymentJoeyReplyText_({plain:'Not Received',html:'Received'})).toBe('Not Received');
 });

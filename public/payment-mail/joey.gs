@@ -64,6 +64,14 @@ function paymentJoeyHtmlQuote_(raw){
  });
  return {html:out.join(''),plain:plain.join('').trim()};
 }
+// HTML-only replies may contain quoted previous mail. Discard it *before* extracting
+// the first decision; a quote alone must never count as Joey's new answer.
+function paymentJoeyReplyText_(content){
+ if(content.plain.trim())return content.plain;
+ if(!content.html)return '';
+ var beforeQuote=content.html.split(/<blockquote\b|<div\b[^>]*class\s*=\s*["'][^"']*\b(?:gmail_quote|yahoo_quoted)\b|<div\b[^>]*id\s*=\s*["'](?:divRplyFwdMsg|replyForwardContainer)["']/i)[0];
+ return paymentJoeyHtmlQuote_(beforeQuote).plain;
+}
 function paymentJoeyEncode_(s){return Utilities.base64Encode(Utilities.newBlob(String(s)).getBytes());}
 function paymentJoeyChunk_(value){return String(value).match(/.{1,76}/g).join('\r\n');}
 function paymentJoeySafeHeader_(value){return String(value).replace(/[\r\n\0]/g,' ').trim();}
@@ -146,6 +154,8 @@ function paymentJoeyScan_(config,deadline){
    var auth=paymentMailHeader_(p,'authentication-results');
    if((message.labelIds||[]).some(function(label){return ['SPAM','TRASH','DRAFT','SENT'].indexOf(label)>=0;}))return;
    var content=paymentJoeyContent_(message);
+   // A plain-text reply is authoritative. Sanitize HTML-only content and still require an exact standalone decision.
+   content.plain=paymentJoeyReplyText_(content);
    paymentJoeyApi_(config,{op:'reply',id:job.message_id,gmailId:message.id,threadId:message.threadId,inReplyTo:replyTo,sender:sender,authentication:auth,autoSubmitted:paymentMailHeader_(p,'auto-submitted'),body:content.plain.slice(0,60000),receivedAt:new Date(Number(message.internalDate)).toISOString()});
   });
   properties.setProperty(cursorKey,String(offset+i+1));

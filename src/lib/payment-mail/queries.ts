@@ -4,7 +4,7 @@ import {getSessionProfile} from '@/lib/auth';
 import {createAdminClient} from '@/lib/supabase/admin';
 import {loadBillingAccountDirectory, loadBillingDocumentRecords} from '@/lib/billing-document-queries';
 import type {OfficialReceipt} from '@/lib/official-receipt';
-import type {JoeyFields,JoeyStatus} from './joey-status';
+import {joeyInitialFields,type JoeyFields,type JoeyStatus} from './joey-status';
 import {paymentSenderGroups} from './rules';
 import type {
   PaymentMailCompany, PaymentMailDetail, PaymentMailItem, PaymentMailList,
@@ -53,11 +53,12 @@ function decorateItem<T extends Omit<PaymentMailListItem, 'suggested_company_nam
   };
 }
 
-async function joeyFields(ids:string[]):Promise<Map<string,JoeyFields>> {
+async function joeyFields(items:{id:string;status:string}[]):Promise<Map<string,JoeyFields>> {
+  const ids=items.map(item=>item.id);
   const db=createAdminClient();
   const settings=await db.from('payment_joey_control').select('enabled').eq('singleton',true).single();
   if(settings.error) throw new PaymentMailError('Unable to refresh Joey confirmation status',503);
-  const result=new Map<string,JoeyFields>(ids.map(id=>[id,{joey_enabled:settings.data.enabled}]));
+  const result=new Map<string,JoeyFields>(items.map(item=>[item.id,joeyInitialFields(settings.data.enabled,item.status)]));
   if(!settings.data.enabled||!ids.length)return result;
   const rows=await db.from('payment_joey_confirmations').select('message_id,forward_state,bank_state,reply_at,notice_state').in('message_id',ids);
   if(rows.error)throw new PaymentMailError('Unable to refresh Joey confirmation status',503);
@@ -83,7 +84,7 @@ export async function loadPaymentMailList(input: {status?: PaymentMailListStatus
   if (result.error) throw new PaymentMailError('Unable to load payment emails. Please retry.', 503);
   const rows = (result.data || []) as Omit<PaymentMailListItem, 'suggested_company_name'>[];
   const companies = rows.some(row => row.suggested_company_key) ? await loadCompanies() : [];
-  const joey=await joeyFields(rows.map(row=>row.id));
+  const joey=await joeyFields(rows);
   return {items: rows.map(row => ({...decorateItem(row, companies),...joey.get(row.id)})), total: result.count || 0};
 }
 
@@ -96,7 +97,7 @@ export async function loadPaymentMailItem(id: string): Promise<PaymentMailItem> 
   if (result.error) throw new PaymentMailError('Unable to load this payment email', 503);
   if (!result.data) throw new PaymentMailError('Payment email not found', 404);
   const item = result.data as unknown as Omit<PaymentMailItem, 'suggested_company_name'>;
-  const joey=await joeyFields([id]);
+  const joey=await joeyFields([item]);
   return {...decorateItem({...item, attachments: item.attachments || []}, companies),...joey.get(id)};
 }
 

@@ -3,7 +3,7 @@ import {describe,it,expect} from 'vitest';
 import {createHash} from 'node:crypto';
 import {PDFDocument} from 'pdf-lib';
 import {authenticatedJoey,parseJoeyReply,paymentForwardPdf} from './joey-rules';
-import {joeyCanVerify,joeyStatusText} from './joey-status';
+import {joeyCanVerify,joeyInitialFields,joeyStatusText} from './joey-status';
 describe('Joey payment safety',()=>{
  it.each([['Received','received'],['Not Received','not_received'],['Received\n\nOn 30 Dec Joey wrote:\n> Not Received','received'],['Not Received.','not_received'],['not received yet','review'],['Received or Not Received','review'],['Received\nNot Received','review'],['> Received','review'],['','review']])('classifies %s', (body,expected)=>expect(parseJoeyReply(body)).toBe(expected));
  it('requires exact sender and authenticated domain, rejects auto replies and spoofed domains',()=>{
@@ -13,6 +13,24 @@ describe('Joey payment safety',()=>{
   expect(authenticatedJoey('account1@keanlenggroup.com',auth.replace('dmarc=pass','dmarc=fail'),'')).toBe(false);
   expect(authenticatedJoey('account1@keanlenggroup.com',auth+'.evil.test','')).toBe(false);
   expect(authenticatedJoey('account1@keanlenggroup.com',auth,'auto-replied')).toBe(false);
+ });
+ it('recognizes the historically observed Joey sending relay only with both exact-envelope SPF and verified DKIM, not failing or spoofed mail',()=>{
+  const auth='mx.google.com; dkim=pass header.i=@cpanelfilter.mschosting.com header.s=default; spf=pass (Google verified envelope) smtp.mailfrom=account1@keanlenggroup.com';
+  const accepts=(value:string)=>authenticatedJoey('account1@keanlenggroup.com',value,'');
+  expect(accepts(auth)).toBe(true);
+  expect(accepts(auth+'; dmarc=fail header.from=keanlenggroup.com')).toBe(false);
+  expect(accepts(auth.replace('spf=pass','spf=fail'))).toBe(false);
+  expect(accepts(auth.replace('dkim=pass','dkim=fail'))).toBe(false);
+  expect(accepts(auth.replace('cpanelfilter.mschosting.com','bad.test'))).toBe(false);
+  expect(accepts(auth.replace('smtp.mailfrom=account1@keanlenggroup.com','smtp.mailfrom=other@keanlenggroup.com'))).toBe(false);
+  expect(accepts(auth.replace('smtp.mailfrom=account1@keanlenggroup.com','smtp.mailfrom=account1@keanlenggroup.com.evil.test'))).toBe(false);
+  expect(accepts(auth.replace('mx.google.com','untrusted.test'))).toBe(false);
+ });
+ it('keeps previously verified historical payments free of a new waiting status',()=>{
+  expect(joeyStatusText(joeyInitialFields(true,'verified'))).toBeNull();
+  expect(joeyStatusText(joeyInitialFields(true,'rejected'))).toBeNull();
+  expect(joeyStatusText(joeyInitialFields(true,'pending_verification'))).toBe('Awaiting Joey Confirmation');
+  expect(joeyStatusText(joeyInitialFields(false,'pending_verification'))).toBeNull();
  });
  it('keeps verification locked for waiting/not received/review and opens after confirmed sent',()=>{
   expect(joeyCanVerify({joey_enabled:true})).toBe(false);
