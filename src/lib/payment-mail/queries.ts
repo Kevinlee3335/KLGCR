@@ -53,12 +53,12 @@ function decorateItem<T extends Omit<PaymentMailListItem, 'suggested_company_nam
   };
 }
 
-async function joeyFields(items:{id:string;status:string}[]):Promise<Map<string,JoeyFields>> {
+async function joeyFields(items:{id:string;status:string;received_at:string}[]):Promise<Map<string,JoeyFields>> {
   const ids=items.map(item=>item.id);
   const db=createAdminClient();
-  const settings=await db.from('payment_joey_control').select('enabled').eq('singleton',true).single();
+  const settings=await db.from('payment_joey_control').select('enabled,effective_from').eq('singleton',true).single();
   if(settings.error) throw new PaymentMailError('Unable to refresh Joey confirmation status',503);
-  const result=new Map<string,JoeyFields>(items.map(item=>[item.id,joeyInitialFields(settings.data.enabled,item.status)]));
+  const result=new Map<string,JoeyFields>(items.map(item=>[item.id,joeyInitialFields(settings.data.enabled,item.status,item.received_at,settings.data.effective_from)]));
   if(!settings.data.enabled||!ids.length)return result;
   const rows=await db.from('payment_joey_confirmations').select('message_id,forward_state,bank_state,reply_at,notice_state').in('message_id',ids);
   if(rows.error)throw new PaymentMailError('Unable to refresh Joey confirmation status',503);

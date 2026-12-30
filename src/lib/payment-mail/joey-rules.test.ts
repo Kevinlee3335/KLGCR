@@ -27,10 +27,13 @@ describe('Joey payment safety',()=>{
   expect(accepts(auth.replace('mx.google.com','untrusted.test'))).toBe(false);
  });
  it('keeps previously verified historical payments free of a new waiting status',()=>{
-  expect(joeyStatusText(joeyInitialFields(true,'verified'))).toBeNull();
-  expect(joeyStatusText(joeyInitialFields(true,'rejected'))).toBeNull();
-  expect(joeyStatusText(joeyInitialFields(true,'pending_verification'))).toBe('Awaiting Joey Confirmation');
-  expect(joeyStatusText(joeyInitialFields(false,'pending_verification'))).toBeNull();
+  const cutoff='2026-12-29T16:00:00.000Z';
+  expect(joeyStatusText(joeyInitialFields(true,'verified',cutoff,cutoff))).toBeNull();
+  expect(joeyStatusText(joeyInitialFields(true,'rejected',cutoff,cutoff))).toBeNull();
+  expect(joeyStatusText(joeyInitialFields(true,'pending_verification','2026-12-29T15:59:59.999Z',cutoff))).toBeNull();
+  expect(joeyStatusText(joeyInitialFields(true,'pending_verification',cutoff,cutoff))).toBe('Awaiting Joey Confirmation');
+  expect(joeyStatusText(joeyInitialFields(true,'needs_review','2027-01-01T00:00:00Z',cutoff))).toBe('Awaiting Joey Confirmation');
+  expect(joeyStatusText(joeyInitialFields(false,'pending_verification',cutoff,cutoff))).toBeNull();
  });
  it('keeps verification locked for waiting/not received/review and opens after confirmed sent',()=>{
   expect(joeyCanVerify({joey_enabled:true})).toBe(false);

@@ -2,7 +2,8 @@
 -- Defaults OFF: preserve existing business paths during deployment preparation.
 create table public.payment_joey_control (
   singleton boolean primary key default true check(singleton),
-  enabled boolean not null default false
+  enabled boolean not null default false,
+  effective_from timestamptz not null default timestamptz '2026-12-30 00:00:00+08'
 );
 insert into public.payment_joey_control(singleton,enabled) values(true,false);
 create table public.payment_joey_confirmations (
@@ -36,7 +37,7 @@ create function public.require_joey_payment_confirmation() returns trigger
 language plpgsql security invoker set search_path='' as $$
 begin
  if new.status='verified' and old.status<>'verified' and
-    (select enabled from public.payment_joey_control where singleton) then
+    (select enabled and old.received_at>=effective_from from public.payment_joey_control where singleton) then
    if not exists (select 1 from public.payment_joey_confirmations j
       where j.message_id=new.id and j.forward_state='sent' and j.bank_state='received') then
      raise exception 'Wait for Joey to confirm Payment Received before verifying';
@@ -61,6 +62,7 @@ begin
    select p.* into m from public.payment_mail_messages p
      left join public.payment_joey_confirmations q on q.message_id=p.id
      where p.status in ('pending_verification','needs_review') and p.ingestion_completed_at is not null
+       and p.received_at >= (select effective_from from public.payment_joey_control where singleton)
        and p.duplicate_of is null and coalesce(q.forward_state,'queued')='queued'
        and exists(select 1 from public.billing_payment_contacts c where c.kind in ('rental','utility') and lower(btrim(c.email))=p.sender_email)
      order by p.received_at,p.id limit 1 for update of p skip locked;
@@ -70,7 +72,9 @@ begin
      where message_id=m.id and forward_state='queued' returning * into j;
  else
    select p.* into m from public.payment_mail_messages p join public.payment_joey_confirmations q on q.message_id=p.id
-     where p.status in ('pending_verification','needs_review') and q.bank_state='not_received' and q.notice_state='queued'
+     where p.status in ('pending_verification','needs_review')
+       and p.received_at >= (select effective_from from public.payment_joey_control where singleton)
+       and q.bank_state='not_received' and q.notice_state='queued'
        and exists(select 1 from public.billing_payment_contacts c where c.kind in ('rental','utility') and lower(btrim(c.email))=p.sender_email)
      order by q.reply_at,p.id limit 1 for update of p skip locked;
    if not found then return null; end if;
@@ -93,7 +97,8 @@ begin
  if not coalesce((select enabled from public.payment_joey_control where singleton),false) then return false; end if;
  if p_result not in ('received','not_received','review') or p_gmail_id !~ '^[0-9a-f]{1,64}$' or p_received_at is null then return false; end if;
  select * into m from public.payment_mail_messages where id=p_id for update;
- if not found or m.status not in ('pending_verification','needs_review') then return false; end if;
+ if not found or m.status not in ('pending_verification','needs_review')
+    or m.received_at < (select effective_from from public.payment_joey_control where singleton) then return false; end if;
  select * into j from public.payment_joey_confirmations where message_id=p_id for update;
  if not found or j.forward_state<>'sent' or j.forward_thread_id is distinct from p_thread_id or j.forward_rfc_id is distinct from p_in_reply_to or p_received_at<j.forward_attempted_at or p_received_at>now()+interval '5 minutes' then return false; end if;
  insert into public.payment_joey_replies(gmail_id,message_id,result,received_at) values(p_gmail_id,p_id,p_result,p_received_at)

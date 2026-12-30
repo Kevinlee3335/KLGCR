@@ -166,7 +166,9 @@ it('candidate Joey gate rolls back receipts and allocations until the exact auth
    const verify=(m:number,p:number,amount=10)=>db.query<{receipt:{id:string}}>(
      'select to_jsonb(verify_payment_mail($1,$2,$3,$4,$5,$6,$7,$8,true,true)) receipt',
      [id(m),admin,recipient,paidOn,amount,'JOEY-TEST-'+m,id(p),JSON.stringify([{run_id:rental,line_index:0,amount}])]);
-   await addProof(db,201,202,'a');await addProof(db,203,204,'b');await addProof(db,205,206,'c');
+   await addProof(db,201,202,'a');await addProof(db,203,204,'b');await addProof(db,205,206,'c');await addProof(db,207,208,'d');
+   // The old pending row precedes midnight MYT, the first new row is exactly on the boundary.
+   await db.exec("update payment_mail_messages set received_at='2026-12-29 15:59:59.999+00' where id='"+id(207)+"';update payment_mail_messages set received_at='2026-12-29 16:00:00+00' where id='"+id(203)+"';update payment_mail_messages set received_at='2026-12-30 00:00:00+00' where id='"+id(205)+"'");
    await db.query('update payment_mail_messages set sender_email=$1',[recipient]);
    await db.exec('set role service_role');
    const historical=(await verify(201,202)).rows[0].receipt;
@@ -196,6 +198,9 @@ it('candidate Joey gate rolls back receipts and allocations until the exact auth
    expect((await db.query('select * from official_receipts')).rows).toHaveLength(2);
    expect((await db.query('select * from billing_payment_allocations')).rows).toHaveLength(2);
    expect((await db.query('select claim_joey_payment_job($1,$2) job',['forward',id(284)])).rows).toEqual([{job:null}]);
+   const oldPending=(await verify(207,208)).rows[0].receipt;
+   expect(oldPending.id).toBeTruthy();
+   expect((await db.query('select * from payment_joey_confirmations where message_id=$1',[id(207)])).rows).toHaveLength(0);
    await db.exec('reset role;set role authenticated');
    await expect(db.query('select * from payment_joey_confirmations')).rejects.toThrow('permission denied');
    await expect(confirm(203,'aaa3','bbb','<exact-a@example.com>','received')).rejects.toThrow('permission denied');
