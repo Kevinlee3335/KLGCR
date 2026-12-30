@@ -85,9 +85,10 @@ function response(code: number, result: object) {
 }
 
 describe('payment email importer script', () => {
-  it('uses Gmail read-only, checks only registered senders and sends proof bytes directly to private storage', () => {
+  it('retains read-only import, grants only Gmail send for authorized Joey companion, and uploads registered proof directly to private storage', () => {
     const manifest = JSON.parse(readFileSync('public/payment-mail/appsscript.json', 'utf8'));
-    expect(manifest.oauthScopes.filter((scope: string) => scope.includes('gmail'))).toEqual(['https://www.googleapis.com/auth/gmail.readonly']);
+    expect(manifest.oauthScopes.filter((scope: string) => scope.includes('gmail'))).toEqual(['https://www.googleapis.com/auth/gmail.readonly', 'https://www.googleapis.com/auth/gmail.send']);
+    expect(readFileSync('public/payment-mail/sync.gs', 'utf8')).not.toMatch(/Gmail\.Users\.Messages\.send\s*\(/);
     const state = script();
     state.installPaymentMail();
     expect(state.trigger.everyMinutes).toHaveBeenCalledWith(5);
