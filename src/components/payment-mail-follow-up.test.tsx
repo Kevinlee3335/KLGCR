@@ -1,6 +1,7 @@
 import { act, cleanup, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { PaymentMailFollowUp } from './payment-mail-follow-up';
+import type { JoeyFields } from '@/lib/payment-mail/joey-status';
 import {incomingMailEvent,signalIncomingMail} from '@/lib/incoming-mail-events';
 
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); });
@@ -9,7 +10,7 @@ const pending = {
   id: 'payment-1', suggested_company_name: 'Example Tenant Sdn Bhd', suggested_amount: 250,
   received_at: '2026-11-01T03:00:00Z', status: 'pending_verification',
 };
-const response = (items: typeof pending[]) => new Response(JSON.stringify({ items, total: items.length }));
+const response = (items: (typeof pending & JoeyFields)[]) => new Response(JSON.stringify({ items, total: items.length }));
 
 it('hides an empty reminder and shows newly received payments on the next refresh, including unresolved older dates', async () => {
   vi.useFakeTimers();
@@ -70,7 +71,7 @@ it('ignores supplier mail while coalescing payment email bursts',async()=>{
 
 it('displays Joey bank confirmation in the Dashboard status column without treating acknowledgement as bank confirmation',async()=>{
  vi.useFakeTimers();
- vi.stubGlobal('fetch',vi.fn().mockResolvedValueOnce(response([{...pending,joey_enabled:true,joey_forward_state:'sent',joey_bank_state:'not_received'}] as typeof pending[])));
+ vi.stubGlobal('fetch',vi.fn().mockResolvedValueOnce(response([{...pending,joey_enabled:true,joey_forward_state:'sent',joey_bank_state:'not_received'}])));
  render(<PaymentMailFollowUp/>);
  await act(async()=>{});
  expect(screen.getByText('Payment Not Received')).toBeInTheDocument();
