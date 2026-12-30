@@ -4,8 +4,11 @@ export function joeyInitialFields(enabled:boolean,status:string,receivedAt:strin
  return {joey_enabled:enabled&&(status==='pending_verification'||status==='needs_review')&&Date.parse(receivedAt)>=Date.parse(effectiveFrom)};
 }
 export function joeyCanVerify(item:JoeyFields){return !item.joey_enabled || item.joey_bank_state==='received'&&item.joey_forward_state==='sent';}
-export function joeyStatusTone(item:JoeyFields):'success'|'danger'|'pending'{
- return item.joey_enabled&&item.joey_bank_state==='received'?'success':item.joey_enabled&&item.joey_bank_state==='not_received'?'danger':'pending';
+export function joeyStatusTone(item:JoeyFields):'success'|'danger'|'info'|'pending'{
+ if(!item.joey_enabled)return 'pending';
+ if(item.joey_bank_state==='received')return 'success';
+ if(item.joey_bank_state==='not_received')return 'danger';
+ return joeyStatusText(item)==='Awaiting Joey Confirmation'?'info':'pending';
 }
 export function joeyStatusText(item:JoeyFields){
  if(!item.joey_enabled)return null;

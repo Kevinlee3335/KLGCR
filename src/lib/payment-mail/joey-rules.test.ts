@@ -3,7 +3,7 @@ import {describe,it,expect} from 'vitest';
 import {createHash} from 'node:crypto';
 import {PDFDocument} from 'pdf-lib';
 import {authenticatedJoey,parseJoeyReply,paymentForwardPdf} from './joey-rules';
-import {joeyCanVerify,joeyInitialFields,joeyStatusText} from './joey-status';
+import {joeyCanVerify,joeyInitialFields,joeyStatusText,joeyStatusTone} from './joey-status';
 describe('Joey payment safety',()=>{
  it.each([['Received','received'],['Not Received','not_received'],['Received\n\nOn 30 Dec Joey wrote:\n> Not Received','received'],['Not Received.','not_received'],['not received yet','review'],['Received or Not Received','review'],['Received\nNot Received','review'],['> Received','review'],['','review']])('classifies %s', (body,expected)=>expect(parseJoeyReply(body)).toBe(expected));
  it('requires exact sender and authenticated domain, rejects auto replies and spoofed domains',()=>{
@@ -41,6 +41,15 @@ describe('Joey payment safety',()=>{
   expect(joeyCanVerify({joey_enabled:true,joey_bank_state:'review',joey_forward_state:'sent'})).toBe(false);
   expect(joeyCanVerify({joey_enabled:true,joey_bank_state:'received',joey_forward_state:'sent'})).toBe(true);
   expect(joeyStatusText({joey_enabled:true,joey_bank_state:'not_received'})).toBe('Payment Not Received');
+ });
+ it('uses blue only for awaiting Joey, not other pending or exception statuses',()=>{
+  expect(joeyStatusTone({joey_enabled:true,joey_bank_state:'awaiting',joey_forward_state:'sent'})).toBe('info');
+  expect(joeyStatusTone({joey_enabled:true,joey_bank_state:'received',joey_forward_state:'sent'})).toBe('success');
+  expect(joeyStatusTone({joey_enabled:true,joey_bank_state:'not_received',joey_forward_state:'sent'})).toBe('danger');
+  expect(joeyStatusTone({joey_enabled:false,joey_bank_state:'awaiting'})).toBe('pending');
+  expect(joeyStatusTone({joey_enabled:true,joey_bank_state:'review'})).toBe('pending');
+  expect(joeyStatusTone({joey_enabled:true,joey_forward_state:'blocked'})).toBe('pending');
+  expect(joeyStatusTone({joey_enabled:true,joey_forward_state:'uncertain'})).toBe('pending');
  });
  it('preserves one original PDF exactly, combines all original pages, rejects corrupt bytes',async()=>{
   const pdf=await PDFDocument.create();pdf.addPage();pdf.addPage();const bytes=Buffer.from(await pdf.save());

@@ -226,8 +226,8 @@ it('locks Verify until Joey replies Received; negative and refreshed positive st
  fireEvent.click(screen.getByRole('checkbox',{name:/I confirm this payment covers/}));
  expect(verify).toBeDisabled();
  expect(screen.getAllByText('Awaiting Joey Confirmation').length).toBeGreaterThan(0);
- expect(screen.getByRole('status')).toHaveAttribute('data-tone','pending');
- expect(screen.getByRole('region',{name:'Payment emails'}).querySelector('[data-tone]')).toHaveAttribute('data-tone','pending');
+ expect(screen.getByRole('status')).toHaveAttribute('data-tone','info');
+ expect(screen.getByRole('region',{name:'Payment emails'}).querySelector('[data-tone]')).toHaveAttribute('data-tone','info');
  selectedDetail.item.joey_bank_state='not_received';
  fireEvent(document,new Event('visibilitychange'));
  await waitFor(()=>expect(screen.getAllByText(/Payment Not Received/).length).toBeGreaterThan(0));
