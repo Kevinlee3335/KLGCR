@@ -2,7 +2,7 @@
 import { createHash } from "node:crypto";
 import { PDFDocument } from "pdf-lib";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { dispatchFlexInspectionMail, retryQueuedFlexInspectionMail } from "./flex-inspection-mail";
+import { dispatchFlexInspectionMail, retryQueuedFlexInspectionMail, flexInspectionMailConnection } from "./flex-inspection-mail";
 
 const mocks = vi.hoisted(() => ({
   admin: vi.fn(),
@@ -318,4 +318,20 @@ it("does not resend an uncertain prior send, missing archive or mismatched hash"
   }
   expect(mocks.render).not.toHaveBeenCalled();
   expect(mocks.gateway.mock.calls.every(([r]) => r.action !== "flex-inspection-send")).toBe(true);
+});
+
+
+it("performs a read-only readiness check with exact CC, archive and next-month key, never sending", async () => {
+  vi.setSystemTime(new Date("2026-12-31T04:00:00Z"));
+  expect(await flexInspectionMailConnection()).toEqual({ ready: true, code: "connected", contract: 2, ccCount: 2, privateArchiveRead: true, deliveryStatusCheck: true });
+  expect(mocks.gateway.mock.calls.map(([r]) => r.action)).toEqual(["flex-inspection-capabilities", "flex-inspection-status"]);
+  expect(mocks.gateway.mock.calls[1][0]).toMatchObject({ key: "flex-inspection_2027-01", to: pinnedRecipient, cc });
+  expect(mocks.claim).not.toHaveBeenCalled();
+  expect(mocks.upload).not.toHaveBeenCalled();
+});
+it("does not access the live gateway or archive from preview readiness checks", async () => {
+  vi.stubEnv("VERCEL_ENV", "preview");
+  expect(await flexInspectionMailConnection()).toEqual({ ready: false, code: "production_only" });
+  expect(mocks.gateway).not.toHaveBeenCalled();
+  expect(mocks.admin).not.toHaveBeenCalled();
 });

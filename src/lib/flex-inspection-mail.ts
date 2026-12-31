@@ -116,17 +116,43 @@ function matchesReceipt(result: Record<string, unknown>, key: string, recipients
   return result.key === key && result.sender === BILLING_MAIL_FROM && matchesFlexRecipients(result, recipients);
 }
 
-async function sendInspectionReport(period: string, recipients: FlexInspectionMailRecipients, verifiedBy: string): Promise<FlexMailOutcome> {
+async function flexInspectionGatewayReady() {
   try {
     const gateway = await gmailGateway({ action: "flex-inspection-capabilities", contract }, 10_000);
-    if (gateway.ok !== true || gateway.sender !== BILLING_MAIL_FROM || gateway.contract !== contract
-      || !Array.isArray(gateway.capabilities)
-      || !["combinedPdf", "cc", "idempotency", "sha256", "status"].every(capability => gateway.capabilities.includes(capability))) {
-      return deliveryError(gatewayNotReady);
-    }
+    return gateway.ok === true && gateway.sender === BILLING_MAIL_FROM && gateway.contract === contract
+      && Array.isArray(gateway.capabilities)
+      && ["combinedPdf", "cc", "idempotency", "sha256", "status"].every(capability => gateway.capabilities.includes(capability));
   } catch {
-    return deliveryError(gatewayNotReady);
+    return false;
   }
+}
+
+// Read-only production readiness check. Never call claim or send here.
+export async function flexInspectionMailConnection() {
+  if (process.env.VERCEL_ENV !== "production") return { ready: false, code: "production_only" };
+  try {
+    const recipients = await flexInspectionMailRecipients();
+    if (!recipients) return { ready: false, code: "invalid_recipients" };
+    if (!(await flexInspectionGatewayReady())) return { ready: false, code: "gateway_not_ready" };
+    const storage = await createAdminClient().storage.from(archiveBucket).list("cd", { limit: 1 });
+    if (storage.error) return { ready: false, code: "archive_unavailable" };
+    // Inspect the next calendar month's existing key without creating a record,
+    // claiming a delivery, generating a PDF or invoking MailApp.
+    const next = new Date(`${malaysiaDate().slice(0, 7)}-01T00:00:00Z`);
+    next.setUTCMonth(next.getUTCMonth() + 1);
+    const key = `flex-inspection_${next.toISOString().slice(0, 7)}`;
+    const result = await gmailGateway({ action: "flex-inspection-status", contract, key, from: BILLING_MAIL_FROM, ...recipients }, 10_000);
+    if (result.ok !== true || result.status !== "missing" || !matchesReceipt(result, key, recipients)) {
+      return { ready: false, code: "status_check_needs_review" };
+    }
+    return { ready: true, code: "connected", contract, ccCount: recipients.cc.length, privateArchiveRead: true, deliveryStatusCheck: true };
+  } catch {
+    return { ready: false, code: "connection_unavailable" };
+  }
+}
+
+async function sendInspectionReport(period: string, recipients: FlexInspectionMailRecipients, verifiedBy: string): Promise<FlexMailOutcome> {
+  if (!(await flexInspectionGatewayReady())) return deliveryError(gatewayNotReady);
 
   const key = `flex-inspection_${period}`;
   const identity = { contract, key, from: BILLING_MAIL_FROM, ...recipients };
