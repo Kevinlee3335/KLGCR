@@ -2,6 +2,7 @@
 import vm from 'node:vm';
 import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
+import {PDFDocument} from 'pdf-lib';
 import {beforeEach,it,expect,vi} from 'vitest';
 const source=readFileSync('public/billing-mail/gateway.gs','utf8');
 let context:vm.Context;
@@ -95,23 +96,28 @@ it('does not retry the same supplier message when an earlier send may have succe
   expect(send).toHaveBeenCalledOnce();
 });
 
+const flexDoc = await PDFDocument.create();
+for (let i = 0; i < 3; i++) flexDoc.addPage().drawText(`Flex fixture report ${i + 1}`);
+const flexBytes = Buffer.from(await flexDoc.save());
 const flexInspectionPayload = {
   action: 'flex-inspection-send',
+  contract: 2,
   key: 'flex-inspection_2026-11',
   from: payload.from,
   to: 'newsletter.fixture@flex.com',
   cc: ['facilities.fixture@flex.com', 'safety.fixture@flex.com'],
   subject: 'Flex monthly fire safety inspection - 2026-11',
   text: 'Attached is the monthly Flex inspection PDF verified by Kevin and Fikri.',
-  pdfBase64: Buffer.from('%PDF-1.7 combined Flex report').toString('base64'),
+  pdfBase64: flexBytes.toString('base64'),
+  sha256: createHash('sha256').update(flexBytes).digest('hex'),
   fileName: 'Flex-Fire-Safety-Inspection-2026-11.pdf',
 };
 
 it('advertises the Flex PDF capability without sending and confirms the actual sender', () => {
-  const cap = { action: 'flex-inspection-capabilities' };
+  const cap = { action: 'flex-inspection-capabilities', contract: 2 };
   expect(post(cap)).toEqual({
-    ok: true, sender: payload.from,
-    capabilities: ['combinedPdf', 'cc', 'idempotency'],
+    ok: true, sender: payload.from, contract: 2,
+    capabilities: ['combinedPdf', 'cc', 'idempotency', 'sha256', 'status'],
   });
   owner = 'other@gmail.com';
   expect(post(cap)).toMatchObject({ ok: false, sender: owner });
@@ -122,7 +128,7 @@ it('sends one PDF to the supplied Flex To and CC once per inspection month', () 
   const receipt = post(flexInspectionPayload);
   expect(receipt).toEqual({
     ok: true, status: 'sent', key: flexInspectionPayload.key, sender: payload.from,
-    to: flexInspectionPayload.to, cc: flexInspectionPayload.cc, sentAt: expect.any(String),
+    to: flexInspectionPayload.to, cc: flexInspectionPayload.cc, sha256: flexInspectionPayload.sha256, sentAt: expect.any(String),
   });
   expect(post(flexInspectionPayload)).toEqual(receipt);
   expect(send).toHaveBeenCalledOnce();
@@ -143,7 +149,8 @@ it('rejects invalid Flex destinations and malformed delivery data', () => {
     { cc: [flexInspectionPayload.cc[0], flexInspectionPayload.cc[0].toUpperCase()] },
     { cc: [flexInspectionPayload.cc[0], 'wrong@example.com'] }, { key: 'flex-inspection_2026-13' },
     { key: 'finance_2026-11' }, { pdfBase64: 'not a pdf' }, { subject: 'New\nBcc: other@example.com' },
-    { text: '' }, { html: 1 },
+    { text: '' }, { html: 1 }, { contract: 1 }, { sha256: '0'.repeat(64) }, { fileName: 'other.pdf' },
+    { bcc: 'other@example.test' }, { subject: 'different subject' },
   ]) expect(post({ ...flexInspectionPayload, ...change }).status).toBe('rejected');
   expect(send).not.toHaveBeenCalled();
 });
@@ -165,10 +172,48 @@ it('pins Flex recipients after a send is started, whether or not Gmail confirms 
   expect(post({ ...flexInspectionPayload, cc: [...flexInspectionPayload.cc].reverse() }).status).toBe('rejected');
   expect(send).toHaveBeenCalledOnce();
 
-  const nextMonth = { ...flexInspectionPayload, key: 'flex-inspection_2026-12' };
+  const nextMonth = { ...flexInspectionPayload, key: 'flex-inspection_2027-01', subject: 'Flex monthly fire safety inspection - 2027-01', fileName: 'Flex-Fire-Safety-Inspection-2027-01.pdf' };
   expect(post(nextMonth).status).toBe('sent');
   expect(post({ ...nextMonth, cc: [...nextMonth.cc].reverse() }).status).toBe('rejected');
   expect(send).toHaveBeenCalledTimes(2);
+});
+
+it('checks Flex status without sending, returns matching saved hash, and blocks the manually sent December key', () => {
+  const { contract, key, from, to, cc } = flexInspectionPayload;
+  const request = { action: 'flex-inspection-status', contract, key, from, to, cc };
+  expect(post(request)).toMatchObject({ ok: true, status: 'missing', key, sender: from, to, cc });
+  expect(send).not.toHaveBeenCalled();
+  const receipt = post(flexInspectionPayload);
+  expect(post(request)).toEqual(receipt);
+  expect(send).toHaveBeenCalledOnce();
+  const december = { ...flexInspectionPayload, key: 'flex-inspection_2026-12', subject: 'Flex monthly fire safety inspection - 2026-12', fileName: 'Flex-Fire-Safety-Inspection-2026-12.pdf' };
+  expect(post(december).status).toBe('rejected');
+  expect(post({ ...request, key: december.key }).status).toBe('rejected');
+  expect(send).toHaveBeenCalledOnce();
+});
+
+it('refuses old unversioned clients and legacy uncertain records, and never sends a changed attachment', () => {
+  expect(post({ action: 'flex-inspection-capabilities' }).ok).toBe(false);
+  properties.set(flexInspectionPayload.key, JSON.stringify({ status: 'started', to: flexInspectionPayload.to, cc: flexInspectionPayload.cc }));
+  expect(post(flexInspectionPayload).status).toBe('uncertain');
+  expect(send).not.toHaveBeenCalled();
+  properties.delete(flexInspectionPayload.key);
+  expect(post(flexInspectionPayload).status).toBe('sent');
+  const changed = Buffer.from(flexBytes);
+  changed[20] ^= 1;
+  expect(post({ ...flexInspectionPayload, pdfBase64: changed.toString('base64'), sha256: createHash('sha256').update(changed).digest('hex') }).status).toBe('rejected');
+  expect(send).toHaveBeenCalledOnce();
+});
+
+it('rejects a truncated PDF even if its hash matches, and checks status after an interrupted send', () => {
+  const truncated = Buffer.from('%PDF-1.7 ' + 'x'.repeat(500));
+  expect(post({ ...flexInspectionPayload, pdfBase64: truncated.toString('base64'), sha256: createHash('sha256').update(truncated).digest('hex') }).status).toBe('rejected');
+  expect(send).not.toHaveBeenCalled();
+  send.mockImplementationOnce(() => { throw Error('interrupted'); });
+  expect(post(flexInspectionPayload).status).toBe('uncertain');
+  const { contract, key, from, to, cc } = flexInspectionPayload;
+  expect(post({ action: 'flex-inspection-status', contract, key, from, to, cc })).toMatchObject({ status: 'uncertain', sha256: flexInspectionPayload.sha256 });
+  expect(send).toHaveBeenCalledOnce();
 });
 
 const gymPaymentFiles=['%PDF-1.7 approved monthly list','%PDF-1.7 embedded original receipts and uploaded proofs'].map((pdf,index)=>({

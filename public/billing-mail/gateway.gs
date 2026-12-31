@@ -20,12 +20,10 @@ function doPost(e){
  if(request.action==='gym-expiry-reminder-capabilities')return klgGymExpiryCapabilities(sender);
  if(request.action==='finance-capabilities')return klgReply({ok:sender===KLG_BILLING_FROM,version:3,sender:sender,capabilities:['financePdf','customerInvoicePdf','idempotency']});
  if(request.action==='compliance-capabilities')return klgReply({ok:sender===KLG_BILLING_FROM,sender:sender,invoiceCc:KLG_BILLING_TO,capabilities:['compliancePdf','invoiceCc','idempotency']});
- if(request.action==='flex-inspection-capabilities')return klgReply({
-  ok:sender===KLG_BILLING_FROM,sender:sender,
-  capabilities:['combinedPdf','cc','idempotency']
- });
+ if(request.action==='flex-inspection-capabilities')return klgFlexInspectionCapabilities(request,sender);
  if(request.action==='compliance-send')return klgComplianceSend(request,props,sender);
- if(request.action==='flex-inspection-send')return klgFlexInspectionSend(request,props,sender);
+ if(request.action==='flex-inspection-status')return klgFlexInspectionSend(request,props,sender,true);
+ if(request.action==='flex-inspection-send')return klgFlexInspectionSend(request,props,sender,false);
  if(request.action==='gym-payments-send')return klgGymPaymentsSend(request,props,sender);
  if(request.action==='gym-expiry-reminder-send')return klgGymExpiryReminder(request,props,sender,false);
  if(request.action==='gym-expiry-reminder-status')return klgGymExpiryReminder(request,props,sender,true);
@@ -102,47 +100,73 @@ function klgGymExpiryReminder(request,props,sender,statusOnly){
  }finally{lock.releaseLock();}
 }
 
+// Flex contract 2: isolated from all other mail routes. The website must
+// validate the three-page signed PDF and freeze it in private storage first.
+function klgFlexInspectionCapabilities(request,sender){
+ return klgReply({ok:request.contract===2&&sender===KLG_BILLING_FROM,contract:2,sender:sender,
+  capabilities:['combinedPdf','cc','idempotency','sha256','status']});
+}
 function klgFlexInspectionAddress(address){
- return typeof address==='string'&&address===address.trim()&&
+ return typeof address==='string'&&address===address.trim()&&address.length<=254&&
   /^[a-z0-9_%+-]+(?:\.[a-z0-9_%+-]+)*@flex\.com$/i.test(address)&&address.indexOf('@')<=64;
 }
-
-function klgFlexInspectionSend(request,props,sender){
- var key=request.key,pdf=request.pdfBase64,to=request.to,cc=request.cc;
- if(sender!==KLG_BILLING_FROM||request.from!==KLG_BILLING_FROM||!klgFlexInspectionAddress(to)||
+function klgFlexInspectionSha(bytes){
+ return Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,bytes)
+  .map(function(byte){return ('0'+((byte+256)%256).toString(16)).slice(-2);}).join('');
+}
+function klgFlexInspectionSend(request,props,sender,statusOnly){
+ var key=request.key,to=request.to,cc=request.cc,hash=request.sha256;
+ if(request.contract!==2||sender!==KLG_BILLING_FROM||request.from!==KLG_BILLING_FROM||!klgFlexInspectionAddress(to)||
     !Array.isArray(cc)||cc.length!==2||!cc.every(klgFlexInspectionAddress)||
     new Set([to,cc[0],cc[1]].map(function(address){return address.toLowerCase();})).size!==3||
     typeof key!=='string'||!/^flex-inspection_[2-9][0-9]{3}-(0[1-9]|1[0-2])$/.test(key)||
-    typeof pdf!=='string'||pdf.length>16000000||pdf.length%4!==0||!/^JVBERi0[A-Za-z0-9+/]*={0,2}$/.test(pdf)||
-    typeof request.subject!=='string'||!request.subject.trim()||request.subject.length>200||/[\r\n]/.test(request.subject)||
-    typeof request.text!=='string'||!request.text.trim()||
-    (request.html!=null&&typeof request.html!=='string'))return klgReply({ok:false,status:'rejected'});
-
+    key==='flex-inspection_2026-12'||Object.prototype.hasOwnProperty.call(request,'bcc')||
+    Object.prototype.hasOwnProperty.call(request,'attachments'))return klgReply({ok:false,status:'rejected'});
+ var identity={key:key,sender:sender,to:to,cc:cc};
+ var bytes;
+ if(!statusOnly){
+  var period=key.slice(-7),pdf=request.pdfBase64;
+  if(typeof hash!=='string'||!/^[0-9a-f]{64}$/.test(hash)||
+     typeof pdf!=='string'||pdf.length>16000000||pdf.length%4!==0||!/^JVBERi0[A-Za-z0-9+/]*={0,2}$/.test(pdf)||
+     request.fileName!=='Flex-Fire-Safety-Inspection-'+period+'.pdf'||
+     request.subject!=='Flex monthly fire safety inspection - '+period||
+     typeof request.text!=='string'||!request.text.trim()||request.text.length>100000||
+     (request.html!=null&&(typeof request.html!=='string'||request.html.length>200000)))
+   return klgReply(Object.assign({ok:false,status:'rejected',noSend:true},identity));
+  try{bytes=Utilities.base64Decode(pdf);}catch(error){return klgReply(Object.assign({ok:false,status:'rejected',noSend:true},identity));}
+  // Array.prototype.map works with Apps Script signed byte arrays and test buffers.
+  var eof=Array.prototype.map.call(bytes.slice(Math.max(0,bytes.length-1024)),function(byte){return String.fromCharCode((byte+256)%256);}).join('');
+  if(bytes.length<100||bytes.length>12000000||bytes[0]!==37||bytes[1]!==80||bytes[2]!==68||bytes[3]!==70||bytes[4]!==45||
+     !/%%EOF\s*$/.test(eof)||klgFlexInspectionSha(bytes)!==hash)
+   return klgReply(Object.assign({ok:false,status:'rejected',noSend:true},identity));
+ }
  var lock=LockService.getScriptLock();
- if(!lock.tryLock(10000))return klgReply({ok:false,status:'busy'});
+ if(!lock.tryLock(10000))return klgReply(Object.assign({ok:false,status:'busy'},identity));
  try{
   var prior=props.getProperty(key);
   if(prior){
    var saved;
-   try{saved=JSON.parse(prior);}catch(error){return klgReply({ok:false,status:'uncertain',key:key});}
-   if(!saved||saved.to!==to||JSON.stringify(saved.cc)!==JSON.stringify(cc)){
-    return klgReply({ok:false,status:'rejected',key:key});
-   }
-   return klgReply(saved.status==='sent'?saved:{ok:false,status:'uncertain',key:key});
+   try{saved=JSON.parse(prior);}catch(error){return klgReply(Object.assign({ok:false,status:'uncertain'},identity));}
+   if(!saved||saved.to!==to||JSON.stringify(saved.cc)!==JSON.stringify(cc))
+    return klgReply(Object.assign({ok:false,status:'rejected'},identity));
+   if(!saved.sha256||saved.key!==key||saved.sender!==sender)
+    return klgReply(Object.assign({ok:false,status:'uncertain'},identity));
+   if(!statusOnly&&saved.sha256!==hash)return klgReply(Object.assign({ok:false,status:'rejected'},identity));
+   if(saved.status==='sent'&&saved.ok===true&&typeof saved.sentAt==='string'&&isFinite(Date.parse(saved.sentAt)))return klgReply(saved);
+   return klgReply(Object.assign({ok:false,status:'uncertain',sha256:saved.sha256},identity));
   }
-  if(MailApp.getRemainingDailyQuota()<1+cc.length)return klgReply({ok:false,status:'rejected'});
-
-  var fileName=String(request.fileName||'Flex-Fire-Safety-Inspection-'+key.slice(-7)+'.pdf').replace(/[^A-Za-z0-9._-]/g,'_').slice(0,175);
-  if(!/\.pdf$/i.test(fileName))fileName+='.pdf';
-  var attachment=Utilities.newBlob(Utilities.base64Decode(pdf),'application/pdf',fileName);
+  if(statusOnly)return klgReply(Object.assign({ok:true,status:'missing'},identity));
+  if(MailApp.getRemainingDailyQuota()<1+cc.length)return klgReply(Object.assign({ok:false,status:'rejected',noSend:true},identity));
+  var attachment=Utilities.newBlob(bytes,'application/pdf',request.fileName);
   var message={to:to,cc:cc.join(','),subject:request.subject,body:request.text,htmlBody:request.html||undefined,
    attachments:[attachment],name:'KLG Campus Residence',replyTo:KLG_REPLY_TO};
-
-  // If Gmail accepts the message and the execution stops, retries must not send again.
-  props.setProperty(key,JSON.stringify({status:'started',to:to,cc:cc,startedAt:new Date().toISOString()}));
-  try{MailApp.sendEmail(message);}catch(error){return klgReply({ok:false,status:'uncertain',key:key});}
-  var receipt={ok:true,status:'sent',key:key,sender:sender,to:to,cc:cc,sentAt:new Date().toISOString()};
-  props.setProperty(key,JSON.stringify(receipt));
+  // Persist the claim before contacting Gmail, and retain it on an ambiguous
+  // failure. No automatic retry may ever invoke MailApp a second time.
+  props.setProperty(key,JSON.stringify(Object.assign({status:'started',sha256:hash,startedAt:new Date().toISOString()},identity)));
+  try{MailApp.sendEmail(message);}catch(error){return klgReply(Object.assign({ok:false,status:'uncertain',sha256:hash},identity));}
+  var receipt=Object.assign({ok:true,status:'sent',sha256:hash,sentAt:new Date().toISOString()},identity);
+  try{props.setProperty(key,JSON.stringify(receipt));}
+  catch(error){return klgReply(Object.assign({ok:false,status:'uncertain',sha256:hash},identity));}
   return klgReply(receipt);
  }finally{lock.releaseLock();}
 }

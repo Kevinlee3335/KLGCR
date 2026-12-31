@@ -1,4 +1,6 @@
 // @vitest-environment node
+import { createHash } from "node:crypto";
+import { PDFDocument } from "pdf-lib";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { dispatchFlexInspectionMail, retryQueuedFlexInspectionMail } from "./flex-inspection-mail";
 
@@ -14,11 +16,17 @@ const mocks = vi.hoisted(() => ({
   config: vi.fn(),
   queue: vi.fn(),
   cutoff: vi.fn(),
+  defects: vi.fn(),
+  groups: vi.fn(),
+  upload: vi.fn(),
+  download: vi.fn(),
+  list: vi.fn(),
 }));
 
 vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: mocks.admin }));
 vi.mock("@/lib/billing-mail", () => ({ gmailGateway: mocks.gateway }));
 vi.mock("@/lib/flex-inspection-store", () => ({ loadFlexInspectionForReport: mocks.inspection }));
+vi.mock("@/lib/flex-inspection-catalog", () => ({ loadFlexGroups: mocks.groups }));
 vi.mock("@/lib/flex-reports/generate", () => ({ generateFlexInspectionReportPack: mocks.render }));
 
 const period = "2026-11";
@@ -26,29 +34,53 @@ const pinnedRecipient = "inspection-fixture@flex.com";
 const cc = ["inspection-fixture-cc1@flex.com", "inspection-fixture-cc2@flex.com"];
 const sender = "klgcr.noreply@gmail.com";
 const sentAt = "2026-11-16T07:00:00Z";
-const inspection = { period, completedAt: sentAt };
-const pdf = new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d]);
+const inspection = { period, completedAt: sentAt, inspectionDate: `${period}-11`, inspectedByName: "Fixture Inspector", exceptions: {} };
+const inspectorSignature = { strokes: [[[0.1, 0.2], [0.3, 0.4]]] };
+const cap = { ok: true, sender, contract: 2, capabilities: ["combinedPdf", "cc", "idempotency", "sha256", "status"] };
+const missing = (key = `flex-inspection_${period}`) => ({ ok: true, status: "missing", sender, to: pinnedRecipient, cc, key });
+const group = { report: "emergency-light", units: [{ id: "emergency-light-d-g20-1" }] };
+let pdf: Uint8Array;
+let sha256: string;
+let archived: Uint8Array | null;
 
-beforeEach(() => {
+
+beforeEach(async () => {
   vi.resetAllMocks();
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(new Date(sentAt));
   vi.stubEnv("VERCEL_ENV", "production");
   vi.stubEnv("KLGCR_FLEX_MAIL_RECIPIENTS", JSON.stringify({ to: pinnedRecipient, cc }));
+  const doc = await PDFDocument.create();
+  for (let i = 0; i < 3; i++) doc.addPage().drawText(`Fixture report ${i + 1}`);
+  pdf = await doc.save();
+  sha256 = createHash("sha256").update(pdf).digest("hex");
+  archived = null;
+  mocks.groups.mockResolvedValue([group]);
+  mocks.defects.mockResolvedValue({ data: [], error: null });
+  mocks.list.mockImplementation(async () => ({ data: archived ? [{ name: "flex-delivery.pdf" }] : [], error: null }));
+  mocks.download.mockImplementation(async () => ({ data: new Blob([Buffer.from(archived!)]), error: null }));
+  mocks.upload.mockImplementation(async (_path, bytes: Buffer) => {
+    archived = new Uint8Array(bytes);
+    return { error: null };
+  });
   const queue = {
     lte: (...args: unknown[]) => {
       mocks.cutoff(...args);
       return queue;
     },
     not: () => queue,
+    neq: () => queue,
     or: () => queue,
     order: () => queue,
     limit: mocks.queue,
   };
   mocks.admin.mockImplementation(() => ({
     rpc: (...args: unknown[]) => ({ maybeSingle: () => mocks.claim(...args) }),
+    storage: { from: () => ({ list: mocks.list, download: mocks.download, upload: mocks.upload }) },
     from: (table: string) => ({
-      select: (columns: string) => table === "flex_inspection_reviews" ? queue : ({
+      select: (columns: string) => table === "flex_inspection_reviews" ? queue : table === "fire_safety_inspection_defects" ? ({
+        eq: () => ({ eq: mocks.defects }),
+      }) : ({
         eq: (key: string, value: boolean) => ({
           maybeSingle: () => mocks.config({ table, columns, key, value }),
         }),
@@ -70,13 +102,13 @@ beforeEach(() => {
     data: { period, recipient: pinnedRecipient, kevin_verified_at: sentAt, fikri_verified_at: sentAt },
     error: null,
   });
-  mocks.inspection.mockResolvedValue({ inspection });
+  mocks.inspection.mockImplementation(async (month: string) => ({ inspection: { ...inspection, period: month, inspectionDate: `${month}-11` }, inspectorId: "genuine-fixture-id", inspectorSignature }));
   mocks.render.mockResolvedValue(pdf);
   mocks.save.mockResolvedValue({ data: { period }, error: null });
   mocks.gateway.mockImplementation(async ({ action, key }: { action: string; key?: string }) =>
-    action === "flex-inspection-capabilities"
-      ? { ok: true, sender, capabilities: ["combinedPdf", "cc", "idempotency"] }
-      : { ok: true, status: "sent", sender, to: pinnedRecipient, cc, sentAt, key },
+    action === "flex-inspection-capabilities" ? cap
+      : action === "flex-inspection-status" ? missing(key)
+      : { ok: true, status: "sent", sender, to: pinnedRecipient, cc, sentAt, key, sha256 },
   );
 });
 
@@ -168,11 +200,13 @@ it("uses the approved To and both CC addresses and keeps one delivery key across
   const [first, second] = mocks.gateway.mock.calls.map(([request]) => request)
     .filter(request => request.action === "flex-inspection-send");
   expect(second).toEqual(first);
+  expect(mocks.upload).toHaveBeenCalledTimes(1);
+  expect(mocks.render).toHaveBeenCalledTimes(1);
   expect(second).toMatchObject({
     action: "flex-inspection-send", from: sender, to: pinnedRecipient, cc,
     key: "flex-inspection_2026-11",
     fileName: "Flex-Fire-Safety-Inspection-2026-11.pdf",
-    pdfBase64: Buffer.from(pdf).toString("base64"),
+    pdfBase64: Buffer.from(pdf).toString("base64"), sha256, contract: 2,
   });
   expect(mocks.update).toHaveBeenLastCalledWith({
     status: "sent", sent_at: sentAt, error: null, claim_token: null, locked_until: null,
@@ -181,9 +215,7 @@ it("uses the approved To and both CC addresses and keeps one delivery key across
 });
 
 it("records an uncertain outcome when the gateway may have accepted the email", async () => {
-  mocks.gateway.mockResolvedValueOnce({
-    ok: true, sender, capabilities: ["combinedPdf", "cc", "idempotency"],
-  }).mockRejectedValueOnce(Error("timeout"));
+  mocks.gateway.mockResolvedValueOnce(cap).mockResolvedValueOnce(missing()).mockRejectedValueOnce(Error("timeout"));
   await dispatchFlexInspectionMail(period);
   expect(mocks.update).toHaveBeenCalledWith(expect.objectContaining({ status: "uncertain", sent_at: null }));
 });
@@ -199,11 +231,91 @@ it("stops before sending if the configured gateway does not support CC", async (
 });
 
 it("requires delivery confirmation for both CC addresses", async () => {
-  mocks.gateway.mockResolvedValueOnce({
-    ok: true, sender, capabilities: ["combinedPdf", "cc", "idempotency"],
-  }).mockResolvedValueOnce({
-    ok: true, status: "sent", key: "flex-inspection_2026-11", sender, to: pinnedRecipient, cc: [], sentAt,
+  mocks.gateway.mockResolvedValueOnce(cap).mockResolvedValueOnce(missing()).mockResolvedValueOnce({
+    ok: true, status: "sent", key: "flex-inspection_2026-11", sender, to: pinnedRecipient, cc: [], sentAt, sha256,
   });
   await dispatchFlexInspectionMail(period);
   expect(mocks.update).toHaveBeenCalledWith(expect.objectContaining({ status: "uncertain", sent_at: null }));
+});
+
+
+it("never claims the manually delivered December report even if it appears in the queue", async () => {
+  await dispatchFlexInspectionMail("2026-12", new Date("2026-12-31T04:00:00Z"));
+  mocks.queue.mockResolvedValueOnce({ data: [{ period: "2026-12" }], error: null });
+  await retryQueuedFlexInspectionMail(new Date("2026-12-31T04:00:00Z"));
+  expect(mocks.claim).not.toHaveBeenCalled();
+  expect(mocks.gateway).not.toHaveBeenCalled();
+});
+
+it("requires the actual captured inspector signature; an unsigned report is never generated or sent", async () => {
+  mocks.inspection.mockResolvedValueOnce({ inspection, inspectorId: "genuine-fixture-id", inspectorSignature: undefined });
+  await dispatchFlexInspectionMail(period);
+  expect(mocks.render).not.toHaveBeenCalled();
+  expect(mocks.upload).not.toHaveBeenCalled();
+  expect(mocks.update).toHaveBeenCalledWith(expect.objectContaining({ status: "failed", error: expect.stringContaining("genuine captured signature") }));
+});
+
+it("blocks an omitted supplemental external fault instead of silently marking it good", async () => {
+  mocks.defects.mockResolvedValueOnce({ data: [{ unit_id: group.units[0].id, report: group.report }], error: null });
+  await dispatchFlexInspectionMail(period);
+  expect(mocks.render).not.toHaveBeenCalled();
+  expect(mocks.update).toHaveBeenCalledWith(expect.objectContaining({ status: "failed", error: expect.stringContaining("verified revision") }));
+});
+
+it("allows linked faults already present in the genuine signed snapshot", async () => {
+  mocks.inspection.mockResolvedValue({ inspection: { ...inspection, exceptions: { [group.units[0].id]: "Fault recorded" } }, inspectorId: "genuine-fixture-id", inspectorSignature });
+  mocks.defects.mockResolvedValue({ data: [{ unit_id: group.units[0].id, report: group.report }], error: null });
+  await dispatchFlexInspectionMail(period);
+  expect(mocks.update).toHaveBeenCalledWith(expect.objectContaining({ status: "sent", sent_at: sentAt }));
+});
+
+it("checks for supplemental faults again before sending the archived file", async () => {
+  mocks.defects.mockResolvedValueOnce({ data: [], error: null })
+    .mockResolvedValueOnce({ data: [{ unit_id: group.units[0].id, report: group.report }], error: null });
+  await dispatchFlexInspectionMail(period);
+  expect(mocks.upload).toHaveBeenCalledOnce();
+  expect(mocks.gateway).toHaveBeenCalledTimes(2);
+  expect(mocks.update).toHaveBeenCalledWith(expect.objectContaining({ status: "failed", error: expect.stringContaining("verified revision") }));
+});
+
+it("rejects malformed and incomplete PDFs before archive or email", async () => {
+  const one = await PDFDocument.create();
+  one.addPage().drawText("Only one report");
+  for (const invalid of [new Uint8Array([37, 80, 68, 70, 45]), await one.save()]) {
+    mocks.render.mockResolvedValueOnce(invalid);
+    await dispatchFlexInspectionMail(period);
+  }
+  expect(mocks.upload).not.toHaveBeenCalled();
+  expect(mocks.gateway.mock.calls.every(([r]) => r.action !== "flex-inspection-send")).toBe(true);
+  expect(mocks.update).toHaveBeenLastCalledWith(expect.objectContaining({ status: "failed" }));
+});
+
+it("does not send if the immutable PDF cannot be archived", async () => {
+  mocks.upload.mockResolvedValueOnce({ error: Error("storage unavailable") });
+  await dispatchFlexInspectionMail(period);
+  expect(mocks.gateway).toHaveBeenCalledTimes(2);
+  expect(mocks.update).toHaveBeenCalledWith(expect.objectContaining({ status: "failed" }));
+});
+
+it("checks a prior sent receipt and exact archived hash without generating or sending another PDF", async () => {
+  archived = pdf;
+  mocks.gateway.mockResolvedValueOnce(cap).mockResolvedValueOnce({ ...missing(), status: "sent", sentAt, sha256 });
+  await dispatchFlexInspectionMail(period);
+  expect(mocks.inspection).not.toHaveBeenCalled();
+  expect(mocks.gateway).toHaveBeenCalledTimes(2);
+  expect(mocks.update).toHaveBeenCalledWith(expect.objectContaining({ status: "sent", sent_at: sentAt }));
+});
+
+it("does not resend an uncertain prior send, missing archive or mismatched hash", async () => {
+  archived = pdf;
+  for (const prior of [
+    { ...missing(), ok: false, status: "uncertain" },
+    { ...missing(), status: "sent", sentAt, sha256: "0".repeat(64) },
+  ]) {
+    mocks.gateway.mockResolvedValueOnce(cap).mockResolvedValueOnce(prior);
+    await dispatchFlexInspectionMail(period);
+    expect(mocks.update).toHaveBeenLastCalledWith(expect.objectContaining({ status: "uncertain" }));
+  }
+  expect(mocks.render).not.toHaveBeenCalled();
+  expect(mocks.gateway.mock.calls.every(([r]) => r.action !== "flex-inspection-send")).toBe(true);
 });
