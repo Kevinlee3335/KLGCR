@@ -270,7 +270,15 @@ async function safeInvoicePanel(bytes: Uint8Array, source: PDFDocument, rows: nu
     };
     // Prefer the right of the seller's Prepared By / Issued By block, otherwise
     // the lower-right of the original invoice. Search only the lower page.
-    const anchor=marks.find(mark=>/prepared\s*by|issued\s*by|authori[sz]ed\s*by|disediakan\s*oleh/i.test(mark.text) && mark.x<width*.5 && mark.top>height*.35);
+    const anchorPattern=/prepared\s*by|issued\s*by|authori[sz]ed\s*by|disediakan\s*oleh/i;
+    const anchor=marks.find(mark=>{
+      if(mark.x>=width*.5 || mark.top<=height*.35) return false;
+      // PDF text can split "PREPARED" and "BY" into distinct glyph runs.
+      // Only join adjacent marks on the same baseline, not unrelated words.
+      const next=marks.filter(other=>other!==mark && Math.abs(other.top-mark.top)<=3 &&
+        other.x>=mark.x+mark.width-5 && other.x<=mark.x+mark.width+25).sort((a,b)=>a.x-b.x)[0];
+      return anchorPattern.test(mark.text) || (next && anchorPattern.test(mark.text+' '+next.text));
+    });
     const minTop=Math.ceil(height*.38), maxTop=Math.floor(height-24-panelHeight);
     const preferredTop=Math.max(minTop,Math.min(maxTop,Math.round(anchor?.top??height*.62)));
     const right=Math.floor(width-24-invoicePanelWidth), left=Math.max(24,Math.floor(width*.40));

@@ -382,7 +382,8 @@ async function invoiceFixture(options:{occupied?:boolean; scanned?:boolean; rota
   const page=pdf.addPage([595.28,841.89]);
   page.drawText('SUPPLIER INVOICE - SYNTHETIC', {font,size:14,x:40,y:760});
   page.drawText('Grass maintenance - Original amount RM 2300.00',{font,size:12,x:40,y:510});
-  page.drawText('PREPARED BY:',{font,size:11,x:40,y:270});
+  page.drawText('PREPARED',{font,size:11,x:40,y:270});
+  page.drawText('BY:',{font,size:11,x:108,y:270});
   page.drawImage(await pdf.embedPng(sampleSignaturePng),{x:55,y:170,width:140,height:42});
   if(options.occupied) page.drawRectangle({x:0,y:0,width:595.28,height:525,color:rgb(.6,.6,.6)});
   if(options.scanned) {
