@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { decodePDFRawStream, degrees, PDFArray, PDFDocument, PDFName, PDFRawStream, StandardFonts } from 'pdf-lib';
+import { decodePDFRawStream, degrees, rgb, PDFArray, PDFDocument, PDFName, PDFRawStream, StandardFonts } from 'pdf-lib';
 import sharp from 'sharp';
 import { expect, it } from 'vitest';
 import { sampleSignaturePng } from '@/test/signature-image';
@@ -375,32 +375,88 @@ it('falls back when the new chop area is occupied, and preserves that source mar
     .toBe(pixelBounds(await raster(source), { x: 490, top: 685, width: 12, height: 10 }).pixels);
 });
 
-it('keeps the complete original supplier invoice and appends an invoice-labelled genuine approval page',async()=>{
- const source=await original({pages:2});
+// Four-page synthetic invoice with a supplier's own signature and three
+// supporting pages. No actual supplier data or reviewers' private ink.
+async function invoiceFixture(options:{occupied?:boolean; scanned?:boolean; rotated?:boolean}={}) {
+  const pdf=await PDFDocument.create(), font=await pdf.embedFont(StandardFonts.Helvetica);
+  const page=pdf.addPage([595.28,841.89]);
+  page.drawText('SUPPLIER INVOICE - SYNTHETIC', {font,size:14,x:40,y:760});
+  page.drawText('Grass maintenance - Original amount RM 2300.00',{font,size:12,x:40,y:510});
+  page.drawText('PREPARED BY:',{font,size:11,x:40,y:270});
+  page.drawImage(await pdf.embedPng(sampleSignaturePng),{x:55,y:170,width:140,height:42});
+  if(options.occupied) page.drawRectangle({x:0,y:0,width:595.28,height:525,color:rgb(.6,.6,.6)});
+  if(options.scanned) {
+    // Graphic-only content in the preferred signature area; it must be avoided.
+    page.drawImage(await pdf.embedPng(sampleSignaturePng),{x:300,y:200,width:220,height:66});
+  }
+  if(options.rotated) page.setRotation(degrees(90));
+  for(let i=1;i<4;i++) {
+    const p=pdf.addPage([595.28,841.89]);
+    p.drawText('SUPPORTING PHOTO PAGE '+i,{font,x:40,y:740,size:12});
+    p.drawImage(await pdf.embedPng(sampleSignaturePng),{x:40,y:400,width:300,height:90});
+  }
+  return pdf.save();
+}
+
+it('stamps the first page of a 4-page invoice next to the original supplier signature, retains evidence pages and never adds a fifth page',async()=>{
+ const source=await invoiceFixture();
  const signed=await supplierQuotationReviewedPdf(source,review,'invoice');
- expect(signed.placement).toBe('approval-page');
+ expect(signed.placement).toBe('invoice-original');
  const a=await PDFDocument.load(source), b=await PDFDocument.load(signed.bytes);
- expect(b.getPageCount()).toBe(3);
- for(let i=0;i<2;i++)expect(sourcePageContent(b,i)).toEqual(sourcePageContent(a,i));
+ expect(b.getPageCount()).toBe(4);
+ for (const stream of sourcePageContent(a,0).streams) expect(sourcePageContent(b,0).streams).toContain(stream);
+ for(let i=1;i<4;i++)expect(sourcePageContent(b,i)).toEqual(sourcePageContent(a,i));
  const pages=await text(signed.bytes);
- expect(pages[2]).toContain('Supplier invoice review');
- expect(pages[2]).toContain('Approved by James');
- expect(pages[2]).not.toContain('Supplier quotation review');
+ expect(pages[0]).toContain('Original amount RM 2300.00');
+ expect(pages[0]).toContain('Verified by Kevin');
+ expect(pages[0]).toContain('Approved by James');
+ expect(pages[0]).toContain('01/12/2026 13:03:20 MYT');
+ expect(pages.slice(1).join(' ')).not.toContain('Approved by James');
+ expect(await sealImageCount(signed.bytes)).toBeGreaterThan(0);
+ const before=await raster(source),after=await raster(signed.bytes);
+ let changed=0;
+ for(let y=0;y<before.height;y++)for(let x=0;x<before.width;x++){
+   const i=(y*before.width+x)*4;
+   if(before.data.slice(i,i+4).some((value,channel)=>value!==after.data[i+channel])){
+     if(x<=238*2 || y<=500*2 || Math.min(before.data[i],before.data[i+1],before.data[i+2])<230) throw Error('Changed original invoice content or wrong location');
+     changed++;
+   }
+ }
+ expect(changed).toBeGreaterThan(100);
 });
 
+it('retains the genuine historical second verifier, real dates, James and company seal on the original uploaded invoice',async()=>{
+ const source=await invoiceFixture();
+ const result=await supplierQuotationReviewedPdf(source,{...review,additionalVerifier:{key:'fikri',name:'Fikri',at:'2026-11-29T07:00:00Z',signature:ink}},'invoice',true);
+ expect(result.placement).toBe('invoice-original');
+ expect((await PDFDocument.load(result.bytes)).getPageCount()).toBe(4);
+ const content=(await text(result.bytes))[0];
+ expect(content).toContain('Kevin Lee');
+ expect(content).toContain('Fikri');
+ expect(content).toContain('Approved by James');
+ expect(await sealImageCount(result.bytes)).toBeGreaterThan(0);
+});
 
-it('renders both genuine historical verifiers and James on a new invoice approval page without changing the original pages', async () => {
-  const sourceBytes=await original({pages:2});
-  const source=await PDFDocument.load(sourceBytes);
-  const result=await supplierQuotationReviewedPdf(sourceBytes,{...review,additionalVerifier:{key:'fikri',name:'Fikri',at:'2026-11-29T07:00:00Z',signature:ink}},'invoice',true);
-  const output=await PDFDocument.load(result.bytes);
-  expect(output.getPageCount()).toBe(3);
-  expect(sourcePageContent(output,0)).toEqual(sourcePageContent(source,0));
-  expect(sourcePageContent(output,1)).toEqual(sourcePageContent(source,1));
-  const approval=(await text(result.bytes)).at(-1)!;
-  expect(approval).toContain('Supplier invoice review');
-  expect(approval).toContain('Kevin Lee');
-  expect(approval).toContain('Fikri');
-  expect(approval).toContain('Approved by James');
-  expect(await sealImageCount(result.bytes)).toBeGreaterThan(0);
+it('shows only genuine verifier in verified-only invoice preview, without approval or seal',async()=>{
+ const source=await invoiceFixture();
+ const result=await supplierQuotationReviewedPdf(source,{...review,approver:null},'invoice');
+ expect((await PDFDocument.load(result.bytes)).getPageCount()).toBe(4);
+ expect((await text(result.bytes))[0]).toContain('Pending James approval');
+ expect((await text(result.bytes))[0]).not.toContain('Approved by James');
+ expect(await sealImageCount(result.bytes)).toBe(0);
+});
+
+it('avoids a supplier graphic in the preferred first-page signature area',async()=>{
+ const source=await invoiceFixture({scanned:true});
+ const result=await supplierQuotationReviewedPdf(source,review,'invoice');
+ expect(result.placement).toBe('invoice-original');
+ const before=await raster(source),after=await raster(result.bytes);
+ for(let y=0;y<before.height;y++)for(let x=0;x<before.width;x++){
+   const i=(y*before.width+x)*4;
+   if(Math.min(before.data[i],before.data[i+1],before.data[i+2])<230)
+     if(before.data[i]!==after.data[i] || before.data[i+1]!==after.data[i+1] || before.data[i+2]!==after.data[i+2]) throw Error('Changed original graphic');
+ }
+});
+it.each([{occupied:true},{rotated:true}])('blocks invoice stamping without a safe first-page area: %j',async options=>{
+ await expect(supplierQuotationReviewedPdf(await invoiceFixture(options),review,'invoice')).rejects.toThrow('no safely verified space');
 });

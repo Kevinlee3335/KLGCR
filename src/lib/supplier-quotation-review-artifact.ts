@@ -30,7 +30,7 @@ export type SupplierQuotationReviewArtifact = {
   storagePath: string;
   fileName: string;
   fingerprint: string;
-  placement: 'mfe-original' | 'approval-page';
+  placement: 'mfe-original' | 'invoice-original' | 'approval-page';
 };
 const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const HASH = /^[0-9a-f]{64}$/;
@@ -47,6 +47,9 @@ function validAt(value: string | null): value is string {
   return typeof value === 'string' && Number.isFinite(Date.parse(value));
 }
 function artifactVersion(review: SupplierQuotationArtifactReview) {
+  if (review.kind === 'invoice' || (review.kind === 'supplier_document' && review.supplier_review_folder === 'Invoice')) {
+    return review.source === 'upload' ? 'uploaded-invoice-signatures-v2' : 'supplier-invoice-signatures-v2';
+  }
   return review.source === 'upload' ? 'uploaded-document-signatures-v1' : review.kind === 'supplier_document' ? 'supplier-document-signatures-v1' : ARTIFACT_VERSION;
 }
 function snapshot(review: SupplierQuotationArtifactReview) {
@@ -102,13 +105,15 @@ function missingObject(error: unknown) {
   return String(e.statusCode ?? e.status) === '404' || e.code === 'NoSuchKey' || e.code === 'not_found' || e.error === 'not_found'
     || (String(e.statusCode ?? e.status) === '400' && e.message === 'Object not found');
 }
-async function validateArtifact(bytes: Uint8Array, fingerprint: string, version: string) {
+async function validateArtifact(bytes: Uint8Array, fingerprint: string, version: string, originalPageCount: number) {
   if (bytes.length > MAX_BYTES || !Buffer.from(bytes.subarray(0, 1024)).includes('%PDF-')) throw Error('The signed quotation PDF is invalid or too large.');
   const pdf = await PDFDocument.load(bytes, { updateMetadata: false });
   const marker = `${version}:${fingerprint}:`;
   const subject = pdf.getSubject() ?? '';
   const placement = subject.startsWith(marker) ? subject.slice(marker.length) : '';
-  if (pdf.getPageCount() < 1 || !['mfe-original', 'approval-page'].includes(placement)) throw Error('The saved signed quotation does not match this review.');
+  const invoice = version === 'uploaded-invoice-signatures-v2' || version === 'supplier-invoice-signatures-v2';
+  if (pdf.getPageCount() < 1 || (invoice ? placement !== 'invoice-original' || pdf.getPageCount() !== originalPageCount
+    : !['mfe-original', 'approval-page'].includes(placement))) throw Error('The saved signed quotation does not match this review.');
   return placement as SupplierQuotationReviewArtifact['placement'];
 }
 
@@ -118,6 +123,7 @@ export async function ensureSupplierQuotationReviewArtifact(db: StorageClient, r
   if (originalBytes.length > MAX_BYTES || hash(originalBytes) !== review.sha256 || !Buffer.from(originalBytes.subarray(0, 1024)).includes('%PDF-')) {
     throw Error('The original quotation PDF could not be verified.');
   }
+  const originalPageCount = (await PDFDocument.load(originalBytes,{updateMetadata:false})).getPageCount();
   const storagePath = `${review.source === 'upload' ? 'uploaded-reviews' : review.kind === 'quotation' ? 'supplier-quotations' : 'supplier-documents'}/${review.id}/${fingerprint}.pdf`;
   const bucket = db.storage.from(BUCKET);
   const result = (bytes: Uint8Array, placement: SupplierQuotationReviewArtifact['placement']) => ({
@@ -126,7 +132,7 @@ export async function ensureSupplierQuotationReviewArtifact(db: StorageClient, r
   const cached = await bucket.download(storagePath);
   if (cached.data && !cached.error) {
     const bytes = new Uint8Array(await cached.data.arrayBuffer());
-    return result(bytes, await validateArtifact(bytes, fingerprint, version));
+    return result(bytes, await validateArtifact(bytes, fingerprint, version, originalPageCount));
   }
   if (!missingObject(cached.error)) throw Error('Unable to check the saved signed quotation PDF.');
 
@@ -135,7 +141,7 @@ export async function ensureSupplierQuotationReviewArtifact(db: StorageClient, r
   const pdf = await PDFDocument.load(rendered.bytes, { updateMetadata: false });
   pdf.setSubject(`${version}:${fingerprint}:${rendered.placement}`);
   const bytes = await pdf.save();
-  await validateArtifact(bytes, fingerprint, version);
+  await validateArtifact(bytes, fingerprint, version, originalPageCount);
   const uploaded = await bucket.upload(storagePath, bytes, { contentType: 'application/pdf', upsert: false, cacheControl: '0' });
   if (!uploaded.error) return result(bytes, rendered.placement);
   // A concurrent preview/send may have created this exact immutable review.
@@ -143,6 +149,6 @@ export async function ensureSupplierQuotationReviewArtifact(db: StorageClient, r
   const winner = await bucket.download(storagePath);
   if (winner.error || !winner.data) throw Error('Unable to save the signed quotation PDF.');
   const saved = new Uint8Array(await winner.data.arrayBuffer());
-  return result(saved, await validateArtifact(saved, fingerprint, version));
+  return result(saved, await validateArtifact(saved, fingerprint, version, originalPageCount));
 }
 

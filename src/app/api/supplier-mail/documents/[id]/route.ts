@@ -1,3 +1,4 @@
+import { INVOICE_SIGNATURE_SPACE_ERROR } from '@/lib/supplier-quotation-reviewed-pdf';
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { getSessionProfile } from '@/lib/auth';
@@ -46,7 +47,8 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
           'Content-Disposition':`inline; filename*=UTF-8''${encodeURIComponent(artifact.fileName)}`,
           'Cache-Control':'private, no-store','Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff',
         }});
-      } catch {
+      } catch (cause) {
+        if (cause instanceof Error && cause.message === INVOICE_SIGNATURE_SPACE_ERROR) return fail(INVOICE_SIGNATURE_SPACE_ERROR,409);
         return fail('The reviewed PDF is unavailable. Check the saved review signatures before continuing.',503);
       }
     }

@@ -40,10 +40,10 @@ beforeEach(async () => {
     james_approved_by: documentReviewerForStage.james.id, james_approved_at: '2026-12-01T07:53:05Z',
     review_signatures: { kevin: signature, james: signature },
   };
-  mocks.render.mockImplementation(async (bytes: Uint8Array) => {
+  mocks.render.mockImplementation(async (bytes: Uint8Array, _review, label) => {
     const p = await PDFDocument.load(bytes, { updateMetadata: false });
     p.getPage(0).drawLine({ start: { x: 240, y: 100 }, end: { x: 280, y: 130 }, color: rgb(0, 0, 0), thickness: 2 });
-    return { bytes: await p.save(), placement: 'mfe-original' };
+    return { bytes: await p.save(), placement: label === 'invoice' ? 'invoice-original' : 'mfe-original' };
   });
 });
 
@@ -194,4 +194,15 @@ it('preserves both genuine historical upload verifiers and James, with a distinc
   expect(mocks.render.mock.calls[0][1]).toMatchObject({verifier:{key:'fikri'},additionalVerifier:{key:'kevin'},approver:{key:'james'}});
   expect(mocks.render.mock.calls[0].slice(2)).toEqual(['invoice',true]);
   expect(()=>supplierQuotationArtifactFingerprint({...uploaded,review_signatures:{kevin:signature,james:signature}})).toThrow();
+});
+
+it('rejects even a correctly labelled invoice derivative with an extra page', async()=>{
+ const invoice={...review,kind:'supplier_document',supplier_review_folder:'Invoice'};
+ const s=storage();
+ mocks.render.mockImplementationOnce(async (bytes:Uint8Array)=>{
+  const p=await PDFDocument.load(bytes);p.addPage();
+  return {bytes:await p.save(),placement:'invoice-original'};
+ });
+ await expect(ensureSupplierQuotationReviewArtifact(s.db,invoice,original)).rejects.toThrow('does not match this review');
+ expect(s.upload).not.toHaveBeenCalled();
 });

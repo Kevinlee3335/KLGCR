@@ -436,3 +436,13 @@ it('sends a manually uploaded signed invoice to Joey without requiring a supplie
  expect(await dispatchComplianceApprovalEmail(documentId)).toMatchObject({status:'blocked'});
  expect(mocks.gateway).not.toHaveBeenCalled();
 });
+
+it('blocks an invoice lacking safe original-page signature space without sending or pinning another attachment',async()=>{
+ database({approval:{...quotation,kind:'supplier_document',supplier_review_folder:'Invoice'}});
+ mocks.gateway.mockResolvedValueOnce(financeCapabilities);
+ mocks.artifact.mockRejectedValueOnce(Error('The invoice has no safely verified space for signatures on its first page. Use an invoice with sufficient blank space; no extra approval page will be added.'));
+ const result=await dispatchComplianceApprovalEmail(documentId);
+ expect(result.status).toBe('blocked');
+ expect(result.error).toContain('no extra approval page');
+ expect(mocks.gateway.mock.calls.map(([request])=>request.action)).toEqual(['finance-capabilities']);
+});

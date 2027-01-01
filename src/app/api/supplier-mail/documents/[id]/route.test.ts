@@ -184,3 +184,12 @@ it('permits the original invoice attachment for management',async()=>{
  const db=database();db.maybeSingle.mockResolvedValue({data:{document:{...validSource.document,folder:'Invoice'},email:validSource.email},error:null});
  expect((await request()).status).toBe(307);expect(db.sign).toHaveBeenCalled();
 });
+
+it('returns a clear private conflict when an invoice cannot be safely signed on the original page',async()=>{
+ database({kind:'supplier_document',supplier_review_folder:'Invoice',sha256:'a'.repeat(64),review_stage:'approved'});
+ mocks.artifact.mockRejectedValueOnce(Error('The invoice has no safely verified space for signatures on its first page. Use an invoice with sufficient blank space; no extra approval page will be added.'));
+ const response=await request();
+ expect(response.status).toBe(409);
+ expect(response.headers.get('cache-control')).toBe('private, no-store');
+ expect((await response.json()).error).toContain('no extra approval page');
+});

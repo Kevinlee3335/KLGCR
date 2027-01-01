@@ -1,3 +1,4 @@
+import { INVOICE_SIGNATURE_SPACE_ERROR } from './supplier-quotation-reviewed-pdf';
 import { createHash } from 'node:crypto';
 import { gmailGateway } from './billing-mail';
 import { BILLING_MAIL_FROM, BILLING_MAIL_TO } from './billing-mail-settings';
@@ -277,8 +278,10 @@ export async function dispatchComplianceApprovalEmail(documentId: string): Promi
       if (response.status === 'rejected') return { status: 'failed', error: 'The company Gmail gateway could not accept the email. Retry the delivery.' };
       return { status: 'uncertain', error: UNCERTAIN };
     })();
-  } catch {
-    result = started ? { status: 'uncertain', error: UNCERTAIN } : { status: 'failed', error: 'Unable to prepare the supplier approval email.' };
+  } catch (cause) {
+    result = started ? { status: 'uncertain', error: UNCERTAIN } : cause instanceof Error && cause.message === INVOICE_SIGNATURE_SPACE_ERROR
+      ? { status: 'blocked', error: INVOICE_SIGNATURE_SPACE_ERROR + ' The approval email was not sent.' }
+      : { status: 'failed', error: 'Unable to prepare the supplier approval email.' };
   }
 
   if (previousUncertain && result.status !== 'sent') result = { status: 'uncertain', error: UNCERTAIN };

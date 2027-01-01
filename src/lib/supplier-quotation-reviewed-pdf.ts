@@ -202,9 +202,120 @@ async function safeMfeTemplate(bytes: Uint8Array, source: PDFDocument, hasApprov
   }
 }
 
+// Invoice signatures belong on the original invoice, never on supporting photo
+// pages. Fail closed when the first page cannot be rendered or safely stamped.
+export const INVOICE_SIGNATURE_SPACE_ERROR =
+  'The invoice has no safely verified space for signatures on its first page. Use an invoice with sufficient blank space; no extra approval page will be added.';
+
+const invoicePanelWidth = 292;
+const invoicePanelRow = 88;
+const invoicePanelMargin = 5;
+
+async function safeInvoicePanel(bytes: Uint8Array, source: PDFDocument, rows: number): Promise<Box | null> {
+  const page = source.getPage(0), { width, height } = page.getSize(), crop = page.getCropBox(), media = page.getMediaBox();
+  const panelHeight = rows * invoicePanelRow;
+  // PDF.js viewport coordinates must agree exactly with pdf-lib coordinates.
+  // Never rely on a guessed transform for rotated/cropped or unusual formats.
+  if (page.getRotation().angle !== 0 || media.x !== 0 || media.y !== 0 || crop.x !== 0 || crop.y !== 0
+    || Math.abs(crop.width - width) > .01 || Math.abs(crop.height - height) > .01
+    || width > 1200 || height > 1800 || width < 520 || height < 400) return null;
+  const scale = 2;
+  let task: { destroy(): Promise<void> } | undefined;
+  try {
+    const { getDocument } = await import('pdfjs-dist/legacy/build/pdf.mjs');
+    const loading = getDocument({ data: new Uint8Array(bytes), isEvalSupported: false, useSystemFonts: true, stopAtErrors: true });
+    task = loading;
+    const original = await (await loading.promise).getPage(1);
+    const viewport = original.getViewport({ scale });
+    if (Math.abs(viewport.width - width * scale) > .1 || Math.abs(viewport.height - height * scale) > .1) return null;
+    const marks: TextMark[] = (await original.getTextContent()).items.flatMap(item => {
+      if (!('str' in item) || !item.str.trim()) return [];
+      const [a,b,c,d,x,y] = item.transform;
+      // Conservative bounds for visible text, including nonhorizontal text.
+      const length = Math.hypot(a,b) || 1, tx = item.width*a/length, ty = item.width*b/length;
+      const corners = [[x,y],[x+tx,y+ty],[x+c,y+d],[x+tx+c,y+ty+d]];
+      const left = Math.min(...corners.map(p=>p[0])), right = Math.max(...corners.map(p=>p[0]));
+      const bottom = Math.min(...corners.map(p=>p[1])), top = Math.max(...corners.map(p=>p[1]));
+      return [{text:item.str.trim(),x:left-2,top:height-top-2,width:right-left+4,height:top-bottom+4}];
+    });
+    // Invisible form fields, links and annotations also occupy reserved space.
+    const annotations = (await original.getAnnotations({intent:'display'})).flatMap(annotation => {
+      const rect = annotation.rect;
+      if (!Array.isArray(rect) || rect.length !== 4 || !rect.every(Number.isFinite)) return [];
+      return [{x:Math.min(rect[0],rect[2]),top:height-Math.max(rect[1],rect[3]),
+        width:Math.abs(rect[2]-rect[0]),height:Math.abs(rect[3]-rect[1])}];
+    });
+    const { createCanvas } = await import('@napi-rs/canvas');
+    const canvas = createCanvas(Math.ceil(viewport.width), Math.ceil(viewport.height)), context = canvas.getContext('2d');
+    await original.render({canvas:null,canvasContext:context as unknown as CanvasRenderingContext2D,viewport,background:'#ffffff'}).promise;
+    const pixels = context.getImageData(0,0,canvas.width,canvas.height).data;
+    // A summed-area table allows testing each candidate box against every
+    // rendered pixel (including scanned images, supplier stamps and ruled lines).
+    const stride = canvas.width+1, integral = new Uint32Array(stride*(canvas.height+1));
+    for (let y=0;y<canvas.height;y++) {
+      let row=0;
+      for(let x=0;x<canvas.width;x++) {
+        const i=(y*canvas.width+x)*4;
+        if(Math.min(pixels[i],pixels[i+1],pixels[i+2])<230 && pixels[i+3]>30) row++;
+        integral[(y+1)*stride+x+1]=integral[y*stride+x+1]+row;
+      }
+    }
+    const intersects = (a:Box,b:Box) => a.x<b.x+b.width && a.x+a.width>b.x && a.top<b.top+b.height && a.top+a.height>b.top;
+    const clear = (panel:Box) => {
+      const box={x:panel.x-invoicePanelMargin,top:panel.top-invoicePanelMargin,
+        width:panel.width+2*invoicePanelMargin,height:panel.height+2*invoicePanelMargin};
+      if([...marks,...annotations].some(mark=>intersects(box,mark))) return false;
+      const x=Math.floor(box.x*scale), y=Math.floor(box.top*scale), r=Math.ceil((box.x+box.width)*scale), b=Math.ceil((box.top+box.height)*scale);
+      return integral[b*stride+r]-integral[y*stride+r]-integral[b*stride+x]+integral[y*stride+x]===0;
+    };
+    // Prefer the right of the seller's Prepared By / Issued By block, otherwise
+    // the lower-right of the original invoice. Search only the lower page.
+    const anchor=marks.find(mark=>/prepared\s*by|issued\s*by|authori[sz]ed\s*by|disediakan\s*oleh/i.test(mark.text) && mark.x<width*.5 && mark.top>height*.35);
+    const minTop=Math.ceil(height*.38), maxTop=Math.floor(height-24-panelHeight);
+    const preferredTop=Math.max(minTop,Math.min(maxTop,Math.round(anchor?.top??height*.62)));
+    const right=Math.floor(width-24-invoicePanelWidth), left=Math.max(24,Math.floor(width*.40));
+    const xs=[right]; for(let x=right-6;x>=left;x-=6) xs.push(x);
+    if(right<left || maxTop<minTop) return null;
+    const ys=[preferredTop]; for(let offset=4;preferredTop+offset<=maxTop || preferredTop-offset>=minTop;offset+=4) {
+      if(preferredTop+offset<=maxTop) ys.push(preferredTop+offset);
+      if(preferredTop-offset>=minTop) ys.push(preferredTop-offset);
+    }
+    for(const top of ys) for(const x of xs) {
+      const panel={x,top,width:invoicePanelWidth,height:panelHeight};
+      if(clear(panel)) return panel;
+    }
+    return null;
+  } catch {
+    return null;
+  } finally {
+    await task?.destroy().catch(()=>{});
+  }
+}
+
+async function stampInvoice(pdf: PDFDocument, original: Uint8Array, regular: PDFFont, bold: PDFFont,
+  verifier: SavedSigner, additionalVerifier: SavedSigner | null, approver: SavedSigner | null) {
+  const panel = await safeInvoicePanel(original,pdf,additionalVerifier ? 2 : 1);
+  if (!panel) throw Error(INVOICE_SIGNATURE_SPACE_ERROR);
+  const page=pdf.getPage(0);
+  const drawSigner=async(signer:SavedSigner,x:number,top:number,width:number,isApprover=false)=>{
+    const caption=isApprover?'Approved by James':'Verified by '+(signer.key==='kevin'?'Kevin':'Fikri');
+    text(page,bold,caption,x,top,9);
+    await signature(pdf,page,signer.signature,{x,top:top+12,width:isApprover?width-46:width,height:42});
+    if(isApprover) await seal(pdf,page,{x:x+width-40,top:top+13,width:38,height:38});
+    const nameSize=Math.min(8,width/regular.widthOfTextAtSize(signer.name,1));
+    if(nameSize<6.5) throw Error('The saved review name cannot be printed safely.');
+    text(page,regular,signer.name,x,top+58,nameSize);
+    text(page,regular,timeLabel(signer.at),x,top+70,6.5);
+  };
+  await drawSigner(verifier,panel.x+3,panel.top+3,125);
+  if(additionalVerifier) await drawSigner(additionalVerifier,panel.x+3,panel.top+invoicePanelRow+3,125);
+  if(approver) await drawSigner(approver,panel.x+143,panel.top+3,146,true);
+  else text(page,bold,'Pending James approval',panel.x+143,panel.top+3,9);
+}
+
 /** Render only saved review evidence; this function never creates an approval. */
 export async function supplierQuotationReviewedPdf(original: Uint8Array, review: SupplierQuotationReview, label: SupplierReviewLabel = 'quotation', forceApprovalPage = false): Promise<{
-  bytes: Uint8Array; placement: 'mfe-original' | 'approval-page';
+  bytes: Uint8Array; placement: 'mfe-original' | 'invoice-original' | 'approval-page';
 }> {
   const { verifier, approver, additionalVerifier } = savedReview(review);
   const pdf = await PDFDocument.load(original, { updateMetadata: false });
@@ -213,6 +324,12 @@ export async function supplierQuotationReviewedPdf(original: Uint8Array, review:
   // Unsupported glyphs must not silently change the recorded person's name.
   try { regular.encodeText(verifier.name); if (approver) regular.encodeText(approver.name); if (additionalVerifier) regular.encodeText(additionalVerifier.name); }
   catch { throw Error('The saved review name cannot be printed safely.'); }
+  // Invoice review always uses the original page, including manual uploads.
+  // A historic forceApprovalPage setting must not add another invoice page.
+  if (label === 'invoice') {
+    await stampInvoice(pdf,original,regular,bold,verifier,additionalVerifier,approver);
+    return {bytes:await pdf.save(),placement:'invoice-original'};
+  }
   const title = 'Verified by ' + (verifier.key === 'kevin' ? 'Kevin' : 'Fikri');
   const fits = regular.widthOfTextAtSize(verifier.name, 8) <= 132 && (!approver || regular.widthOfTextAtSize(approver.name, 8) <= 171);
   if (!forceApprovalPage && !additionalVerifier && label === 'quotation' && fits && await safeMfeTemplate(original, pdf, !!approver)) {

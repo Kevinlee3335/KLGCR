@@ -1,3 +1,4 @@
+import { INVOICE_SIGNATURE_SPACE_ERROR } from '@/lib/supplier-quotation-reviewed-pdf';
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { getSessionProfile } from '@/lib/auth';
@@ -38,7 +39,8 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
         'Content-Disposition':`inline; filename*=UTF-8''${encodeURIComponent(artifact.fileName)}`,
         'Cache-Control':'private, no-store',
       }});
-    } catch {
+    } catch (cause) {
+      if (cause instanceof Error && cause.message === INVOICE_SIGNATURE_SPACE_ERROR) return NextResponse.json({error:INVOICE_SIGNATURE_SPACE_ERROR},{status:409,headers:{'Cache-Control':'private, no-store'}});
       return NextResponse.json({error:'Unable to prepare the verified PDF. The original remains available.'},{status:409});
     }
   }
