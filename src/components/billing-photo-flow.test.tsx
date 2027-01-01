@@ -17,12 +17,12 @@ describe('camera upload and automatic meter reading',()=>{
      if(!options?.body){
       const view=new URL(url,"https://example.test").searchParams.get("view");
       if(view==="pack")return new Response(JSON.stringify({pack:null}));
-      if(view==="rental-status")return new Response(JSON.stringify({run:null}));
+      if(view==="rental-status"||view==="utility-status")return new Response(JSON.stringify({run:null}));
       return new Response(JSON.stringify({config:configSchema.parse({...defaultBillingConfig,...fixture}),revision:0,pendingPackCount:0,clock:{date:'2026-10-13',time:'09:00'}}));
      }
      const body=JSON.parse(options.body as string);requests.push({url,body});
      if(url.endsWith('/ocr'))return new Response(JSON.stringify(failOcr?{error:'AI unavailable; enter manually.'}:{reading:71000,confidence:'high',note:'Clear digits'}),{status:failOcr?503:200});
-     return new Response(JSON.stringify({ok:true,revision:Number(body.revision)+1}));
+     return new Response(JSON.stringify(body.action==='submit'?{ok:true,id:'sample-pack'}:{ok:true,revision:Number(body.revision)+1}));
    }));
  });
  afterEach(()=>{cleanup();vi.restoreAllMocks();vi.unstubAllGlobals()});
@@ -35,7 +35,7 @@ describe('camera upload and automatic meter reading',()=>{
    second.meters[0].previousPhoto='data:image/jpeg;base64,Yg==';
    const fetcher=vi.fn(async(url:string)=>{
      const params=new URL(url,"https://example.test").searchParams;
-     if(params.get("view")==="rental-status")return new Response(JSON.stringify({run:null}));
+     if(params.get("view")==="rental-status"||params.get("view")==="utility-status")return new Response(JSON.stringify({run:null}));
      const accountId=params.get("account");
      return new Response(JSON.stringify({
        accounts:config.utilityAccounts.filter(account=>account.id===accountId),
@@ -47,11 +47,11 @@ describe('camera upload and automatic meter reading',()=>{
    expect(fetcher).toHaveBeenCalledExactlyOnceWith("/api/billing-preview?view=rental-status&period=2026-11",expect.anything());
    fireEvent.click(screen.getByRole('button',{name:'Utility readings'}));
    await screen.findByRole('button',{name:'Open current photo for Meter 1'});
-   expect(fetcher).toHaveBeenCalledTimes(2);
+   expect(fetcher).toHaveBeenCalledTimes(3);
    expect(fetcher).toHaveBeenCalledWith('/api/billing-preview?'+new URLSearchParams({view:'photos',account:first.id}),expect.anything());
    fireEvent.click(within(screen.getAllByRole('article')[1]).getByRole('button',{name:'Open readings'}));
    await screen.findByRole('button',{name:'Open previous photo for Meter 1'});
-   expect(fetcher).toHaveBeenCalledTimes(3);
+   expect(fetcher).toHaveBeenCalledTimes(4);
    expect(fetcher).toHaveBeenLastCalledWith('/api/billing-preview?'+new URLSearchParams({view:'photos',account:second.id}),expect.anything());
  });
  it('offers rear camera separately from gallery and saves photo before OCR, then saves unconfirmed reading',async()=>{
@@ -76,8 +76,26 @@ describe('camera upload and automatic meter reading',()=>{
    expect(requests[2].body).toMatchObject({action:'save',preservePhotos:true});
    expect(JSON.stringify(requests[2].body.config)).not.toContain('data:image/jpeg;base64,');
  });
- it('saves a manually shortened reading and confirms the entered integer for invoices',async()=>{
-   await open();const input=screen.getAllByLabelText('Current (whole digits only)')[0];fireEvent.change(input,{target:{value:'710009'}});fireEvent.change(input,{target:{value:'71000'}});expect(input).toHaveValue('71000');fireEvent.click(screen.getAllByRole('button',{name:'Save & confirm reading'})[0]);await screen.findByText(/Corrected reading saved and confirmed/);const meter=configSchema.parse(requests[0].body.config).utilityAccounts[0].meters[0];expect(meter.curr).toBe(71000);expect(meter.confirmed).toBe(true);
+ it('confirms a manually shortened reading locally, invalidates on edit and saves the corrected integer in the final batch',async()=>{
+   await open();
+   const input=screen.getAllByLabelText('Current (whole digits only)')[0];
+   fireEvent.change(input,{target:{value:'710009'}});fireEvent.change(input,{target:{value:'71000'}});
+   expect(input).toHaveValue('71000');
+   const button=screen.getByRole('button',{name:'Confirm reading'});
+   fireEvent.click(button);expect(button).toHaveTextContent('Confirmed');expect(button).toHaveAttribute('aria-pressed','true');
+   expect(requests).toHaveLength(0);
+   fireEvent.change(input,{target:{value:'71001'}});
+   expect(button).toHaveAttribute('aria-pressed','false');
+   expect(screen.getByRole('button',{name:'Generate Invoices'})).toBeDisabled();
+   fireEvent.change(input,{target:{value:'71000.5'}});
+   expect(button).toBeDisabled();
+   fireEvent.change(input,{target:{value:'71000'}});
+   fireEvent.click(button);
+   await waitFor(()=>expect(screen.getByRole('button',{name:'Generate Invoices'})).toBeEnabled());
+   fireEvent.click(screen.getByRole('button',{name:'Generate Invoices'}));
+   await screen.findByText(/Invoices generated/);
+   const meter=configSchema.parse(requests[0].body.config).utilityAccounts[0].meters[0];
+   expect(meter.curr).toBe(71000);expect(meter.confirmed).toBe(true);expect(requests).toHaveLength(2);
  });
  it('previews one account while another account has unconfirmed readings',async()=>{
    await open();expect(screen.getAllByLabelText('Current (whole digits only)')).toHaveLength(2);fireEvent.click(screen.getAllByRole('button',{name:'Open readings'})[0]);const input=screen.getAllByLabelText('Current (whole digits only)')[0];fireEvent.change(input,{target:{value:''}});fireEvent.click(screen.getAllByRole('button',{name:'Open readings'})[0]);fireEvent.click(screen.getAllByRole('button',{name:'Open readings'})[0]);expect(screen.getAllByLabelText('Current (whole digits only)')[0]).toHaveValue('');fireEvent.click(screen.getAllByRole('button',{name:/^Preview invoice$/})[0]);await screen.findByTitle('Invoice document preview');expect(screen.getByTitle('Invoice document preview').getAttribute('srcDoc')).toContain('Sample account 1');expect(screen.getByTitle('Invoice document preview').getAttribute('srcDoc')).not.toContain('Sample account 2');expect(requests).toHaveLength(0);expect(screen.getByRole('dialog',{name:'Invoice preview'})).toHaveAttribute('aria-modal','true');fireEvent.keyDown(window,{key:'Escape'});expect(screen.queryByTitle('Invoice document preview')).toBeNull();
@@ -92,8 +110,8 @@ describe('camera upload and automatic meter reading',()=>{
    render(<BillingPanel initialData={{config,revision:0,pendingPackCount:0,clock:{date:'2026-11-02',time:'09:00'}}}/>);
    fireEvent.click(screen.getByRole('button',{name:'Utility readings'}));
    const account=screen.getAllByRole('article')[1];fireEvent.click(within(account).getByRole('button',{name:'Open readings'}));
-   const input=within(account).getAllByLabelText('Current (whole digits only)')[0];fireEvent.change(input,{target:{value:String((config.utilityAccounts[1].meters[0].prev??0)+1)}});fireEvent.click(within(account).getAllByRole('button',{name:'Save & confirm reading'})[0]);
-   await screen.findByText(/Corrected reading saved and confirmed/);expect(configSchema.parse(requests[0].body.config).utilityAccounts[0].meters[0]).toEqual(before);
+   const input=within(account).getAllByLabelText('Current (whole digits only)')[0];fireEvent.change(input,{target:{value:String((config.utilityAccounts[1].meters[0].prev??0)+1)}});fireEvent.click(within(account).getByRole('button',{name:'Confirm reading'}));
+   expect(within(account).getByRole('button',{name:'Confirmed'})).toHaveAttribute('aria-pressed','true');expect(requests).toHaveLength(0);
    requests.length=0;
    fireEvent.change(within(account).getAllByLabelText('Camera photo for Meter 1')[0],{target:{files:[new File(['image'],'meter.jpg',{type:'image/jpeg'})]}});
    await screen.findByText(/suggested reading 71000 saved/);

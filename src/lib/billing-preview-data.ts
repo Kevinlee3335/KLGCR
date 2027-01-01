@@ -131,6 +131,17 @@ export async function loadRentalRunStatus(period: string): Promise<RentalRunStat
   return {...summarizeRun(row, details), automatic: row.created_by_label === "Automatic monthly rental"};
 }
 
+// Read only the monthly Utilities run summary, not the invoice or meter-photo bytes.
+export async function loadUtilityRunStatus(period: string): Promise<BillingRunSummary | null> {
+  const db = await createClient();
+  const { data, error } = await db.from("billing_preview_runs")
+    .select(runFields).is("historical_balance", null).eq("kind", "utility").eq("period", period).maybeSingle();
+  if (error) throw new Error("Billing preview storage is unavailable");
+  if (!data) return null;
+  const row = data as RunFields;
+  return summarizeRun(row, await readRunDetails(db, [row.id]));
+}
+
 export async function loadBillingPack(selector: { id: string } | { kind: BillingSnapshot["kind"]; period: string }): Promise<BillingPack | null> {
   const db = await createClient();
   const runs = db.from("billing_preview_runs").select(runDetailFields).is("historical_balance", null);

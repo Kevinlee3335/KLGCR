@@ -10,10 +10,18 @@ import { applyNewMeterPhoto, stripBillingMeterPhotos, type BillingMeterPhotoTarg
 import { BillingRegistry } from "./billing-registry";
 import { MeterPhotoControl } from "./meter-photo-control";
 import { useEffect,useState,useRef, type ReactNode } from "react";
-import { CalendarClock, FileText, Printer, Save, ShieldCheck } from "lucide-react";
+import { CalendarClock, Check, FileText, Printer, Save, ShieldCheck } from "lucide-react";
 import type { BillingConfig,BillingSnapshot } from "@/lib/billing-preview";
 import { makeSnapshot,nextBillingDay,utilityLine,utilityAccountEligible } from "@/lib/billing-preview";
 type State = Omit<BillingOverview, "photosLoaded" | "pendingPackCount"> & {photosLoaded?: boolean; pendingPackCount: number | null};
+type Meter = BillingConfig["utilityAccounts"][number]["meters"][number];
+type UtilityRunStatus = {period:string; state:"checking"|"error"} |
+ {period:string; state:"ready"; run:BillingRunSummary|null} | {period:string; state:"submitted"; id:string; existing:boolean};
+function validUtilityReading(m:Meter) {
+ return m.prev!==null&&Number.isFinite(m.prev)&&m.prev>=0&&m.curr!==null&&Number.isInteger(m.curr)&&m.curr>=m.prev&&Number.isFinite(m.rate)&&m.rate>=0&&m.rate<=100;
+}
+function confirmedUtilityReading(m:Meter) {return m.confirmed&&validUtilityReading(m);}
+
 
 async function api(body?: unknown, query?: Record<string, string>, signal?: AbortSignal) {
  const suffix = query ? "?" + new URLSearchParams(query) : "";
@@ -137,7 +145,8 @@ const [retryPhotos, setRetryPhotos] = useState(0);
 const [history, setHistory] = useState<BillingRunSummary[] | null>(null);
 const [historyError, setHistoryError] = useState("");
 const [refreshHistory, setRefreshHistory] = useState(0);
-const [submittedPackId, setSubmittedPackId] = useState<string | null>(null);
+const [utilityRunStatus, setUtilityRunStatus] = useState<UtilityRunStatus | null>(null);
+const [utilityStatusRetry, setUtilityStatusRetry] = useState(0);
 const [previewRun, setPreviewRun] = useState<BillingRunSummary | null>(null);
 const [previewHtml, setPreviewHtml] = useState("");
 const previewBox = useRef<HTMLDivElement>(null);
@@ -189,6 +198,17 @@ useEffect(() => {
 const revision = state?.revision;
 const period = state?.config.utilityPeriod;
 useEffect(() => {
+ if (tab!=="utility"||!period)return;
+ const request=new AbortController();
+ setUtilityRunStatus({period,state:"checking"});
+ void api(undefined,{view:"utility-status",period},request.signal).then((result:{run:BillingRunSummary|null})=>{
+  if(request.signal.aborted)return;
+  if(!result||(result.run!==null&&(result.run?.kind!=="utility"||result.run.period!==period||!result.run.id)))throw Error("Invalid utility status");
+  setUtilityRunStatus({period,state:"ready",run:result.run});
+ }).catch(()=>{if(!request.signal.aborted)setUtilityRunStatus({period,state:"error"});});
+ return ()=>request.abort();
+},[tab,period,utilityStatusRetry]);
+useEffect(() => {
  if (tab !== "utility" || !activeAccount || photosReady || busy) return;
  const request = new AbortController();
  setPhotoError("");
@@ -219,10 +239,23 @@ useEffect(() => {
  if (!initialData) void load().catch(error => setMessage(error.message));
 }, [initialData]);
 
-async function task(fn:()=>Promise<void>){setBusy(true);setMessage('');setSubmittedPackId(null);try{await fn()}catch(e){setMessage(e instanceof Error?e.message:'Request failed')}finally{setBusy(false)}}
+async function task(fn:()=>Promise<void>){setBusy(true);setMessage('');try{await fn()}catch(e){setMessage(e instanceof Error?e.message:'Request failed')}finally{setBusy(false)}}
 if(!state)return <div className="card" role="status">{message||'Loading billing…'}</div>;
 const config=state.config;
+const utilityAccounts=orderedUtilityAccounts(config.utilityAccounts).filter(a=>utilityAccountEligible(a,config.utilityPeriod));
+const meterCount=utilityAccounts.reduce((total,a)=>total+a.meters.length,0);
+const confirmedCount=utilityAccounts.reduce((total,a)=>total+a.meters.filter(confirmedUtilityReading).length,0);
+const allUtilityConfirmed=meterCount>0&&confirmedCount===meterCount;
+const currentUtilityStatus=utilityRunStatus?.period===config.utilityPeriod?utilityRunStatus:null;
+const utilityPackId=currentUtilityStatus?.state==="submitted"?currentUtilityStatus.id:currentUtilityStatus?.state==="ready"?currentUtilityStatus.run?.id:null;
+const canGenerateUtility=allUtilityConfirmed&&currentUtilityStatus?.state==="ready"&&!currentUtilityStatus.run;
 const change=(patch:Partial<BillingConfig>)=>setState(previous=>previous && {...previous,config:{...previous.config,...patch}});
+function editUtilityMeter(accountId:string,meterId:string,patch:Partial<Meter>){
+ setState(previous=>previous&&{...previous,config:{...previous.config,utilityAccounts:previous.config.utilityAccounts.map(account=>account.id===accountId?{...account,meters:account.meters.map(meter=>meter.id===meterId?{...meter,...patch,confirmed:false}:meter)}:account)}});
+}
+function toggleUtilityConfirmation(accountId:string,meterId:string){
+ setState(previous=>previous&&{...previous,config:{...previous.config,utilityAccounts:previous.config.utilityAccounts.map(account=>account.id===accountId?{...account,meters:account.meters.map(meter=>meter.id===meterId?{...meter,confirmed:validUtilityReading(meter)&&!confirmedUtilityReading(meter)}:meter)}:account)}});
+}
 const save=async()=>{const r=await saveBillingMetadata(config,state.revision);setState(previous=>previous && {...previous,revision:r.revision});setMessage('Billing settings saved to the system.')};
 const saveRental=async()=>{const r=await api({action:'save_rental',tenants:config.tenants,revision:state.revision});setState(previous=>previous && {...previous,revision:r.revision});setMessage('Tenancy changes saved to the system.')};
 async function readPhoto(next:State,accountId:string,id:string,side:"current"|"previous"="current"){
@@ -248,17 +281,25 @@ const saved=await api({action:"save_meter_photo",config:stripBillingMeterPhotos(
 const next={...currentState,config:updated,revision:saved.revision};setState(next);
 await readPhoto(next,accountId,id,mode==="previous"?"previous":"current");
 }
-async function submitPack(kind:'rental'|'utility',period:string){
- setSubmittedPackId(null);
- setMessage(kind==='rental'?'Saving tenancy changes…':'Saving billing changes…');
- if(kind==='rental')await saveRental();else await save();
- setMessage(`Submitting ${period} for verification…`);
- const r=await api({action:'submit',kind,period});
- setSubmittedPackId(r.id);
- setPreview(null);
- setTab("history");
- setRefreshHistory(previous=>previous+1);
- setMessage(r.existing?`The saved ${period} invoice pack already exists. Open its verification & approval status.`:'Submitted · Pending Fikri or Kevin Verification.'+(r.notificationPending?' Reviewer notification is pending retry.':''));
+async function submitUtilityPack(){
+ if(!canGenerateUtility)throw Error("Confirm every valid meter reading and check the invoice status before generating.");
+ setMessage("Saving confirmed readings…");
+ try {
+  const saved=await saveBillingMetadata(config,state.revision);
+  setState(previous=>previous&&{...previous,revision:saved.revision});
+  setMessage(`Generating ${config.utilityPeriod} Utilities invoices…`);
+  const result=await api({action:"submit",kind:"utility",period:config.utilityPeriod,revision:saved.revision});
+  if(!result?.id)throw Error("Invoice status needs checking before retrying.");
+  setUtilityRunStatus({period:config.utilityPeriod,state:"submitted",id:result.id,existing:result.existing===true});
+  setPreview(null);
+  setRefreshHistory(previous=>previous+1);
+  setMessage(result.existing?"This month's Utilities invoice pack already exists. No duplicate was created.":"Invoices generated · Pending Fikri or Kevin Verification."+(result.notificationPending?" Reviewer notification is pending retry.":""));
+ } catch(error) {
+  setUtilityRunStatus({period:config.utilityPeriod,state:"checking"});
+  setUtilityStatusRetry(value=>value+1);
+  if(error instanceof Error&&error.message.includes("timed out"))throw Error("Billing request timed out. Checking invoice status here before retrying. Reload readings if the settings changed.");
+  throw error;
+ }
 }
 
 async function sendMail(id: string) {
@@ -312,10 +353,62 @@ async function view(kind: "rental" | "utility", accountId?: string) {
   showPreview({kind,period:billingPeriod,issueDate:date,total:line.amount,lines:[line],testMode:true,createdBy});
  } else showPreview(makeSnapshot(kind,billingPeriod,date,draftConfig,createdBy));
 }
-return <div className="billing-module"><div className="billing-hero"><div><span className="billing-eyebrow">K HOTEL SDN BHD · BILLING</span><h2>Rental & Utilities</h2><p>Tenancies, meter readings and monthly invoice packs in one place.</p></div><div className="billing-test"><ShieldCheck size={20}/> Manual printing · Automatic printer not connected</div></div>{approver&&<><SignaturePad/><button type="button" onClick={()=>setTab("history")}>Review pending invoice packs ({state.pendingPackCount ?? initialPendingCount ?? "—"})</button></>}<div className="billing-tabs">{[['rental','Rental invoices'],['utility','Utility readings'],['registry','Registry'],['schedule','Schedule & holidays'],['history','Invoice history']].map(([key,label])=><button key={key} disabled={busy} className={tab===key?'selected':''} onClick={()=>setTab(key)}>{label}</button>)}</div><p className="billing-notice">{tab==='rental'?'Rental invoices are generated automatically each month for verification. Rental submission does not require utility meter readings.':tab==='utility'?'Confirm all meter readings, then select Submit for Verification.':'Review saved invoice packs and their verification status.'} Either Fikri or Kevin verifies once before James approves.</p>{message&&<div className="billing-message" role="status">{message}{submittedPackId&&<> <a href={'/admin/document-review/billing/'+submittedPackId}>Open verification &amp; approval</a></>}</div>}
+return <div className="billing-module"><div className="billing-hero"><div><span className="billing-eyebrow">K HOTEL SDN BHD · BILLING</span><h2>Rental & Utilities</h2><p>Tenancies, meter readings and monthly invoice packs in one place.</p></div><div className="billing-test"><ShieldCheck size={20}/> Manual printing · Automatic printer not connected</div></div>{approver&&<><SignaturePad/><button type="button" onClick={()=>setTab("history")}>Review pending invoice packs ({state.pendingPackCount ?? initialPendingCount ?? "—"})</button></>}<div className="billing-tabs">{[['rental','Rental invoices'],['utility','Utility readings'],['registry','Registry'],['schedule','Schedule & holidays'],['history','Invoice history']].map(([key,label])=><button key={key} disabled={busy} className={tab===key?'selected':''} onClick={()=>setTab(key)}>{label}</button>)}</div><p className="billing-notice">{tab==='rental'?'Rental invoices are generated automatically each month for verification. Rental submission does not require utility meter readings.':tab==='utility'?'Check and confirm each meter. Select Generate Invoices once all readings are confirmed.':'Review saved invoice packs and their verification status.'} Either Fikri or Kevin verifies once before James approves.</p>{message&&<div className="billing-message" role="status">{message}</div>}
 {tab==='registry'&&<BillingRegistry config={config} busy={busy} onSave={updated=>task(async()=>{const r=await saveBillingMetadata(updated,state.revision);setState({...state,config:updated,revision:r.revision});setMessage('Registry saved to the system.')})}/>}
 {tab==='rental'&&<><div className="billing-toolbar"><label>Billing month<input type="month" value={month} onChange={e=>setMonth(e.target.value)}/></label><button disabled={busy} onClick={()=>task(async()=>view('rental'))}><FileText size={16}/> Preview invoices</button><button disabled={busy} onClick={()=>task(saveRental)}><Save size={16}/> Save tenancy changes</button><RentalGenerationStatus key={month} period={month}/></div><div className="billing-grid">{config.tenants.map((t,i)=><article className="billing-card" key={t.id}><span>{t.lot}</span><h3>{t.name}</h3><div className="billing-fields"><label>Monthly rent (RM)<input type="number" min="0" value={t.rent} onChange={e=>change({tenants:config.tenants.map((v,n)=>n===i?{...v,rent:Number(e.target.value)}:v)})}/></label><label>Start<input type="date" value={t.s} onChange={e=>change({tenants:config.tenants.map((v,n)=>n===i?{...v,s:e.target.value}:v)})}/></label><label>End<input type="date" value={t.e} onChange={e=>change({tenants:config.tenants.map((v,n)=>n===i?{...v,e:e.target.value}:v)})}/></label></div></article>)}</div></>}
-{tab==='utility'&&<fieldset className="billing-upload-fieldset" disabled={busy}><div className="billing-toolbar"><strong>Billing month: {config.utilityPeriod}</strong><span className="billing-manual-print">Utilities · Manual printing only</span><button disabled={busy} onClick={()=>task(save)}><Save size={16}/> Save readings</button><button disabled={busy} onClick={()=>task(async()=>view('utility'))}>Preview utilities</button><button disabled={busy} onClick={()=>task(()=>submitPack('utility',config.utilityPeriod))}>Submit for Verification</button></div>{orderedUtilityAccounts(config.utilityAccounts).filter(a=>utilityAccountEligible(a,config.utilityPeriod)).map(a=><article className="billing-card" key={a.id}><div className="billing-account-heading"><h3>{a.name}</h3><button type="button" aria-expanded={activeAccount===a.id} onClick={()=>setOpenAccount(activeAccount===a.id?"":a.id)}>{activeAccount===a.id?"Close readings":"Open readings"}</button><button disabled={busy} onClick={()=>task(()=>view("utility",a.id))}><FileText size={16}/> Preview invoice</button></div>{activeAccount===a.id&&<><p>{a.subsidy?`Company subsidy: RM ${a.subsidy}`:a.cap?`Agreement cap: RM ${a.cap}`:'Electricity / water charges'}</p><div className="billing-meters">{photoError&&!photosReady&&<button type="button" className="button secondary" onClick={()=>setRetryPhotos(value=>value+1)}>Retry photos</button>}{a.meters.map((m,i)=><div className="billing-meter" key={m.id+i}><b>{m.label} · {m.unit}</b><small>{m.serial||'Serial number not provided'} · {m.role}</small><div className="billing-fields"><label>Read first digits<select value={m.readingDigits??""} onChange={e=>change({utilityAccounts:config.utilityAccounts.map(ac=>({...ac,meters:ac.meters.map(v=>ac.id===a.id&&v.id===m.id?{...v,readingDigits:e.target.value?Number(e.target.value):null}:v)}))})}><option value="">Auto · whole digits</option>{Array.from({length:10},(_,n)=>n+1).map(n=><option key={n} value={n}>First {n} digits</option>)}</select><small>Applies to future photo readings. Save readings to keep this setting.</small></label><label>Previous<input type="number" value={m.prev??''} onChange={e=>change({utilityAccounts:config.utilityAccounts.map(ac=>({...ac,meters:ac.meters.map(v=>ac.id===a.id&&v.id===m.id?{...v,prev:e.target.value===''?null:Number(e.target.value),confirmed:false}:v)}))})}/></label><label>Current (whole digits only)<input type="text" inputMode="numeric" pattern="[0-9]*" value={m.curr??''} onChange={e=>change({utilityAccounts:config.utilityAccounts.map(ac=>({...ac,meters:ac.meters.map(v=>ac.id===a.id&&v.id===m.id?{...v,curr:e.target.value===''?null:Number(e.target.value),confirmed:false}:v)}))})}/></label><label>Previous reading date<input type="date" value={m.previousDate||previousMonthDate(config.utilityPeriod)} onChange={e=>change({utilityAccounts:config.utilityAccounts.map(ac=>({...ac,meters:ac.meters.map(v=>ac.id===a.id&&v.id===m.id?{...v,previousDate:e.target.value}:v)}))})}/></label><label>Current reading date<input type="date" value={m.currentDate||config.utilityPeriod+"-01"} onChange={e=>change({utilityAccounts:config.utilityAccounts.map(ac=>({...ac,meters:ac.meters.map(v=>ac.id===a.id&&v.id===m.id?{...v,currentDate:e.target.value,confirmed:false}:v)}))})}/></label><label>Rate (RM)<input type="number" value={m.rate} step=".01" onChange={e=>change({utilityAccounts:config.utilityAccounts.map(ac=>({...ac,meters:ac.meters.map(v=>ac.id===a.id&&v.id===m.id?{...v,rate:Number(e.target.value),confirmed:false}:v)}))})}/></label></div><button disabled={busy} onClick={()=>task(async()=>{if(m.curr===null||!Number.isInteger(m.curr)||m.prev===null||m.curr<m.prev)throw Error("Enter a whole-number reading at or above Previous.");const updated={...config,utilityAccounts:config.utilityAccounts.map(ac=>({...ac,meters:ac.meters.map(v=>ac.id===a.id&&v.id===m.id?{...v,confirmed:true}:v)}))};const saved=await saveBillingMetadata(updated,state.revision);setState({...state,config:updated,revision:saved.revision});setMessage("Corrected reading saved and confirmed. Invoice uses your entered number.")})}>Save & confirm reading</button><label className="billing-check"><input type="checkbox" checked={m.confirmed} onChange={e=>change({utilityAccounts:config.utilityAccounts.map(ac=>({...ac,meters:ac.meters.map(v=>ac.id===a.id&&v.id===m.id?{...v,confirmed:e.target.checked}:v)}))})}/> Reading checked against photo</label>{photosReady ? <><MeterPhotoControl label={m.label} busy={busy} onPhoto={file=>{void task(async()=>photo(file,a.id,m.id))}}/><BillingMeterPhotos busy={busy} onReplace={(file,side)=>{void task(async()=>photo(file,a.id,m.id,side==="Previous"?"previous":"current"))}} label={m.label} previousPhoto={m.previousPhoto} photo={m.photo} previousDate={m.previousDate||previousMonthDate(config.utilityPeriod)} currentDate={m.currentDate||config.utilityPeriod+"-01"} previous={m.prev} current={m.curr}/>{m.photo&&<button disabled={busy} onClick={()=>task(async()=>readPhoto(state,a.id,m.id))}>Read photo again</button>}</> : <p className="subtle" role="status">{photoError || "Loading meter photos…"}</p>}</div>)}</div><p>Total: {(()=>{try{return 'RM '+money(utilityLine(a,config.utilityPeriod).amount)}catch{return 'Confirm valid readings to calculate'}})()}</p></>}</article>)}<p>Months are prepared automatically. Previous photos and readings are carried forward; each save is kept in <a href="/documents/utility-readings">Utility reading history</a>.</p></fieldset>}
+{tab==='utility'&&<fieldset className="billing-upload-fieldset" disabled={busy}>
+ <div className="billing-toolbar">
+  <strong>Billing month: {config.utilityPeriod}</strong>
+  <span className="billing-manual-print">Utilities · Manual printing only</span>
+  <span className={`billing-reading-progress${allUtilityConfirmed?' billing-reading-progress-complete':''}`} role="status" aria-label="Meter confirmation progress">{confirmedCount} / {meterCount} readings confirmed</span>
+  <button type="button" disabled={busy} onClick={()=>task(async()=>view('utility'))}>Preview utilities</button>
+  {utilityPackId ? <span className="billing-rental-status billing-rental-status-success" role="status" aria-label="Utilities invoice status"><Check size={16} aria-hidden="true"/>{
+   currentUtilityStatus?.state==="ready"&&currentUtilityStatus.run
+    ? `Generated · ${documentReviewStatus(currentUtilityStatus.run.verifiedCount,currentUtilityStatus.run.approved,currentUtilityStatus.run.verifiedBy)}`
+    : currentUtilityStatus?.state==="submitted"&&currentUtilityStatus.existing?"Invoice already generated":"Generated · Pending Fikri or Kevin Verification"
+  }</span>:<button type="button" disabled={busy||!canGenerateUtility} onClick={()=>task(submitUtilityPack)}><FileText size={16} aria-hidden="true"/> Generate Invoices</button>}
+  {utilityPackId&&<a className="button secondary" href={'/admin/document-review/billing/'+utilityPackId}>Open verification &amp; approval</a>}
+ </div>
+ {currentUtilityStatus?.state==="error"?<p role="alert">Unable to check whether this month's invoices already exist. <button type="button" onClick={()=>setUtilityStatusRetry(value=>value+1)}>Retry invoice status</button></p>:(!currentUtilityStatus||currentUtilityStatus.state==="checking")?<p role="status" className="subtle">Checking invoice status…</p>:null}
+ {!utilityPackId&&<p className="billing-notice">Keep this page open until Generate Invoices saves all confirmed readings.</p>}
+ {utilityAccounts.map(a=>{
+  const accountConfirmed=a.meters.filter(confirmedUtilityReading).length;
+  return <article className="billing-card" key={a.id}>
+   <div className="billing-account-heading">
+    <h3>{a.name}</h3>
+    <span className={`billing-reading-progress${accountConfirmed===a.meters.length&&a.meters.length>0?' billing-reading-progress-complete':''}`}>{accountConfirmed} / {a.meters.length} confirmed</span>
+    <button type="button" aria-expanded={activeAccount===a.id} onClick={()=>setOpenAccount(activeAccount===a.id?"":a.id)}>{activeAccount===a.id?"Close readings":"Open readings"}</button>
+    <button disabled={busy} onClick={()=>task(()=>view("utility",a.id))}><FileText size={16}/> Preview invoice</button>
+   </div>
+   {activeAccount===a.id&&<>
+    <p>{a.subsidy?`Company subsidy: RM ${a.subsidy}`:a.cap?`Agreement cap: RM ${a.cap}`:'Electricity / water charges'}</p>
+    <div className="billing-meters">
+     {photoError&&!photosReady&&<button type="button" className="button secondary" onClick={()=>setRetryPhotos(value=>value+1)}>Retry photos</button>}
+     {a.meters.map((m,i)=>{
+      const confirmed=confirmedUtilityReading(m);
+      return <div className={`billing-meter${confirmed?' billing-meter-confirmed':''}`} key={m.id+i}>
+       <b>{m.label} · {m.unit}</b><small>{m.serial||'Serial number not provided'} · {m.role}</small>
+       <div className="billing-fields">
+        <label>Read first digits<select value={m.readingDigits??""} onChange={e=>editUtilityMeter(a.id,m.id,{readingDigits:e.target.value?Number(e.target.value):null})}><option value="">Auto · whole digits</option>{Array.from({length:10},(_,n)=>n+1).map(n=><option key={n} value={n}>First {n} digits</option>)}</select><small>Applies to future photo readings.</small></label>
+        <label>Previous<input type="number" value={m.prev??''} onChange={e=>editUtilityMeter(a.id,m.id,{prev:e.target.value===''?null:Number(e.target.value)})}/></label>
+        <label>Current (whole digits only)<input type="text" inputMode="numeric" pattern="[0-9]*" value={m.curr??''} onChange={e=>editUtilityMeter(a.id,m.id,{curr:e.target.value===''?null:Number(e.target.value)})}/></label>
+        <label>Previous reading date<input type="date" value={m.previousDate||previousMonthDate(config.utilityPeriod)} onChange={e=>editUtilityMeter(a.id,m.id,{previousDate:e.target.value})}/></label>
+        <label>Current reading date<input type="date" value={m.currentDate||config.utilityPeriod+"-01"} onChange={e=>editUtilityMeter(a.id,m.id,{currentDate:e.target.value})}/></label>
+        <label>Rate (RM)<input type="number" value={m.rate} step=".01" onChange={e=>editUtilityMeter(a.id,m.id,{rate:Number(e.target.value)})}/></label>
+       </div>
+       <button type="button" className="billing-confirm-reading" aria-pressed={confirmed} disabled={busy||!photosReady||!validUtilityReading(m)} onClick={()=>toggleUtilityConfirmation(a.id,m.id)}>{confirmed?<><Check size={16} aria-hidden="true"/> Confirmed</>:"Confirm reading"}</button>
+       {!validUtilityReading(m)&&<small>Enter a valid whole-number current reading at or above Previous and a valid rate.</small>}
+       {photosReady?<><MeterPhotoControl label={m.label} busy={busy} onPhoto={file=>{void task(async()=>photo(file,a.id,m.id))}}/>
+        <BillingMeterPhotos busy={busy} onReplace={(file,side)=>{void task(async()=>photo(file,a.id,m.id,side==="Previous"?"previous":"current"))}} label={m.label} previousPhoto={m.previousPhoto} photo={m.photo} previousDate={m.previousDate||previousMonthDate(config.utilityPeriod)} currentDate={m.currentDate||config.utilityPeriod+"-01"} previous={m.prev} current={m.curr}/>
+        {m.photo&&<button disabled={busy} onClick={()=>task(async()=>readPhoto(state,a.id,m.id))}>Read photo again</button>}</>:<p className="subtle" role="status">{photoError||"Loading meter photos…"}</p>}
+      </div>
+     })}
+    </div><p>Total: {(()=>{try{return 'RM '+money(utilityLine(a,config.utilityPeriod).amount)}catch{return 'Confirm valid readings to calculate'}})()}</p>
+   </>}
+  </article>
+ })}
+ <p>Months are prepared automatically. Previous photos and readings are carried forward; saved readings are kept in <a href="/documents/utility-readings">Utility reading history</a>.</p>
+</fieldset>}
 {tab==='schedule'&&<div className="billing-card"><h3><CalendarClock size={20}/> Monthly rental schedule</h3><p>Rental invoices only. Utilities are printed manually. Starts on day 1. Skips Sundays and listed holidays, including substitute holidays. Saturdays remain eligible.</p><label className="billing-check"><input type="checkbox" checked={config.enabled} onChange={e=>change({enabled:e.target.checked})}/> Enable rental schedule</label><div className="billing-fields"><label>Malaysia execution time<input type="time" value={config.time} onChange={e=>change({time:e.target.value})}/></label><label>Start month<input type="month" value={config.startPeriod} onChange={e=>change({startPeriod:e.target.value})}/></label><label>Holiday calendar checked through<input type="date" value={config.reviewedUntil} onChange={e=>change({reviewedUntil:e.target.value})}/></label></div><label>Holiday dates, including substitute and special holidays<textarea rows={7} value={config.holidays.join('\n')} onChange={e=>change({holidays:e.target.value.split(/\s+/).filter(Boolean)})}/></label><label>Calendar source / review note<input value={config.calendarSource} onChange={e=>change({calendarSource:e.target.value})}/></label><p>Earliest eligible date for {month}: <b>{(()=>{try{return nextBillingDay(month,config.holidays)}catch{return 'Check input'}})()}</b></p><p>The calendar starts with November / December 2026 reference dates. Check the official calendar and any later announcements before marking it reviewed. Unknown coverage blocks generation.</p><button disabled={busy} onClick={()=>task(save)}>Save schedule</button><hr/><h3>Test a date</h3><div className="billing-fields"><label>Simulated date<input type="date" value={date} onChange={e=>setDate(e.target.value)}/></label><label>Simulated Malaysia time<input type="time" value={time} onChange={e=>setTime(e.target.value)}/></label></div><div className="billing-toolbar"><button disabled={busy} onClick={()=>task(async()=>{const r=await api({action:'simulate',date,time});setMessage(`Test result: ${r.status}. Eligible date: ${r.due}. No invoice or print created.`)})}>Check date rules</button><button disabled={busy} onClick={()=>task(async()=>{const r=await api({action:'generate',kind:'rental',period:date.slice(0,7),date,time});setPreview(r.snapshot);await load();setMessage('Rental invoice pack submitted for Fikri verification. Printing waits for Fikri, Kevin and James.')} )}>Generate rental invoice pack</button></div><p className="billing-notice">For automatic rental printing, connect the office PC in Office printer and enable rental auto-print there. The office PC must be on and signed in. Check date rules only simulates the selected date. Utilities stay manual.</p></div>}
 {tab==='history'&&<p><a href="/documents/utility-readings">Open monthly meter photos & reading history</a></p>}
 {tab==='history'&&<BillingMailPanel canManage={canManageMail}/>}

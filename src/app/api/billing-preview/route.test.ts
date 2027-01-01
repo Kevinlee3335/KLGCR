@@ -62,11 +62,25 @@ describe('confirmed utilities submission',()=>{
   config.utilityAccounts.forEach(a=>a.meters.forEach(m=>{m.confirmed=true}));
   let inserted:Record<string,unknown>|undefined;
   mocks.profile={id:'test',role:'admin',full_name:'Kevin'};
-  mocks.db.mockResolvedValue({from:(table:string)=>({select(){return this},is(){return this},eq(){return this},insert(value:Record<string,unknown>){inserted=value;return this},maybeSingle:async()=>({data:null,error:null}),single:async()=>({data:table==='billing_preview_settings'?{config}:{id:'saved-pack'},error:null})})});
-  const response=await POST(new NextRequest('https://example.test/api/billing-preview',{method:'POST',headers:{origin:'https://example.test'},body:JSON.stringify({action:'submit',kind:'utility',period:config.utilityPeriod})}));
+  mocks.db.mockResolvedValue({from:(table:string)=>({select(){return this},is(){return this},eq(){return this},insert(value:Record<string,unknown>){inserted=value;return this},maybeSingle:async()=>({data:null,error:null}),single:async()=>({data:table==='billing_preview_settings'?{config,revision:6}:{id:'saved-pack'},error:null})})});
+  const response=await POST(new NextRequest('https://example.test/api/billing-preview',{method:'POST',headers:{origin:'https://example.test'},body:JSON.stringify({action:'submit',kind:'utility',period:config.utilityPeriod,revision:6})}));
   expect(response.status).toBe(200);expect(inserted?.issue_date).toBe(malaysiaClock().date);
   expect(await response.json()).toMatchObject({id:'saved-pack',reviewStatus:'Pending Fikri or Kevin Verification'});
   expect(dispatchDocumentReviewPushes).toHaveBeenCalledWith('saved-pack');
+ });
+ it('checks the exact saved reading revision before generating a Utilities pack',async()=>{
+  const {configSchema,defaultBillingConfig}=await import('@/lib/billing-preview');
+  const config=configSchema.parse({...defaultBillingConfig,...(await import('@/lib/billing-preview-fixture.json')).default});
+  const insert=vi.fn();const select=vi.fn();mocks.profile={id:'test',role:'admin',full_name:'Kevin'};
+  mocks.db.mockResolvedValue({from:()=>({select(columns:string){select(columns);return this},is(){return this},eq(){return this},maybeSingle:async()=>({data:null,error:null}),single:async()=>({data:{config,revision:9},error:null}),insert})});
+  const response=await POST(new NextRequest('https://example.test/api/billing-preview',{method:'POST',headers:{origin:'https://example.test'},body:JSON.stringify({action:'submit',kind:'utility',period:config.utilityPeriod,revision:8})}));
+  expect(response.status).toBe(409);expect((await response.json()).error).toMatch(/changed the readings after saving/);expect(select).toHaveBeenCalledWith('config,revision');expect(insert).not.toHaveBeenCalled();
+ });
+ it('uses a previously created Utilities pack instead of creating a duplicate after a lost response',async()=>{
+  mocks.profile={id:'test',role:'admin',full_name:'Kevin'};const insert=vi.fn();
+  mocks.db.mockResolvedValue({from:()=>({select(){return this},eq(){return this},maybeSingle:async()=>({data:{id:'existing-pack'},error:null}),insert})});
+  const response=await POST(new NextRequest('https://example.test/api/billing-preview',{method:'POST',headers:{origin:'https://example.test'},body:JSON.stringify({action:'submit',kind:'utility',period:'2026-11',revision:7})}));
+  expect(response.status).toBe(200);expect(await response.json()).toEqual({ok:true,existing:true,id:'existing-pack'});expect(insert).not.toHaveBeenCalled();
  });
  it('rejects unconfirmed meters before creating any invoice pack',async()=>{
   const {configSchema,defaultBillingConfig}=await import('@/lib/billing-preview');
@@ -129,6 +143,30 @@ describe("on-demand billing views", () => {
   expect(select).toHaveBeenCalledExactlyOnceWith("id,kind,period,issue_date,created_at,total,created_by_label:snapshot->>createdBy");
   expect(await response.json()).toEqual({run:{...fields,kind:"rental",automatic:true,verifiedCount:1,verifiedBy:[documentReviewers[0].id],approved:true,mail}});
   expect(mocks.admin).not.toHaveBeenCalled();
+ });
+ it.each(["admin","management_viewer"])("reads only the selected Utilities summary under %s RLS",async role=>{
+  await setup();mocks.profile={id:"reader",role,full_name:"Reader"};
+  const filters:unknown[][]=[];const select=vi.fn();
+  mocks.db.mockResolvedValue({from:(table:string)=>table==="billing_preview_runs"?{
+   select(columns:string){select(columns);return this},is(key:string,value:unknown){filters.push([key,value]);return this},
+   eq(key:string,value:string){filters.push([key,value]);return this},maybeSingle:async()=>({data:fields,error:null}),
+  }:{select(){return this},eq(){return this},in:async()=>({data:[],error:null})}});
+  const response=await GET(request("view=utility-status&period=2026-11"));
+  expect(response.status).toBe(200);expect(response.headers.get("cache-control")).toBe("no-store");
+  expect(filters).toEqual([["historical_balance",null],["kind","utility"],["period","2026-11"]]);
+  expect(select).toHaveBeenCalledExactlyOnceWith("id,kind,period,issue_date,created_at,total");
+  expect(await response.json()).toEqual({run:{...fields,verifiedCount:0,verifiedBy:[],approved:false,mail:null}});
+  expect(mocks.admin).not.toHaveBeenCalled();
+ });
+ it("distinguishes missing and failed utility status reads, with no unauthorized access",async()=>{
+  await setup();const runRead=vi.fn().mockResolvedValueOnce({data:null,error:null}).mockResolvedValueOnce({data:null,error:{code:"42501"}});
+  mocks.db.mockClear().mockResolvedValue({from:()=>({select(){return this},is(){return this},eq(){return this},maybeSingle:runRead})});
+  expect((await GET(request("view=utility-status&period=2026-13"))).status).toBe(400);
+  expect(mocks.db).not.toHaveBeenCalled();
+  expect(await(await GET(request("view=utility-status&period=2027-01"))).json()).toEqual({run:null});
+  expect((await GET(request("view=utility-status&period=2027-01"))).status).toBe(503);
+  mocks.profile={id:"maintenance",role:"maintenance_staff",full_name:"Staff"};
+  expect((await GET(request("view=utility-status&period=2027-01"))).status).toBe(403);expect(runRead).toHaveBeenCalledTimes(2);
  });
  it("distinguishes a missing rental pack from a database error; rejects invalid dates and unauthorized reads",async()=>{
   await setup();

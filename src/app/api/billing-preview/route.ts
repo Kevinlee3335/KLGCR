@@ -1,7 +1,7 @@
 import {dispatchDocumentReviewPushes} from '@/lib/document-review-notifications';
 import { BILLING_APPROVER_ID } from "@/lib/billing-approval";
 import {
-  loadBillingHistory, loadBillingMeterPhotos, loadBillingOverview, loadBillingPack, loadBillingPreviewData, loadRentalRunStatus,
+  loadBillingHistory, loadBillingMeterPhotos, loadBillingOverview, loadBillingPack, loadBillingPreviewData, loadRentalRunStatus, loadUtilityRunStatus,
 } from "@/lib/billing-preview-data";
 import { after, NextRequest, NextResponse } from "next/server";
 import { getSessionProfile } from "@/lib/auth";
@@ -28,6 +28,8 @@ export async function GET(req: NextRequest) {
         return reply({ runs: await loadBillingHistory() });
       case "rental-status":
         return reply({run: await loadRentalRunStatus(monthSchema.parse(params.get("period")))});
+      case "utility-status":
+        return reply({run: await loadUtilityRunStatus(monthSchema.parse(params.get("period")))});
       case "pack": {
         const id = params.get("id");
         const selector = id !== null
@@ -95,8 +97,10 @@ if(j.action==="submit"){
   if(existing.error)return reply({error:"Unable to check the saved invoice pack. Please reload."},503);
   if(existing.data)return reply({ok:true,existing:true,id:existing.data.id});
 }
-const {data,error}=await db.from("billing_preview_settings").select(kind==="rental"?rentalSettingsProjection:"config").eq("id",1).single();
+const expectedUtilityRevision=kind==="utility"&&j.action==="submit"&&j.revision!==undefined?z.number().int().nonnegative().parse(j.revision):undefined;
+const {data,error}=await db.from("billing_preview_settings").select(kind==="rental"?rentalSettingsProjection:expectedUtilityRevision===undefined?"config":"config,revision").eq("id",1).single();
 if(error)return reply({error:"Unable to read billing settings"},503);
+if(expectedUtilityRevision!==undefined&&(data as unknown as {revision:number}).revision!==expectedUtilityRevision)return reply({error:"Another user changed the readings after saving. Reload before generating invoices."},409);
 const config=kind==="rental"?rentalConfigSchema.parse(data):configSchema.parse((data as unknown as {config:unknown}).config);
 const clock=j.action!=="submit"&&j.date?{date:daySchema.parse(j.date),time:z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).parse(j.time)}:malaysiaClock();
 const decision=scheduleDecision(config,clock);

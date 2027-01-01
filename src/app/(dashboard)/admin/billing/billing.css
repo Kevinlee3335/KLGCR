@@ -100,3 +100,11 @@
 
 /* Rental generation is a status, not a submission control. */
 .billing-rental-status{display:inline-flex;align-items:center;gap:8px;min-height:44px;max-width:100%;box-sizing:border-box;padding:8px 12px;border:1px solid #d9c9a0;border-radius:8px;background:#f7efd9;color:#5f491b;font-size:13px;font-weight:650;line-height:1.4}.billing-rental-status svg{flex:none}.billing-rental-status span{min-width:0;overflow-wrap:anywhere}.billing-rental-status-success{background:#effaf3;border-color:#329363;color:#165b39}.billing-rental-status-error{background:#fff3ed;border-color:#c46745;color:#813a23}@media(max-width:700px){.billing-rental-status{flex-basis:100%}}
+
+/* Local confirmation is immediate; invoice generation uses the existing batch save. */
+.billing-reading-progress{display:inline-flex;align-items:center;max-width:100%;gap:6px;padding:6px 9px;border:1px solid #e4dccb;border-radius:7px;background:#fffaf0;color:#765815;font-size:12px;font-weight:650;line-height:1.4}
+.billing-reading-progress-complete{background:#eaf7ef;border-color:#91c0a3;color:#165b39}
+.billing-module .billing-meter-confirmed{box-shadow:inset 0 0 0 1px #91c0a3}
+.billing-module .billing-confirm-reading[aria-pressed="true"]{background:#eaf7ef;border-color:#329363;color:#165b39}
+.billing-module .billing-confirm-reading[aria-pressed="true"]:hover:not(:disabled){background:#d8efdf}
+@media(max-width:700px){.billing-reading-progress{flex-shrink:0}.billing-module .billing-confirm-reading{min-height:44px}}
