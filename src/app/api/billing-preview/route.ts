@@ -1,7 +1,7 @@
 import {dispatchDocumentReviewPushes} from '@/lib/document-review-notifications';
 import { BILLING_APPROVER_ID } from "@/lib/billing-approval";
 import {
-  loadBillingHistory, loadBillingMeterPhotos, loadBillingOverview, loadBillingPack, loadBillingPreviewData,
+  loadBillingHistory, loadBillingMeterPhotos, loadBillingOverview, loadBillingPack, loadBillingPreviewData, loadRentalRunStatus,
 } from "@/lib/billing-preview-data";
 import { after, NextRequest, NextResponse } from "next/server";
 import { getSessionProfile } from "@/lib/auth";
@@ -26,6 +26,8 @@ export async function GET(req: NextRequest) {
         return reply(await loadBillingOverview(profile.role === "admin" && profile.id === BILLING_APPROVER_ID));
       case "history":
         return reply({ runs: await loadBillingHistory() });
+      case "rental-status":
+        return reply({run: await loadRentalRunStatus(monthSchema.parse(params.get("period")))});
       case "pack": {
         const id = params.get("id");
         const selector = id !== null

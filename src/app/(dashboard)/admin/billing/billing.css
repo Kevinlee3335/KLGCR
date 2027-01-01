@@ -97,3 +97,6 @@
     flex-basis: 100%;
   }
 }
+
+/* Rental generation is a status, not a submission control. */
+.billing-rental-status{display:inline-flex;align-items:center;gap:8px;min-height:44px;max-width:100%;box-sizing:border-box;padding:8px 12px;border:1px solid #d9c9a0;border-radius:8px;background:#f7efd9;color:#5f491b;font-size:13px;font-weight:650;line-height:1.4}.billing-rental-status svg{flex:none}.billing-rental-status span{min-width:0;overflow-wrap:anywhere}.billing-rental-status-success{background:#effaf3;border-color:#329363;color:#165b39}.billing-rental-status-error{background:#fff3ed;border-color:#c46745;color:#813a23}@media(max-width:700px){.billing-rental-status{flex-basis:100%}}

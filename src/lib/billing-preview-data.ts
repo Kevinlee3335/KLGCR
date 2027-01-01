@@ -4,7 +4,7 @@ import { validBillingApproval, withBillingApproval, type BillingApproval } from 
 import type { BillingMailState } from "./billing-mail-settings";
 import { stripBillingMeterPhotos } from "./billing-meter-photo";
 import { configSchema, malaysiaClock, type BillingSnapshot } from "./billing-preview";
-import type { BillingMeterPhotosData, BillingOverview, BillingPack, BillingRunSummary } from "./billing-preview-types";
+import type { BillingMeterPhotosData, BillingOverview, BillingPack, BillingRunSummary, RentalRunStatus } from "./billing-preview-types";
 import { ensureUtilityMonth } from "./utility-months";
 
 type BillingClient = Awaited<ReturnType<typeof createClient>>;
@@ -116,6 +116,19 @@ export async function loadBillingHistory(): Promise<BillingRunSummary[]> {
   const runs = (data ?? []) as RunFields[];
   const details = await readRunDetails(db, runs.map(row => row.id));
   return runs.map(row => summarizeRun(row, details));
+}
+
+// Selected-month status is read-only and never generates a pack or loads invoice evidence.
+export async function loadRentalRunStatus(period: string): Promise<RentalRunStatus | null> {
+  const db = await createClient();
+  const { data, error } = await db.from("billing_preview_runs")
+    .select(`${runFields},created_by_label:snapshot->>createdBy`)
+    .is("historical_balance", null).eq("kind", "rental").eq("period", period).maybeSingle();
+  if (error) throw new Error("Billing preview storage is unavailable");
+  if (!data) return null;
+  const row = data as unknown as RunFields & { created_by_label: string | null };
+  const details = await readRunDetails(db, [row.id]);
+  return {...summarizeRun(row, details), automatic: row.created_by_label === "Automatic monthly rental"};
 }
 
 export async function loadBillingPack(selector: { id: string } | { kind: BillingSnapshot["kind"]; period: string }): Promise<BillingPack | null> {

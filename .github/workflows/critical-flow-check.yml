@@ -119,6 +119,7 @@ jobs:
             src/lib/rental-automation.database.test.ts \
             src/app/api/billing-preview/route.test.ts \
             src/components/billing-submission.test.tsx \
+            src/components/billing-photo-flow.test.tsx \
             src/lib/billing-approval.database.test.ts \
             src/lib/billing-mail-gateway.test.ts \
             src/lib/billing-mail.test.ts \

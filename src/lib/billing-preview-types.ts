@@ -23,6 +23,8 @@ export type BillingRunSummary = {
 
 export type BillingPack = BillingRunSummary & { snapshot: BillingSnapshot };
 
+export type RentalRunStatus = BillingRunSummary & { automatic: boolean };
+
 export type BillingMeterPhotosData = {
   accounts: {
     id: string;

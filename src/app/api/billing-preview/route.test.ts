@@ -105,6 +105,43 @@ describe("on-demand billing views", () => {
   return { config, first, second };
  }
 
+ it.each(["admin","management_viewer"])("reads only the selected Rental status under %s RLS",async role=>{
+  await setup();
+  mocks.profile={id:"reader",role,full_name:"Reader"};
+  const {BILLING_APPROVER_ID}=await import("@/lib/billing-approval");
+  const filters:unknown[][]=[];
+  const select=vi.fn();
+  const from=vi.fn((table:string)=>table==="billing_preview_runs"?{
+   select(columns:string){select(columns);return this},
+   is(key:string,value:unknown){filters.push([key,value]);return this},
+   eq(key:string,value:string){filters.push([key,value]);return this},
+   maybeSingle:async()=>({data:{...fields,kind:"rental",created_by_label:"Automatic monthly rental"},error:null}),
+  }:{
+   select(){return this},eq(){return this},
+   in:async()=>({data:table==="billing_run_approvals"?[{run_id:packId,approved_by_user:BILLING_APPROVER_ID,approved_at:"2026-11-11T01:20:00Z",signature}]:
+    table==="document_verifications"?[{document_id:packId,entries:[{user_id:documentReviewers[0].id}]}]:[mail],error:null}),
+  });
+  mocks.db.mockResolvedValue({from});
+  const response=await GET(request("view=rental-status&period=2026-11"));
+  expect(response.status).toBe(200);
+  expect(response.headers.get("cache-control")).toBe("no-store");
+  expect(filters).toEqual([["historical_balance",null],["kind","rental"],["period","2026-11"]]);
+  expect(select).toHaveBeenCalledExactlyOnceWith("id,kind,period,issue_date,created_at,total,created_by_label:snapshot->>createdBy");
+  expect(await response.json()).toEqual({run:{...fields,kind:"rental",automatic:true,verifiedCount:1,verifiedBy:[documentReviewers[0].id],approved:true,mail}});
+  expect(mocks.admin).not.toHaveBeenCalled();
+ });
+ it("distinguishes a missing rental pack from a database error; rejects invalid dates and unauthorized reads",async()=>{
+  await setup();
+  const runRead=vi.fn().mockResolvedValueOnce({data:null,error:null}).mockResolvedValueOnce({data:null,error:{code:"42501"}});
+  mocks.db.mockClear().mockResolvedValue({from:()=>({select(){return this},is(){return this},eq(){return this},maybeSingle:runRead})});
+  expect((await GET(request("view=rental-status&period=2026-13"))).status).toBe(400);
+  expect(mocks.db).not.toHaveBeenCalled();
+  expect(await(await GET(request("view=rental-status&period=2027-01"))).json()).toEqual({run:null});
+  expect((await GET(request("view=rental-status&period=2027-01"))).status).toBe(503);
+  mocks.profile={id:"maintenance",role:"maintenance_staff",full_name:"Staff"};
+  expect((await GET(request("view=rental-status&period=2027-01"))).status).toBe(403);
+  expect(runRead).toHaveBeenCalledTimes(2);
+ });
  it("loads all billing settings without requesting any meter evidence or historical packs", async () => {
   const { config } = await setup();
   const {stripBillingMeterPhotos} = await import("@/lib/billing-meter-photo");

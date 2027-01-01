@@ -17,6 +17,7 @@ describe('camera upload and automatic meter reading',()=>{
      if(!options?.body){
       const view=new URL(url,"https://example.test").searchParams.get("view");
       if(view==="pack")return new Response(JSON.stringify({pack:null}));
+      if(view==="rental-status")return new Response(JSON.stringify({run:null}));
       return new Response(JSON.stringify({config:configSchema.parse({...defaultBillingConfig,...fixture}),revision:0,pendingPackCount:0,clock:{date:'2026-10-13',time:'09:00'}}));
      }
      const body=JSON.parse(options.body as string);requests.push({url,body});
@@ -26,14 +27,16 @@ describe('camera upload and automatic meter reading',()=>{
  });
  afterEach(()=>{cleanup();vi.restoreAllMocks();vi.unstubAllGlobals()});
  async function open(){render(<BillingPanel/>);await screen.findByRole('button',{name:'Utility readings'});fireEvent.click(screen.getByRole('button',{name:'Utility readings'}));return screen.getAllByLabelText('Camera photo for Meter 1')[0] as HTMLInputElement}
- it('shows server-provided billing data without a second initial request',()=>{render(<BillingPanel initialData={{config:configSchema.parse({...defaultBillingConfig,...fixture}),photosLoaded:false,revision:0,pendingPackCount:0,clock:{date:'2026-10-13',time:'09:00'}}}/>);expect(screen.getByRole('button',{name:'Utility readings'})).toBeInTheDocument();expect(fetch).not.toHaveBeenCalled()});
+ it('shows server-provided billing data without a second initial request',()=>{render(<BillingPanel initialData={{config:configSchema.parse({...defaultBillingConfig,...fixture}),photosLoaded:false,revision:0,pendingPackCount:0,clock:{date:'2026-10-13',time:'09:00'}}}/>);expect(screen.getByRole('button',{name:'Utility readings'})).toBeInTheDocument();expect(fetch).toHaveBeenCalledExactlyOnceWith('/api/billing-preview?view=rental-status&period=2026-10',expect.anything())});
  it('loads the meter photos only for the account that is open',async()=>{
    const config=configSchema.parse({...defaultBillingConfig,...fixture});
    const [first,second]=config.utilityAccounts;
    first.meters[0].photo='data:image/jpeg;base64,YQ==';
    second.meters[0].previousPhoto='data:image/jpeg;base64,Yg==';
    const fetcher=vi.fn(async(url:string)=>{
-     const accountId=new URL(url,"https://example.test").searchParams.get("account");
+     const params=new URL(url,"https://example.test").searchParams;
+     if(params.get("view")==="rental-status")return new Response(JSON.stringify({run:null}));
+     const accountId=params.get("account");
      return new Response(JSON.stringify({
        accounts:config.utilityAccounts.filter(account=>account.id===accountId),
        period:config.utilityPeriod,revision:4,
@@ -41,14 +44,14 @@ describe('camera upload and automatic meter reading',()=>{
    });
    vi.stubGlobal("fetch",fetcher);
    render(<BillingPanel initialData={{config:stripBillingMeterPhotos(config),photosLoaded:false,revision:4,pendingPackCount:0,clock:{date:'2026-11-02',time:'09:00'}}}/>);
-   expect(fetcher).not.toHaveBeenCalled();
+   expect(fetcher).toHaveBeenCalledExactlyOnceWith("/api/billing-preview?view=rental-status&period=2026-11",expect.anything());
    fireEvent.click(screen.getByRole('button',{name:'Utility readings'}));
    await screen.findByRole('button',{name:'Open current photo for Meter 1'});
-   expect(fetcher).toHaveBeenCalledTimes(1);
+   expect(fetcher).toHaveBeenCalledTimes(2);
    expect(fetcher).toHaveBeenCalledWith('/api/billing-preview?'+new URLSearchParams({view:'photos',account:first.id}),expect.anything());
    fireEvent.click(within(screen.getAllByRole('article')[1]).getByRole('button',{name:'Open readings'}));
    await screen.findByRole('button',{name:'Open previous photo for Meter 1'});
-   expect(fetcher).toHaveBeenCalledTimes(2);
+   expect(fetcher).toHaveBeenCalledTimes(3);
    expect(fetcher).toHaveBeenLastCalledWith('/api/billing-preview?'+new URLSearchParams({view:'photos',account:second.id}),expect.anything());
  });
  it('offers rear camera separately from gallery and saves photo before OCR, then saves unconfirmed reading',async()=>{
