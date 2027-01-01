@@ -86,3 +86,20 @@ it.each(['sending','delivery_pending'])('blocks an unmarked legacy Utilities ret
   expect(result.status).toBe(409);expect((await result.json()).error).toContain('Check the original delivery in Sent');
   expect(rpc).not.toHaveBeenCalled();expect(sendFinancePdf).not.toHaveBeenCalled();
 });
+
+
+it('sends the same approved PDF to both registered recipients with stable distinct keys, including after a partial failure', async () => {
+  const pack={id,period:'2026-12',company_name:'Example',recipient:'company@example.test',additional_recipients:['alias@example.test'],file_name:'invoice.pdf',attempted_at:'2026-12-01T00:00:00Z'};
+  const updated={eq:vi.fn().mockReturnThis(),select:vi.fn().mockReturnValue({maybeSingle:vi.fn().mockResolvedValue({data:{...pack,status:'sent'},error:null})})};
+  from.mockReturnValue({select:vi.fn().mockReturnValue({eq:vi.fn().mockReturnValue({maybeSingle:vi.fn().mockResolvedValue({data:{period:pack.period},error:null})})}),update:vi.fn().mockReturnValue(updated)});
+  rpc.mockResolvedValue({data:pack,error:null});
+  storageFrom.mockReturnValue({download:vi.fn().mockResolvedValue({data:new Blob(['%PDF-1.7']),error:null})});
+  gmailGateway.mockResolvedValue({ok:true,sender:'klgcr.noreply@gmail.com',capabilities:['customerInvoicePdf']});
+  sendFinancePdf.mockResolvedValueOnce(undefined).mockRejectedValueOnce(Error('temporary alias failure'));
+  await POST(request(JSON.stringify({action:'send',id})));
+  const [primary,alias]=sendFinancePdf.mock.calls.map(([input])=>input);
+  expect(primary).toMatchObject({key:`invoice_${id}`,to:pack.recipient});expect(alias).toMatchObject({to:pack.additional_recipients[0],pdf:primary.pdf});
+  expect(alias.key).toMatch(/^invoice_[0-9a-f-]{36}$/);expect(alias.key).not.toBe(primary.key);
+  await POST(request(JSON.stringify({action:'send',id})));
+  expect(sendFinancePdf.mock.calls.slice(2).map(([input])=>[input.to,input.key])).toEqual([[primary.to,primary.key],[alias.to,alias.key]]);
+});

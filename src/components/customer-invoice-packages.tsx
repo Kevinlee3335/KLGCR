@@ -64,6 +64,8 @@ export function CustomerInvoicePackages({initialPeriod}: {initialPeriod: string}
 
   const selectedAccounts = catalog?.accounts.filter(account => selection[account.kind].value === idFor(account)) || [];
   const registered = [...new Set(selectedAccounts.map(account => account.email).filter(Boolean))];
+  const additionalEmails = [...new Set(selectedAccounts.flatMap(account => account.additionalEmails || []))];
+  const recipientList = (pack: Package) => [pack.recipient, ...(pack.additional_recipients || [])].join(', ');
   const review = catalog?.packages.find(pack => pack.id === reviewId);
   const reviewedAccounts = catalog?.accounts.filter(account => review && (
     account.kind === 'rental' ? account.id === review.rental_run_id && account.index === review.rental_line_index
@@ -141,12 +143,14 @@ export function CustomerInvoicePackages({initialPeriod}: {initialPeriod: string}
     try {
       const current: CustomerInvoiceCatalog = await readResponse(await fetch(`${apiPath}?period=${encodeURIComponent(period)}`, {cache: 'no-store'}));
       const drafts = current.packages.filter(pack => batchIds.includes(pack.id) && pack.status === 'draft');
+      let sentAddresses = 0;
       for (const pack of drafts) {
         setMessage(`Sending to ${pack.company_name}…`);
         const result: Package = await readResponse(await fetch(apiPath, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({id: pack.id, action: 'send'})}));
         if (result.status !== 'sent') throw Error(`${pack.company_name}: delivery needs checking. Remaining drafts were not sent; check history before retrying.`);
+        sentAddresses += 1 + (result.additional_recipients || []).length;
       }
-      setMessage(`${drafts.length} tenant emails sent. Check each delivery in Package history.`);
+      setMessage(`${sentAddresses} tenant emails sent. Check each delivery in Package history.`);
     } catch (error) {setMessage(error instanceof Error ? error.message : 'Check delivery history before retrying.');}
     finally {setReload(value => value + 1); setBusy(false);}
   }
@@ -192,7 +196,7 @@ export function CustomerInvoicePackages({initialPeriod}: {initialPeriod: string}
         setReviewId(undefined);
         setMessage('Draft discarded. Its invoice pages can now be reassigned.');
       } else {
-        setMessage(result.status === 'sent' ? `Invoice package sent to ${result.recipient}.` : statuses[result.status as Package['status']]);
+        setMessage(result.status === 'sent' ? `Invoice package sent to ${recipientList(result)}.` : statuses[result.status as Package['status']]);
       }
       setReload(value => value + 1);
     } catch (error) {
@@ -252,6 +256,7 @@ export function CustomerInvoicePackages({initialPeriod}: {initialPeriod: string}
           {registered.length > 1 && <p role="alert">The selected accounts have different registered email addresses. Check the company selection.</p>}
           {selectedAccounts.length > 0 && registered.length <= 1 && <>
             <label>Company email <input type="email" maxLength={254} required readOnly={Boolean(registered[0])} value={registered[0] || email} onChange={event => setEmail(event.target.value)}/></label>
+            {additionalEmails.length > 0 && <p>Additional registered recipients: {additionalEmails.join(', ')}</p>}
             {selectedAccounts.some(account => !account.email) && <p className="subtle">Confirming the package registers this email for the selected company accounts that do not have an address yet.</p>}
           </>}
           <button className={`${styles.action} ${styles.primary}`} type="submit" disabled={!source || !selectedAccounts.length || registered.length > 1}><FilePlus size={16} aria-hidden="true"/>{busy ? 'Preparing…' : 'Prepare PDF draft'}</button>
@@ -272,13 +277,13 @@ export function CustomerInvoicePackages({initialPeriod}: {initialPeriod: string}
       </div>)}
       {batchIds.length > 0 && <>
         <p>{batchIds.length} prepared PDFs. Open each from Package history to check the invoice, photos and registered recipient.</p>
-        <label className={styles.confirmation}><input type="checkbox" checked={batchConfirmed} disabled={busy} onChange={event => setBatchConfirmed(event.target.checked)}/> I reviewed all prepared PDFs, amounts, meter photos and recipients. Send one email per tenant.</label>
+        <label className={styles.confirmation}><input type="checkbox" checked={batchConfirmed} disabled={busy} onChange={event => setBatchConfirmed(event.target.checked)}/> I reviewed all prepared PDFs, amounts, meter photos and recipients. Send each tenant package to its registered email address(es).</label>
         <button className={`${styles.action} ${styles.primary}`} type="button" disabled={busy || !batchConfirmed || !catalog?.packages.some(pack => batchIds.includes(pack.id) && pack.status === 'draft')} onClick={() => void sendPrepared()}><Send size={16} aria-hidden="true"/> Send prepared tenant emails</button>
       </>}
     </section>}
     {review && <section className="panel">
       <h3>Review {review.company_name}</h3>
-      <p>{review.period} · {review.page_count} PDF pages · <strong>{review.recipient}</strong></p>
+      <p>{review.period} · {review.page_count} PDF pages · <strong>{recipientList(review)}</strong></p>
       {reviewedAccounts.length > 0 && <ul>{reviewedAccounts.map(account => {
         const invoiceNo = account.kind === 'rental' ? review.rental_invoice_no : review.utility_invoice_no;
         return <li key={idFor(account)}>{labels[account.kind]} · {account.name} · {invoiceNo || account.billNo} · {account.amount.toLocaleString('en-MY', {style: 'currency', currency: 'MYR'})}</li>;
@@ -297,7 +302,7 @@ export function CustomerInvoicePackages({initialPeriod}: {initialPeriod: string}
       {!catalog?.packages.length ? <p className="subtle">No invoice packages saved for this month.</p> : <div className="table-wrap" role="region" aria-label="Customer invoice package history" tabIndex={0}><table className="table">
         <thead><tr><th scope="col">Company</th><th scope="col">Recipient</th><th scope="col">Pages</th><th scope="col">Status</th><th scope="col">Actions</th></tr></thead>
         <tbody>{catalog.packages.map(pack => <tr key={pack.id}>
-          <td>{pack.company_name}</td><td>{pack.recipient}</td><td>{pack.page_count}</td>
+          <td>{pack.company_name}</td><td>{recipientList(pack)}</td><td>{pack.page_count}</td>
           <td>{manuallySent && pack.status !== 'sent' ? 'Delivery closed' : statuses[pack.status]}{pack.sent_at && <small> · {new Date(pack.sent_at).toLocaleString('en-GB', {timeZone: 'Asia/Kuala_Lumpur'})} MYT</small>}</td>
           <td><div className={styles.actions}><button className={styles.action} type="button" disabled={busy} onClick={() => openReview(pack.id)}><FileText size={16} aria-hidden="true"/>{pack.status === 'draft' ? 'Review draft' : 'View PDF'}</button>
             {!manuallySent && (pack.status === 'delivery_pending' || pack.status === 'sending') && <button className={styles.action} type="button" disabled={busy} onClick={() => void changePackage(pack, 'send')}><RefreshCw size={16} aria-hidden="true"/> Check / retry delivery</button>}</div></td>

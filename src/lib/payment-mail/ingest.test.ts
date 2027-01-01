@@ -4,6 +4,7 @@ import {runInNewContext} from 'node:vm';
 import {describe, expect, it, vi} from 'vitest';
 import {aggregatePaymentExtractions, extractPaymentText} from './extract';
 import {paymentMailIngestSchema} from './ingest';
+import {paymentSenderGroupsWithAliases} from './rules';
 
 const mailbox = 'klgresidenceenquiry@gmail.com';
 const token = 'a'.repeat(64);
@@ -145,4 +146,15 @@ it('extracts unpunctuated reference IDs and never counts a failed transfer as re
   const failed = extractPaymentText('Transfer receipt 8 Nov 2026 Status: failed Amount RM 150.00 Reference ID FT1234567');
   expect(aggregatePaymentExtractions([failed], 'Please see the payment advice.').status).toBe('needs_review');
   expect(aggregatePaymentExtractions([extractPaymentText('Tax invoice IN-123. Amount due RM 150.00.')], 'Attached invoice.').status).toBe('ignored');
+});
+
+
+it('recognizes the registered alias without changing the primary payer identity, and rejects conflicting aliases', () => {
+  const primary='tenant@example.com', alias='another@example.com';
+  const contacts = [{kind:'rental',account_key:'4',email:primary,additional_emails:[alias]}, {kind:'utility',account_key:'tenant',email:primary,additional_emails:[alias]}];
+  const groups=paymentSenderGroupsWithAliases(contacts);
+  expect(groups.find(group=>group.email===alias)).toEqual({email:alias,primaryEmail:primary,accounts:[{kind:'rental',account_key:'4'},{kind:'utility',account_key:'tenant'}]});
+  expect(groups.find(group=>group.email===primary)?.primaryEmail).toBe(primary);
+  expect(paymentSenderGroupsWithAliases([...contacts,{kind:'rental',account_key:'different',email:'other@example.com',additional_emails:[alias]}]).some(group=>group.email===alias)).toBe(false);
+  expect(paymentSenderGroupsWithAliases([contacts[0],{...contacts[1],additional_emails:[]}]).some(group=>group.email===alias)).toBe(false);
 });

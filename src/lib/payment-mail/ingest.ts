@@ -80,12 +80,13 @@ async function registerMessage(db: Db, connection: PaymentMailConnection, input:
   const subject = input.subject.replace(/\0/g, '');
   if (!input.partIds.length && !hasPaymentMailClue(`${subject}\n${body}`)) return {skip: true};
   const senders = await loadPaymentMailSenders(db);
-  if (!senders.some(contact => contact.email === sender.email)) return {skip: true};
+  const registered = senders.find(contact => contact.email === sender.email);
+  if (!registered) return {skip: true};
   if (!existing) {
     const result = await db.from('payment_mail_messages').upsert({
       mailbox: PAYMENT_MAILBOX, gmail_message_id: input.id, gmail_thread_id: input.threadId || null,
       sender_email: sender.email, sender_name: sender.name, subject, body_text: body,
-      received_at: input.receivedAt, suggested_company_key: sender.email,
+      received_at: input.receivedAt, suggested_company_key: registered.primaryEmail,
       extraction_details: {partIds: input.partIds},
     }, {onConflict: 'gmail_message_id', ignoreDuplicates: true});
     if (result.error) throw unavailable();

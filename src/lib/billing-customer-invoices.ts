@@ -18,12 +18,13 @@ const maxPackageBytes = 11_000_000;
 const meterEvidenceMarker = 'KLGCR meter evidence complete v1';
 
 type Kind = BillingSnapshot['kind'];
-type ApprovedLine = {id: string; kind: Kind; index: number; line: BillingLine; email: string};
+type ApprovedLine = {id: string; kind: Kind; index: number; line: BillingLine; email: string; additionalEmails: string[]};
 type CustomerInvoiceRow = {
   id: string;
   period: string;
   company_name: string;
   recipient: string;
+  additional_recipients?: string[];
   file_name: string;
   rental_run_id: string | null;
   rental_line_index: number | null;
@@ -40,7 +41,7 @@ type CustomerInvoiceRow = {
   status: 'draft' | 'sending' | 'delivery_pending' | 'sent';
 };
 export type CustomerInvoiceCatalog = {
-  accounts: {id: string; kind: Kind; index: number; name: string; billNo: string; amount: number; email: string; packaged: boolean}[];
+  accounts: {id: string; kind: Kind; index: number; name: string; billNo: string; amount: number; email: string; additionalEmails?: string[]; packaged: boolean}[];
   packages: CustomerInvoiceRow[];
 };
 
@@ -77,7 +78,7 @@ async function approvedLines(period: string): Promise<ApprovedLine[]> {
   const db = createAdminClient();
   const [runs, contacts] = await Promise.all([
     db.from('billing_preview_runs').select('id,kind,snapshot').is('historical_balance',null).eq('period', period).in('kind', ['rental', 'utility']),
-    db.from('billing_payment_contacts').select('kind,account_key,email'),
+    db.from('billing_payment_contacts').select('kind,account_key,email,additional_emails'),
   ]);
   if (runs.error || contacts.error) throw new CustomerInvoiceError('Unable to load approved invoices and registered contacts.', 503);
   const ids = runs.data.map(run => run.id);
@@ -85,13 +86,13 @@ async function approvedLines(period: string): Promise<ApprovedLine[]> {
   const approvals = await db.from('billing_run_approvals').select('*').in('run_id', ids).eq('approved_by_user', BILLING_APPROVER_ID);
   if (approvals.error) throw new CustomerInvoiceError('Unable to verify James approval.', 503);
   const approvalMap = new Map((approvals.data as BillingApproval[]).map(row => [row.run_id, row]));
-  const emails = new Map(contacts.data.map(row => [`${row.kind}:${row.account_key}`, normalizeEmail(row.email)]));
+  const emails = new Map(contacts.data.map(row => [`${row.kind}:${row.account_key}`, {email: normalizeEmail(row.email), additionalEmails: (row.additional_emails || []) as string[]} ]));
   return runs.data.flatMap(run => {
     const kind = run.kind as Kind;
     const snapshot = withBillingApproval(run.snapshot, approvalMap.get(run.id));
     if (!snapshot.approval || !Array.isArray(snapshot.lines)) return [];
     return snapshot.lines.flatMap((line, index) => line.accountId && !(kind === 'utility' && line.documentKind === 'statement')
-      ? [{id: run.id, kind, index, line, email: emails.get(`${kind}:${line.accountId}`) || ''}]
+      ? [{id: run.id, kind, index, line, ...(emails.get(`${kind}:${line.accountId}`) || {email:'',additionalEmails:[]})}]
       : []);
   });
 }
@@ -107,8 +108,8 @@ export async function loadCustomerInvoiceCatalog(period: string): Promise<Custom
     `${row.rental_run_id}:${row.rental_line_index}`, `${row.utility_run_id}:${row.utility_line_index}`,
   ]));
   return {
-    accounts: lines.map(({id, kind, index, line, email}) => ({
-      id, kind, index, name: line.name, billNo: line.billNo, amount: line.amount, email, packaged: used.has(`${id}:${index}`),
+    accounts: lines.map(({id, kind, index, line, email, additionalEmails}) => ({
+      id, kind, index, name: line.name, billNo: line.billNo, amount: line.amount, email, additionalEmails, packaged: used.has(`${id}:${index}`),
     })),
     packages: packages.data,
   };
@@ -183,6 +184,10 @@ export async function saveCustomerInvoiceDraft(
   }
   const recipient = emailSchema.safeParse(registered[0] || input.email);
   if (!recipient.success) throw new CustomerInvoiceError('Enter the verified company email to prepare this package.');
+  const accountAliases = [rental,utility].filter(item => item !== null).map(item => [...new Set(item.account.additionalEmails)].sort());
+  if (accountAliases.some(list => list.join(',') !== accountAliases[0].join(','))) throw new CustomerInvoiceError('Selected accounts have different additional registered customer emails. Check the company and account selection.');
+  const additionalRecipients = accountAliases[0] || [];
+  if (additionalRecipients.some(address => !emailSchema.safeParse(address).success || address === recipient.data || normalizeEmail(address) !== address)) throw new CustomerInvoiceError('Check the additional registered customer emails.');
 
   const pages: {source_hash: string; page_number: number}[] = [];
   const officialPages: {document: PDFDocument; page: number}[] = [];
@@ -212,7 +217,7 @@ export async function saveCustomerInvoiceDraft(
   if (uploaded.error) throw new CustomerInvoiceError('Unable to archive the merged invoice PDF.', 503);
   const draft = await db.rpc('create_billing_customer_invoice_package', {
     p_package: {
-      id, period: input.period, company_name: companyName, recipient: recipient.data, file_name: fileName(companyName, input.period),
+      id, period: input.period, company_name: companyName, recipient: recipient.data, additional_recipients: additionalRecipients, file_name: fileName(companyName, input.period),
       page_count: pdf.getPageCount(), created_by: admin,
       rental_run_id: rental?.account.id ?? null, rental_line_index: rental?.account.index ?? null, rental_account_key: rental?.account.line.accountId ?? null, rental_invoice_no: rental?.invoiceNo || null,
       utility_run_id: utility?.account.id ?? null, utility_line_index: utility?.account.index ?? null, utility_account_key: utility?.account.line.accountId ?? null, utility_invoice_no: utility?.invoiceNo || null,
@@ -290,14 +295,21 @@ export async function dispatchCustomerInvoice(id: string, admin: string) {
     }
     const file = await db.storage.from(bucket).download(objectPath(pack.id));
     if (file.error) throw new Error('Unable to open the archived PDF.');
-    await sendFinancePdf({
-      key: `invoice_${pack.id}`,
-      to: pack.recipient,
-      subject: `KLG Campus Residence invoices - ${pack.period}`,
-      text: `Dear ${pack.company_name},\n\nPlease find your KLG Campus Residence invoice package attached for ${pack.period}.\n\nKLG Campus Residence Management`,
-      pdf: Buffer.from(await file.data.arrayBuffer()),
-      fileName: pack.file_name,
-    });
+    const pdf = Buffer.from(await file.data.arrayBuffer());
+    // Preserve the original primary delivery key. Every additional recipient gets an
+    // immutable deterministic key so partial delivery can safely retry the same PDF.
+    const recipients = [pack.recipient, ...(pack.additional_recipients || [])];
+    if (new Set(recipients).size !== recipients.length || recipients.some(address => !emailSchema.safeParse(address).success || normalizeEmail(address) !== address)) throw new Error('Invalid saved recipients');
+    for (const to of recipients) {
+      const hash = createHash('sha256').update(`invoice-alias:${pack.id}:${to}`).digest('hex');
+      const aliasId = `${hash.slice(0,8)}-${hash.slice(8,12)}-${hash.slice(12,16)}-${hash.slice(16,20)}-${hash.slice(20,32)}`;
+      await sendFinancePdf({
+        key: `invoice_${to === pack.recipient ? pack.id : aliasId}`, to,
+        subject: `KLG Campus Residence invoices - ${pack.period}`,
+        text: `Dear ${pack.company_name},\n\nPlease find your KLG Campus Residence invoice package attached for ${pack.period}.\n\nKLG Campus Residence Management`,
+        pdf, fileName: pack.file_name,
+      });
+    }
     sent = true;
   } catch {
     // A gateway timeout can follow a successful send. Retrying uses the original delivery key.

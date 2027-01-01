@@ -259,3 +259,34 @@ it('automatically reclassifies only the same sole authenticated ambiguous reply,
    expect((await db.query('select * from billing_payment_allocations')).rows).toHaveLength(0);
  }finally{await db.close();}
 },30000);
+
+
+it('claims registered alias mail for Joey, retains original primary payer, and snapshots both invoice recipients',async()=>{
+ const db=new PGlite();
+ try {
+   await setup(db);
+   await db.exec(readFileSync('supabase/migrations/20261230070944_payment_joey_confirmation_cutoff.sql','utf8'));
+   await db.exec(readFileSync('supabase/migrations/20270101064000_billing_contact_additional_emails.sql','utf8'));
+   const alias='alias@example.com';
+   await db.query('update billing_payment_contacts set additional_emails=array[$1] where email=$2',[alias,recipient]);
+   await addProof(db,501,502,'a');
+   await db.query("update payment_mail_messages set sender_email=$1,suggested_company_key=$2,received_at='2026-12-31 07:35+00' where id=$3",[alias,recipient,id(501)]);
+   await db.exec('update payment_joey_control set enabled=true;set role service_role');
+   const job=(await db.query<{job:{id:string;sender:string}}>('select claim_joey_payment_job($1,$2) job',['forward',id(503)])).rows[0].job;
+   expect(job).toMatchObject({id:id(501),sender:alias});
+   expect((await db.query('select claim_joey_payment_job($1,$2) job',['forward',id(504)])).rows).toEqual([{job:null}]);
+   const verify=()=>db.query('select verify_payment_mail($1,$2,$3,$4,$5,$6,$7,$8,true,true)',[id(501),admin,recipient,paidOn,10,'ALIAS-TEST',id(502),JSON.stringify([{run_id:rental,line_index:0,amount:10}])]);
+   await expect(verify()).rejects.toThrow('Wait for Joey');
+   expect((await db.query('select * from official_receipts')).rows).toHaveLength(0);
+   await db.exec('reset role');
+   const historical=(await db.query<{recipient:string;additional_recipients:string[]}>('select recipient,additional_recipients from billing_customer_invoice_packages where id=$1',[id(5)])).rows[0];
+   expect(historical).toEqual({recipient,additional_recipients:[]});
+   // Distinct new period with its own approved rental invoice.
+   await db.query("insert into billing_preview_runs(id,kind,period,snapshot) values($1,'rental','2026-12','{}')",[id(510)]);
+   await db.query('insert into billing_run_approvals(run_id,approved_by_user) values($1,$2)',[id(510),james]);
+   await db.query("insert into billing_customer_invoice_packages(id,period,company_name,recipient,rental_run_id,rental_line_index,rental_account_key,file_name,page_count,created_by,status,additional_recipients) values($1,'2026-12','Synthetic Company',$2,$3,0,'rental-1','test.pdf',1,$4,'draft',array[$5])",[id(511),recipient,id(510),admin,alias]);
+   await db.exec('set role service_role');
+   const claim=(await db.query<{pack:{recipient:string;additional_recipients:string[]}}>('select to_jsonb(claim_billing_customer_invoice_delivery($1,$2)) pack',[id(511),admin])).rows[0].pack;
+   expect(claim).toMatchObject({recipient,additional_recipients:[alias]});
+ }finally{await db.close();}
+},30_000);

@@ -6,7 +6,7 @@ export const PAYMENT_MAIL_PROTOCOL = 1;
 export const PAYMENT_MAIL_HEARTBEAT_MS = 35 * 60 * 1000;
 export const paymentMimeTypes = ['application/pdf', 'image/jpeg', 'image/png'] as const;
 export type PaymentMimeType = typeof paymentMimeTypes[number];
-export type PaymentContact = {kind: string; account_key: string; email: string};
+export type PaymentContact = {kind: string; account_key: string; email: string; additional_emails?: string[]};
 
 // One exact mailbox only. Display names are never used to select a company.
 export function normalizePaymentSender(value: string): {email: string; name: string} | null {
@@ -32,6 +32,33 @@ export function paymentSenderGroups(contacts: PaymentContact[]) {
     groups.set(sender.email, group);
   }
   return [...groups.values()].sort((a, b) => a.email.localeCompare(b.email));
+}
+
+/** Only accept an alias when it is explicitly registered for every account in one
+ * primary email group and never resolves to another primary/company. */
+export function paymentSenderGroupsWithAliases(contacts: PaymentContact[]) {
+  const groups = paymentSenderGroups(contacts);
+  const primary = new Set(groups.map(group => group.email));
+  const aliases = new Map<string, Set<string>>();
+  for (const group of groups) {
+    const rows = contacts.filter(row => normalizePaymentSender(row.email)?.email === group.email);
+    const candidates = [...new Set(rows.flatMap(row => row.additional_emails || []))];
+    for (const email of candidates) {
+      const parsed = normalizePaymentSender(email);
+      if (!parsed || parsed.name || parsed.email !== email || primary.has(email)) continue;
+      const owners = aliases.get(email) || new Set<string>();
+      owners.add(group.email);
+      aliases.set(email, owners);
+    }
+  }
+  return [...groups.map(group => ({...group, primaryEmail: group.email})),
+    ...[...aliases].flatMap(([email, owners]) => {
+      if (owners.size !== 1) return [];
+      const primaryEmail = [...owners][0];
+      const group = groups.find(item => item.email === primaryEmail)!;
+      if (!contacts.filter(row => normalizePaymentSender(row.email)?.email === primaryEmail).every(row => row.additional_emails?.includes(email))) return [];
+      return [{email, primaryEmail, accounts: group.accounts}];
+    })].sort((a, b) => a.email.localeCompare(b.email));
 }
 
 export function inPaymentMailRange(receivedAt: string, enabledFrom: string, now = Date.now()) {
