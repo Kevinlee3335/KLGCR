@@ -375,8 +375,9 @@ return <div className="billing-module"><div className="billing-hero"><div><span 
   const accountConfirmed=a.meters.filter(confirmedUtilityReading).length;
   return <article className="billing-card" key={a.id}>
    <div className="billing-account-heading">
-    <h3>{a.name}</h3>
-    <span className={`billing-reading-progress${accountConfirmed===a.meters.length&&a.meters.length>0?' billing-reading-progress-complete':''}`}>{accountConfirmed} / {a.meters.length} confirmed</span>
+    <div className="billing-account-title"><h3>{a.name}</h3>
+     <span className={`billing-reading-progress${accountConfirmed===a.meters.length&&a.meters.length>0?' billing-reading-progress-complete':''}`}>{accountConfirmed} / {a.meters.length} confirmed</span>
+    </div>
     <button type="button" aria-expanded={activeAccount===a.id} onClick={()=>setOpenAccount(activeAccount===a.id?"":a.id)}>{activeAccount===a.id?"Close readings":"Open readings"}</button>
     <button disabled={busy} onClick={()=>task(()=>view("utility",a.id))}><FileText size={16}/> Preview invoice</button>
    </div>
