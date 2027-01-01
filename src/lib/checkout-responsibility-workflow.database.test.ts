@@ -132,7 +132,9 @@ describe("checkout responsibility workflow", () => {
     expect(await progress(room)).toMatchObject({defect_count:1,remaining_count:1});
     expect((await db.query<{needed:boolean}>("select checkout_room_needs_painting($1) needed",[room])).rows[0].needed).toBe(true);
     const task=id(13001);
-    await db.query("insert into checkout_paint_tasks(id,checkout_room_id,created_by,status,worker_name,completed_at) values($1,$2,$3,'completed','Painter','2027-01-01T00:00:00Z')",[task,room,admin]);
+    // Defects above are created using the database clock. Complete this
+    // fixture after creation, rather than using a date that expires each year.
+    await db.query("insert into checkout_paint_tasks(id,checkout_room_id,created_by,status,worker_name,completed_at) values($1,$2,$3,'completed','Painter',clock_timestamp())",[task,room,admin]);
     expect((await db.query<{n:number}>("select sync_completed_painting_defects($1) n",[task])).rows[0].n).toBe(1);
     const next=await findings(room);
     expect(next[0]).toMatchObject({description:"Wardrobe moldy",status:"open",work_scope:"utmspace_reference",rectified_by:null,rectified_at:null});
