@@ -282,7 +282,7 @@ const next={...currentState,config:updated,revision:saved.revision};setState(nex
 await readPhoto(next,accountId,id,mode==="previous"?"previous":"current");
 }
 async function submitUtilityPack(){
- if(!canGenerateUtility)throw Error("Confirm every valid meter reading and check the invoice status before generating.");
+ if(!state||!canGenerateUtility)throw Error("Confirm every valid meter reading and check the invoice status before generating.");
  setMessage("Saving confirmed readings…");
  try {
   const saved=await saveBillingMetadata(config,state.revision);
