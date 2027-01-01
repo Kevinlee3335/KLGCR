@@ -369,7 +369,7 @@ return <div className="billing-module"><div className="billing-hero"><div><span 
   }</span>:<button type="button" disabled={busy||!canGenerateUtility} onClick={()=>task(submitUtilityPack)}><FileText size={16} aria-hidden="true"/> Generate Invoices</button>}
   {utilityPackId&&<a className="button secondary" href={'/admin/document-review/billing/'+utilityPackId}>Open verification &amp; approval</a>}
  </div>
- {currentUtilityStatus?.state==="error"?<p role="alert">Unable to check whether this month's invoices already exist. <button type="button" onClick={()=>setUtilityStatusRetry(value=>value+1)}>Retry invoice status</button></p>:(!currentUtilityStatus||currentUtilityStatus.state==="checking")?<p role="status" className="subtle">Checking invoice status…</p>:null}
+ {currentUtilityStatus?.state==="error"?<p role="alert">Unable to check whether this month&apos;s invoices already exist. <button type="button" onClick={()=>setUtilityStatusRetry(value=>value+1)}>Retry invoice status</button></p>:(!currentUtilityStatus||currentUtilityStatus.state==="checking")?<p role="status" className="subtle">Checking invoice status…</p>:null}
  {!utilityPackId&&<p className="billing-notice">Keep this page open until Generate Invoices saves all confirmed readings.</p>}
  {utilityAccounts.map(a=>{
   const accountConfirmed=a.meters.filter(confirmedUtilityReading).length;
