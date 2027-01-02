@@ -1,0 +1,11 @@
+import {afterEach,beforeEach,expect,it,vi} from 'vitest';
+const calls=vi.hoisted(()=>({create:vi.fn(),run:vi.fn()}));
+vi.mock('@/lib/supabase/admin',()=>({createAdminClient:calls.create}));
+vi.mock('@/lib/ai-management-runner',()=>({runManagementCheck:calls.run}));
+import {GET} from './route';
+const req=(secret='test')=>new Request('https://example.test/api/cron/ai-management',{headers:{authorization:'Bearer '+secret}});
+beforeEach(()=>{vi.clearAllMocks();vi.stubEnv('CRON_SECRET','test');vi.stubEnv('KLGCR_AI_MANAGEMENT_ENABLED','true');vi.stubEnv('VERCEL_ENV','production');vi.stubEnv('VERCEL_GIT_COMMIT_REF','main');calls.run.mockResolvedValue({ok:true});});
+afterEach(()=>vi.unstubAllEnvs());
+it('rejects unauthorized requests before any database access',async()=>{expect((await GET(req('bad'))).status).toBe(401);expect(calls.create).not.toHaveBeenCalled();});
+it.each([['KLGCR_AI_MANAGEMENT_ENABLED','false'],['VERCEL_ENV','preview'],['VERCEL_GIT_COMMIT_REF','feat/test']])('blocks disabled or preview (%s)',async(k,v)=>{vi.stubEnv(k,v);expect(await (await GET(req())).json()).toEqual({enabled:false,ran:false});expect(calls.create).not.toHaveBeenCalled();});
+it('reports the monitored result and returns 503 on actual failure',async()=>{expect(await (await GET(req())).json()).toEqual({ok:true});calls.run.mockResolvedValue({ok:false});expect((await GET(req())).status).toBe(503);});
