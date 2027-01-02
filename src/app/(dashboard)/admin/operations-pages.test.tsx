@@ -11,7 +11,8 @@ import SettingsPage from "./settings/page";
 import NotificationsPage from "./notifications/page";
 import SuperAdminPage from "./super-admin/page";
 
-const mocks = vi.hoisted(() => ({ db: vi.fn(), role: vi.fn(), superAdmin: vi.fn() }));
+const mocks = vi.hoisted(() => ({ db: vi.fn(), role: vi.fn(), superAdmin: vi.fn(), aiManagement: vi.fn() }));
+vi.mock("@/lib/ai-management-store", () => ({ loadManagementDashboard: mocks.aiManagement }));
 vi.mock("@/lib/auth", () => ({ requireRole: mocks.role, requireSuperAdmin: mocks.superAdmin }));
 vi.mock("@/lib/supabase/server", () => ({ createClient: mocks.db }));
 vi.mock("@/components/app-shell", () => ({ AppShell: ({ children }: { children: React.ReactNode }) => <main>{children}</main> }));
@@ -38,6 +39,7 @@ beforeEach(() => {
   requests.length = 0;
   results.clear(); gates.clear();
   const profile = { full_name: "Test Viewer", username: "viewer", role: "management_viewer", id: "viewer" };
+  mocks.aiManagement.mockReset().mockResolvedValue({ latest: null });
   mocks.role.mockReset().mockResolvedValue(profile);
   mocks.superAdmin.mockReset().mockResolvedValue(profile);
   mocks.db.mockReset().mockResolvedValue(createSupabaseClient("https://operations.example", "test-key", {
@@ -87,6 +89,8 @@ it("renders dashboard actions and recent complaints while KPI and job queries ar
   } finally { releaseCounts(); }
   const html = await done;
   expect(html).toContain("Jobs Overview");
+  expect(mocks.aiManagement).not.toHaveBeenCalled(); // Management viewer cannot read the shared Admin report.
+  expect(html).not.toContain("/admin/ai-management");
   expect(html).toContain("<strong>21</strong>"); // Includes waiting for check-out.
   expect(html).toContain("315");
   const [metrics] = queries("admin_dashboard_metrics");
@@ -101,6 +105,25 @@ it("renders dashboard actions and recent complaints while KPI and job queries ar
   const scheduled = queries("maintenance_jobs").find(url => url.searchParams.has("scheduled_for"));
   expect(scheduled?.searchParams.get("select")).toContain("complaint:complaints!inner");
   expect(scheduled?.searchParams.get("complaint.room_access_permission")).toBe("neq.no");
+});
+
+it("streams the existing Admin dashboard while the shared monitoring snapshot is pending", async () => {
+  mocks.role.mockResolvedValue({ full_name: "Test Admin", username: "admin-user", role: "admin", id: "admin", is_active: true });
+  const gate = Promise.withResolvers<{latest: null}>();
+  mocks.aiManagement.mockReturnValue(gate.promise);
+  results.set("complaints", [{ id: "c1", complaint_no: "CMP-AI-PENDING", status: "new", priority: "normal", submitted_at: "2026-11-20T03:00:00Z" }]);
+  let emitted = "";
+  const done = stream(DashboardPage(), html => { emitted = html; });
+  try {
+    await vi.waitFor(() => {
+      expect(emitted).toContain("CMP-AI-PENDING");
+      expect(emitted).toContain("Operations Command Centre");
+      expect(emitted).toContain("Loading monitoring status…");
+      expect(emitted).toContain('href="/admin/ai-management"');
+    });
+    expect(mocks.aiManagement).toHaveBeenCalledExactlyOnceWith(false);
+  } finally { gate.resolve({ latest: null }); }
+  expect(await done).toContain("Monitoring check pending or unavailable");
 });
 
 it("shows unresolved visits independently of stock counts and checks active replacements on the same request", async () => {
