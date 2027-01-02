@@ -24,3 +24,8 @@ it('matches the atomic reserve boundary for the finalRM0.50 request',()=>{
 it.each([null,{}, {reservedMyr:20}, {reservedMyr:-1,budgetMyr:40}, {reservedMyr:0,budgetMyr:0}, {reservedMyr:'20',budgetMyr:40}])('fails closed for malformed or missing ledger data: %j',usage=>{
   expect(()=>requireCustomerAiAllowance(usage)).toThrow('accounting is unavailable');
 });
+
+it("accepts explicit free-tier accounting even after historic RM40 is exhausted",()=>{
+  expect(()=>requireCustomerAiAllowance({reservedMyr:40,budgetMyr:null,freeTier:true})).not.toThrow();
+  expect(()=>requireCustomerAiAllowance({reservedMyr:40,budgetMyr:null})).toThrow("accounting is unavailable");
+});

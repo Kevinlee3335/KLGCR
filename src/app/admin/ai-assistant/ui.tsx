@@ -6,7 +6,7 @@ import { AiAnswer } from "./answer";
 type Message = { role: "user" | "assistant"; text: string; capturedAt?: string };
 type Conversation = { id: string; title: string; updated_at: string };
 type Turn = { question: string; answer: string; captured_at: string };
-type Usage = { reservedMyr: number; budgetMyr: number; requests?: number; tokens?: number };
+type Usage = { reservedMyr: number; budgetMyr: number | null; freeTier?: boolean; requests?: number; tokens?: number };
 const prompts = ["Summarise outstanding complaints and jobs", "Which inventory items need restocking?", "Review staff workload and task completion", "Which Daily Tasks need attention today?"];
 export default function AiAssistantClient() {
   const [conversations, setConversations] = useState<Conversation[]>([]);
@@ -20,9 +20,11 @@ export default function AiAssistantClient() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [usage, setUsage] = useState<Usage | null>(null);
-  const remainingRequests = usage && Number.isFinite(usage.reservedMyr) && Number.isFinite(usage.budgetMyr)
+  const freeTier = !!usage && usage.freeTier === true && usage.budgetMyr === null && Number.isFinite(usage.reservedMyr) && usage.reservedMyr >= 0;
+  const remainingRequests = usage && Number.isFinite(usage.reservedMyr) && typeof usage.budgetMyr === "number" && Number.isFinite(usage.budgetMyr)
     && usage.reservedMyr >= 0 && usage.budgetMyr > 0
     ? Math.max(0, Math.floor((usage.budgetMyr - usage.reservedMyr) * 2)) : 0;
+  const canSend = freeTier || remainingRequests > 0;
   const [coverage, setCoverage] = useState<{ table: string; loaded: number; visibleTotal: number; truncated: boolean; detailCount: number }[]>([]);
   const bottom = useRef<HTMLDivElement>(null);
   const lock = useRef(false);
@@ -67,7 +69,7 @@ export default function AiAssistantClient() {
   async function ask(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const q = question.trim();
-    if (!q || lock.current || loadingHistory || remainingRequests < 1) return;
+    if (!q || lock.current || loadingHistory || !canSend) return;
     lock.current = true; setError(""); setBusy(true);
     const history = messages.slice(-8).map(({ role, text }) => ({ role, text: text.slice(0, 6000) }));
     try {
@@ -84,8 +86,8 @@ export default function AiAssistantClient() {
   }
   return <main className="ai-workspace">
     <header className="ai-header"><div className="ai-brand"><div className="ai-icon"><Sparkles size={26}/></div><div><h1>KLGCR AI Assistant <span>V1.0</span></h1><p>Operations insights · Complaint / Jobs / Daily Task / Inventory / Material Usage</p></div></div><button className="ai-clear" onClick={() => { setMessages([]); setCoverage([]); setError(""); setConversationId(undefined); setQuestion(""); setMoreTurns(false); setTurnCount(0); }} disabled={busy || loadingHistory}><RotateCcw size={15}/> New chat</button></header>
-    <div className="ai-info"><span>Read-only · Admin & Management</span><span>{usage ? `Safety allowance: ${remainingRequests} requests remaining` : "Loading budget…"}</span></div>
-    <p className="ai-budget-note">This counter is a safety limit, not a bill. It includes failed attempts. Provider billing depends on your Google API plan. Chats are saved to your account. Historical answers retain their original snapshot time.</p>
+    <div className="ai-info"><span>Read-only · Admin & Management</span><span>{freeTier ? "Google Gemini · Free tier" : usage ? `Safety allowance: ${remainingRequests} requests remaining` : "Loading usage…"}</span></div>
+    <p className="ai-budget-note">{freeTier ? "No cumulative monetary allowance. Requests follow Google’s free quota; capacity is protected for utility meter reading. No paid fallback." : "This counter is a safety limit, not a bill. It includes failed attempts. Provider billing depends on your Google API plan."} Chats are saved to your account. Historical answers retain their original snapshot time.</p>
     <details className="ai-history" open><summary>Chat history · Only visible to you</summary><div className="ai-history-list">
       {loadingHistory && <p role="status">Loading saved chats…</p>}
       {!loadingHistory && !conversations.length && <p>No saved chats yet.</p>}
@@ -100,7 +102,7 @@ export default function AiAssistantClient() {
     </section>
     {coverage.length > 0 && <details className="ai-coverage"><summary>Data coverage</summary>{coverage.map(source => <p key={source.table}>{source.table}: {source.loaded} / {source.visibleTotal} visible records · {source.detailCount} detail records {source.truncated ? "— partial dataset" : "— all visible records"}</p>)}</details>}
     {error && <p className="ai-error" role="alert">{error}</p>}
-    <form onSubmit={ask} className="ai-compose"><textarea aria-label="Ask AI" value={question} onChange={e => setQuestion(e.target.value)} maxLength={1500} rows={2} placeholder="Ask about a room, outstanding jobs or inventory…" disabled={busy || loadingHistory}/><button disabled={busy || loadingHistory || !question.trim() || remainingRequests < 1} type="submit"><Send size={18}/><span>{busy ? "Thinking…" : "Send"}</span></button></form>
+    <form onSubmit={ask} className="ai-compose"><textarea aria-label="Ask AI" value={question} onChange={e => setQuestion(e.target.value)} maxLength={1500} rows={2} placeholder="Ask about a room, outstanding jobs or inventory…" disabled={busy || loadingHistory}/><button disabled={busy || loadingHistory || !question.trim() || !canSend} type="submit"><Send size={18}/><span>{busy ? "Thinking…" : "Send"}</span></button></form>
     <footer className="ai-footer">AI suggestions need your review. No records are changed. Summary: up to 500 work records / 1000 inventory items. Details: up to 80, prioritising room/item codes. Coverage shown with each analysis.</footer>
   </main>;
 }
