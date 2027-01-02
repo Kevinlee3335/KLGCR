@@ -88,7 +88,7 @@ export async function analyseManagementRole(db:DB, args:{role:ManagementRole; re
       if(advice) metering.state='completed';
     }else{
       diagnostic='HTTP_'+String(response.status);
-      if(args.role==='manager'&&response.status===503){try{const errorBody=await response.json();if(errorBody?.error?.status==='UNAVAILABLE')diagnostic='HTTP_503_UNAVAILABLE';}catch{/* no raw body */}}
+      if(response.status===503){try{const errorBody=await response.json();if(errorBody?.error?.status==='UNAVAILABLE')diagnostic='HTTP_503_UNAVAILABLE';}catch{/* no raw body */}}
     }
   } catch(error) { diagnostic=error instanceof DOMException&&(error.name==='TimeoutError'||error.name==='AbortError')?'PROVIDER_TIMEOUT':diagnostic==='RESPONSE_PARSE_FAILED'?diagnostic:'PROVIDER_TRANSPORT_ERROR'; } // hold on unknown provider outcome
   let accounted=false;

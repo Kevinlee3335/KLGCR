@@ -57,3 +57,11 @@ it('classifies a manager 503 without logging provider content',async()=>{
  expect(await analyseManagementRole(db,{...args,role:'manager',findings:[],onDiagnostic:reason})).toEqual({status:'failed',text:null});
  expect(reason).toHaveBeenCalledWith('HTTP_503_UNAVAILABLE');
 });
+
+it('classifies a contractor 503 using only the fixed provider status and does not retry',async()=>{
+ const reason=vi.fn();vi.mocked(fetch).mockResolvedValue(new Response(JSON.stringify({error:{status:'UNAVAILABLE',message:'private'}}),{status:503}));
+ mocks.finish.mockResolvedValue(false);
+ expect(await analyseManagementRole(db,{...args,role:'contractor',onDiagnostic:reason})).toEqual({status:'failed',text:null});
+ expect(reason).toHaveBeenCalledWith('HTTP_503_UNAVAILABLE');
+ expect(fetch).toHaveBeenCalledTimes(1);
+});

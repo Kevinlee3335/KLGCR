@@ -63,6 +63,7 @@ jobs:
         run: |
           npm test -- --maxWorkers=2 --testTimeout=120000 \
             src/lib/ai-management-budget.database.test.ts \
+             src/lib/ai-management-source-grants.database.test.ts \
             src/lib/ai-management-budget.test.ts \
             src/lib/ai-management-findings.test.ts \
             src/lib/ai-management-model.test.ts \

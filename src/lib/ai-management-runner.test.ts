@@ -89,3 +89,23 @@ it('records a settled invalid advisory as a failure without a repeated request',
  expect(Object.values(data.analyses)[0]).toMatchObject({status:'failed'});
  expect(stubs.analyse).toHaveBeenCalledTimes(1);
 });
+
+it('persists only bounded provider failure diagnostics, never a raw provider body, and does not retry',async()=>{
+ const {db,data}=fixture();
+ stubs.analyse.mockImplementation(async (_db,args)=>{args.onDiagnostic('HTTP_503_UNAVAILABLE');return {status:'failed',text:null};});
+ expect(await runManagementCheck(db,now)).toEqual({ok:false});
+ expect(Object.values(data.analyses)[0]).toMatchObject({status:'failed',diagnostic_code:'HTTP_503_UNAVAILABLE'});
+ expect(await runManagementCheck(db,now)).toEqual({ok:true,duplicate:true});
+ expect(stubs.analyse).toHaveBeenCalledTimes(1);
+ const another=fixture();
+ stubs.analyse.mockImplementation(async (_db,args)=>{args.onDiagnostic('arbitrary sensitive response');return {status:'failed',text:null};});
+ expect(await runManagementCheck(another.db,now)).toEqual({ok:false});
+ expect(Object.values(another.data.analyses)[0]).toMatchObject({status:'failed',diagnostic_code:'NO_PROVIDER_DIAGNOSTIC'});
+ expect(JSON.stringify(another.data)).not.toContain('arbitrary sensitive response');
+});
+it('does not attach a successful response classification to a ready analysis',async()=>{
+ const {db,data}=fixture();
+ stubs.analyse.mockImplementation(async (_db,args)=>{args.onDiagnostic('RESPONSE_VALID');return {status:'ready',text:'Advisory'};});
+ expect(await runManagementCheck(db,now)).toEqual({ok:true});
+ expect(Object.values(data.analyses)[0]).toMatchObject({status:'ready',diagnostic_code:null});
+});

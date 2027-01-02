@@ -47,6 +47,13 @@ export function analysisCandidates(now:Date,findings:ManagementFinding[],previou
  return candidates;
 }
 export function analysisKeys(now:Date,findings:ManagementFinding[],previous:PreviousCheck):string[]{return analysisCandidates(now,findings,previous).map(c=>c.key);}
+
+// Persist only fixed classifications; raw provider bodies, arbitrary text and credentials are never stored.
+const diagnosticCodes=new Set(['PROVIDER_UNVERIFIED','RESPONSE_PARSE_FAILED','USAGE_UNVERIFIED','INVALID_ADVICE','PROVIDER_TIMEOUT','PROVIDER_TRANSPORT_ERROR','SETTLEMENT_UNVERIFIED','HTTP_503_UNAVAILABLE','NO_PROVIDER_DIAGNOSTIC']);
+function boundedDiagnostic(reason:string):string {
+ return diagnosticCodes.has(reason)||/^HTTP_[1-5][0-9]{2}$/.test(reason)?reason:'NO_PROVIDER_DIAGNOSTIC';
+}
+
 async function analyseForCheck(db:DB,candidates:Candidate[],slot:string,checkedAt:string){
  // One call per role per check. If a daily claim already exists, new incident can be claimed.
  // Stop additional groups on an unverified provider/ledger failure.
@@ -59,9 +66,9 @@ async function analyseForCheck(db:DB,candidates:Candidate[],slot:string,checkedA
     const claim=await db.from('ai_management_analyses').insert({analysis_key:key,check_slot:slot,status:'running',agent:role});
     if(claim.error?.code==='23505')continue;
     if(claim.error)return 'db-error';
-    let status:ManagementModelStatus='failed',text:string|null=null,settledInvalidAdvice=false;
-    try{const decision=await analyseManagementRole(db,{role,requestKey:'ai-management:'+key,findings,checkedAt});status=decision.status;text=decision.text;settledInvalidAdvice=decision.failureKind==='settled-invalid-advice';}catch{/* evidence retained */}
-    const result=await db.from('ai_management_analyses').update({status,analysis_at:new Date().toISOString(),role_text:text}).eq('analysis_key',key).eq('status','running');
+    let status:ManagementModelStatus='failed',text:string|null=null,settledInvalidAdvice=false,diagnosticCode='NO_PROVIDER_DIAGNOSTIC';
+    try{const decision=await analyseManagementRole(db,{role,requestKey:'ai-management:'+key,findings,checkedAt,onDiagnostic:reason=>{diagnosticCode=boundedDiagnostic(reason);}});status=decision.status;text=decision.text;settledInvalidAdvice=decision.failureKind==='settled-invalid-advice';}catch{/* evidence retained */}
+    const result=await db.from('ai_management_analyses').update({status,analysis_at:new Date().toISOString(),role_text:text,diagnostic_code:status==='failed'?diagnosticCode:null}).eq('analysis_key',key).eq('status','running');
     return result.error?'db-error':settledInvalidAdvice?'settled-invalid-advice':status;
    }
    return 'existing';
