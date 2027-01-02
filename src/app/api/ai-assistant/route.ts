@@ -66,7 +66,7 @@ export async function POST(req: NextRequest) {
     if (reservation.error || !reservation.data) {
       const message = reservation.error?.message ?? "Accounting unavailable";
       const limited = /budget reached|Daily limit|wait 10/.test(message);
-      return reply({ error: limited ? message : "AI budget accounting is unavailable; requests are paused." }, limited ? 429 : 503);
+      return reply({ error: limited ? message : "AI usage accounting is unavailable; requests are paused." }, limited ? 429 : 503);
     }
     const id = reservation.data.id;
     let state = "failed";
@@ -102,7 +102,7 @@ export async function POST(req: NextRequest) {
     } catch { return reply({ error: "Gemini connection timed out or failed. Your question is preserved for retry." }, 502); }
     finally {
       const result = await ledger.rpc("klgcr_ai_finish", { p_id: id, p_prompt: tokens.prompt, p_output: tokens.output, p_total: tokens.total, p_state: state });
-      if (result.error) console.error("AI usage settlement failed; conservative budget reservation retained");
+      if (result.error) console.error("AI usage settlement failed; request audit retained");
     }
   } catch (error) {
     if (error instanceof ConversationNotFound) return reply({ error: "Conversation not found." },404);

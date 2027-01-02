@@ -31,6 +31,7 @@ export async function analyseCustomerInvoicePdf(file: File, period: string, acto
         generationConfig: {maxOutputTokens: 14000, responseMimeType: 'application/json', temperature: 0}}),
       signal: AbortSignal.timeout(40_000),
     });
+    if (response.status === 429) throw new CustomerInvoiceError('Google Gemini free quota is temporarily exhausted. Try again when it resets. No invoices were sent.', 429);
     if (!response.ok) throw new CustomerInvoiceError('Automatic reading failed. No invoices were sent.', 502);
     const body = await response.json();
     prompt = body.usageMetadata?.promptTokenCount || 0;

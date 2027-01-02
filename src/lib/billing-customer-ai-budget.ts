@@ -37,12 +37,16 @@ export function customerAiReservationError(error?: {message?: string} | null): C
   );
 }
 
-const usageSchema = z.object({reservedMyr: z.number().finite().nonnegative(), budgetMyr: z.number().finite().positive()});
+const usageSchema = z.union([
+  z.object({reservedMyr: z.number().finite().nonnegative(), budgetMyr: z.number().finite().positive()}),
+  z.object({reservedMyr: z.number().finite().nonnegative(), budgetMyr: z.null(), freeTier: z.literal(true)}),
+]);
 
 /** Read-only check of the existing aggregate ledger. POST reserve remains authoritative for per-user limits. */
 export function requireCustomerAiAllowance(usage: unknown): void {
   const parsed = usageSchema.safeParse(usage);
   if (!parsed.success) throw customerAiReservationError();
+  if (parsed.data.budgetMyr === null) return;
   // Match the current ledger's conservative RM0.50 reservation without consuming it.
   if (parsed.data.reservedMyr + 0.50 > parsed.data.budgetMyr) throw exhaustedAllowance(parsed.data.budgetMyr);
 }

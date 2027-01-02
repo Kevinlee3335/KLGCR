@@ -126,6 +126,10 @@ jobs:
             src/app/admin/ai-assistant/ui.test.tsx \
             src/lib/ai-assistant-budget.test.ts \
             src/lib/ai-allowance-additional.database.test.ts \
+            src/lib/ai-free-tier.database.test.ts \
+            src/lib/meter-ocr-server.test.ts \
+            src/app/api/ai-assistant/route.test.ts \
+            src/app/api/utility-photos/route.test.ts \
             src/lib/billing-customer-ai-budget.test.ts \
             src/lib/billing-customer-auto-match.test.ts \
             src/lib/billing-customer-auto-read.test.ts \

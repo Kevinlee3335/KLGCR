@@ -48,3 +48,13 @@ it('does not enable sending when the allowance response lacks its current limit'
  fireEvent.change(screen.getByRole('textbox',{name:'Ask AI'}),{target:{value:'Check status'}});
  expect(screen.getByRole('button',{name:'Send'})).toBeDisabled();
 });
+
+it("shows verified free-tier mode and enables Send without a cumulative RM cap",async()=>{
+ const original=fetchMock.getMockImplementation()!;
+ fetchMock.mockImplementation(async(url:string,options?:RequestInit)=>url==="/api/ai-assistant"&&!options?.method?{ok:true,json:async()=>({reservedMyr:40,budgetMyr:null,freeTier:true})}:original(url,options));
+ render(<AiAssistantClient/>);await screen.findByText("Saved answer");
+ expect(screen.getByText("Google Gemini · Free tier")).toBeInTheDocument();
+ expect(screen.queryByText(/Safety allowance/)).toBeNull();
+ fireEvent.change(screen.getByRole("textbox",{name:"Ask AI"}),{target:{value:"Check status"}});
+ expect(screen.getByRole("button",{name:"Send"})).toBeEnabled();
+});
