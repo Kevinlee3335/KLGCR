@@ -17,6 +17,7 @@ declare
   v_general_minute integer;
   v_daily integer;
   v_general_daily integer;
+  v_user_limit integer;
 begin
   if p_class is null or p_class not in ('general','meter') then raise exception 'Access denied'; end if;
   if not exists(select 1 from public.profiles where id=p_user_id and is_active and deleted_at is null and
@@ -28,9 +29,10 @@ begin
   if exists(select 1 from klgcr_ai.requests where user_id=p_user_id and created_at>now()-interval '10 seconds') then raise exception 'Please wait 10 seconds'; end if;
   -- Failed and pending attempts count too. Existing general 30/24h guard is
   -- retained; meters get their own 60/24h window, enough for the 24-photo cycle.
+  v_user_limit := case when p_class='meter' then 60 else 30 end;
   if (select count(*) from klgcr_ai.requests where user_id=p_user_id
     and created_at>now()-interval '24 hours'
-    and coalesce(request_class,'general')=p_class) >= case when p_class='meter' then 60 else 30 end
+    and coalesce(request_class,'general')=p_class) >= v_user_limit
     then raise exception 'Daily limit reached'; end if;
   -- Google's currently verified limits are 15/min and 500/day (Pacific).
   -- Reserve 3/min and 50/day of the legacy app's capacity for meter OCR.
